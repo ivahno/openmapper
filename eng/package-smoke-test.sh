@@ -27,41 +27,24 @@ trap 'rm -rf "$WORK"' EXIT
 
 echo "==> Building solution, then packing to local feed: $FEED"
 mkdir -p "$FEED"
-# Build once, then pack with --no-build (exactly what release.yml does). This is
-# deterministic: with --no-build there are no parallel per-TFM inner builds during
-# pack, so pack's collection of the static None analyzer item cannot race the
-# generator's build. (Plain `dotnet pack` rebuilds during pack and intermittently
-# drops the analyzer when the multi-TFM inner builds race the file collection.)
+# Build once, then pack with --no-build through the same script release.yml uses
+# (eng/pack-and-verify.sh), which also asserts the analyzer is in the meta-package.
 if ! dotnet build "$REPO_ROOT/OpenAutoMapper.slnx" -c "$CONFIG" >/dev/null; then
   echo "FAIL: solution build failed"
   exit 1
 fi
-for proj in \
-  OpenAutoMapper.Abstractions \
-  OpenAutoMapper.Core \
-  OpenAutoMapper \
-  OpenAutoMapper.DependencyInjection; do
-  if ! dotnet pack "$REPO_ROOT/src/$proj/$proj.csproj" -c "$CONFIG" --no-build -o "$FEED" >/dev/null; then
-    echo "FAIL: dotnet pack --no-build failed for $proj"
-    exit 1
-  fi
-done
+if ! CONFIGURATION="$CONFIG" "$REPO_ROOT/eng/pack-and-verify.sh" "$FEED"; then
+  echo "FAIL: pack-and-verify failed"
+  exit 1
+fi
 
 PKG_VERSION="$(ls "$FEED"/OpenAutoMapper.[0-9]*.nupkg 2>/dev/null | head -1 | sed -E 's/.*OpenAutoMapper\.([0-9][^/]*)\.nupkg/\1/')"
-META_PKG="$FEED/OpenAutoMapper.$PKG_VERSION.nupkg"
-if [ -z "$PKG_VERSION" ] || [ ! -f "$META_PKG" ]; then
+if [ -z "$PKG_VERSION" ]; then
   echo "FAIL: OpenAutoMapper package was not produced in $FEED"
   ls -la "$FEED" || true
   exit 1
 fi
 echo "==> Packed version: $PKG_VERSION"
-
-# Assert the analyzer DLL is physically present in the meta-package.
-echo "==> Verifying analyzer is bundled in the OpenAutoMapper package"
-if ! unzip -l "$META_PKG" | grep -q "analyzers/dotnet/cs/OpenAutoMapper.Generator.dll"; then
-  echo "FAIL: $META_PKG exists but does not contain analyzers/dotnet/cs/OpenAutoMapper.Generator.dll"
-  exit 1
-fi
 
 echo "==> Creating consumer project: $CONSUMER"
 mkdir -p "$CONSUMER"

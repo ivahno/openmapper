@@ -116,6 +116,26 @@ jobs:
       - name: Pack + install + run a real consumer
         run: ./eng/package-smoke-test.sh
 
+  release-dry-run:
+    name: Release Dry Run (pack + guards, no publish)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Build
+        run: dotnet build -c Release
+
+      # Same script release.yml runs; a dry-run version so nothing could be mistaken for a release.
+      - name: Pack and verify
+        run: |
+          BASE="$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' Directory.Build.props | head -1)"
+          PACK_VERSION="${BASE}-dryrun.${{ github.run_number }}" GENERATE_SBOM=1 ./eng/pack-and-verify.sh nupkg
+
   format-check:
     name: Format Check
     runs-on: ubuntu-latest
