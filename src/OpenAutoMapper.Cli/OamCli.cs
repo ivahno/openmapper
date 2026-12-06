@@ -131,7 +131,7 @@ internal static class OamCli
     private static RootCommand Build(CliServices services, Redactor redactor, TextWriter output, TextWriter error)
     {
         var connectionEnv = new Option<string>("--connection-env") { Description = "Environment variable holding the connection string (recommended)." };
-        var project = new Option<string>("--project") { Description = "Project whose appsettings and user secrets hold the connection string (with --connection-name)." };
+        var project = new Option<string>("--project") { Description = "Project whose appsettings and user secrets hold the connection string (with --connection-name); for verify, also the project to check." };
         var connectionName = new Option<string>("--connection-name") { Description = "Name under ConnectionStrings in the project's configuration." };
         var connection = new Option<string>("--connection") { Description = "The connection string itself (discouraged: it ends up in shell history)." };
 
@@ -191,6 +191,22 @@ internal static class OamCli
             return await ProcTemplateCommand.RunAsync(options, session.Session, output, error, cancellationToken).ConfigureAwait(false);
         });
 
+        var verifyFramework = new Option<string>("--framework") { Description = "Target framework to build and check, for multi-targeted projects (default: the first)." };
+        var configuration = new Option<string>("--configuration") { Description = "Build configuration.", DefaultValueFactory = _ => "Debug" };
+        var noBuild = new Option<bool>("--no-build") { Description = "Use the existing build output." };
+        var assembly = new Option<string>("--assembly") { Description = "Check this built assembly (a .dll) instead of building a project." };
+        var fixture = new Option<bool>("--fixture") { Description = "Let queries SQL Server can't describe run to learn their shape (NULL parameters, rolled back); only on a database carrying the fixture marker." };
+        var allowInconclusive = new Option<bool>("--allow-inconclusive") { Description = "Exit 0 even when some queries could not be checked." };
+        var verify = new Command("verify", "Check what a built project asks of the database: its registered queries and table metadata (read from the built assembly without loading it).")
+        {
+            connectionEnv, project, connectionName, connection, verifyFramework, configuration, noBuild, assembly, fixture, allowInconclusive,
+        };
+        verify.SetAction((parse, cancellationToken) =>
+        {
+            var options = new VerifyOptions(parse.GetValue(project), parse.GetValue(verifyFramework), parse.GetValue(configuration)!, parse.GetValue(noBuild), parse.GetValue(assembly), parse.GetValue(fixture), parse.GetValue(allowInconclusive));
+            return VerifyCommand.RunAsync(options, ct => OpenAsync(parse, ct, projectIsTarget: true), services.RunProcess, output, error, cancellationToken);
+        });
+
         var doctorProject = new Option<string>("--project") { Description = "The project to check (a .csproj or its directory).", DefaultValueFactory = _ => "." };
         var framework = new Option<string>("--framework") { Description = "Target framework to check, for multi-targeted projects (default: the first)." };
         var doctor = new Command("doctor", "Check a project's OpenAutoMapper wiring (builds it).") { doctorProject, framework };
@@ -199,19 +215,22 @@ internal static class OamCli
 
         return new RootCommand("oam: tools for OpenAutoMapper.Sql. Connection strings and passwords are never printed.")
         {
-            new Command("sql", "SQL Server scaffolding and checks.") { scaffold, procTemplate },
+            new Command("sql", "SQL Server scaffolding and checks.") { scaffold, procTemplate, verify },
             doctor,
         };
 
-        async Task<OpenedSession> OpenAsync(ParseResult parse, CancellationToken cancellationToken)
+        async Task<OpenedSession> OpenAsync(ParseResult parse, CancellationToken cancellationToken, bool projectIsTarget = false)
         {
             if (services.Session is { } lent)
             {
                 return new OpenedSession(lent, null);
             }
 
+            // For verify, --project is the project to check; it holds the connection only with --connection-name.
+            var name = parse.GetValue(connectionName);
+            var configurationProject = projectIsTarget ? (name is null ? null : parse.GetValue(project) ?? ".") : parse.GetValue(project);
             var connectionString = ConnectionResolver.Resolve(
-                new ConnectionOptions(parse.GetValue(connectionEnv), parse.GetValue(project), parse.GetValue(connectionName), parse.GetValue(connection)),
+                new ConnectionOptions(parse.GetValue(connectionEnv), configurationProject, name, parse.GetValue(connection)),
                 redactor,
                 error,
                 services.Environment,

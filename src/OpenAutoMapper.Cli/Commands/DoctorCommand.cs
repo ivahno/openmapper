@@ -27,7 +27,7 @@ internal static class DoctorCommand
     {
         var project = Path.GetFullPath(Projects.File(options.Project));
         var directory = Path.GetDirectoryName(project)!;
-        var framework = options.Framework ?? await FrameworkAsync(project, directory, run, cancellationToken).ConfigureAwait(false);
+        var framework = options.Framework ?? await Dotnet.FrameworkAsync(project, run, cancellationToken).ConfigureAwait(false);
         var build = await run("dotnet", ["build", project, "-f", framework, "-nologo", "-nodeReuse:false", "-getItem:Analyzer", "-getProperty:ProjectAssetsFile"], directory, cancellationToken).ConfigureAwait(false);
         if (build.ExitCode != 0)
         {
@@ -134,33 +134,6 @@ internal static class DoctorCommand
         return null;
     }
 
-    private static async Task<string> FrameworkAsync(string project, string directory, ProcessRunner run, CancellationToken cancellationToken)
-    {
-        var result = await run("dotnet", ["msbuild", project, "-nologo", "-nodeReuse:false", "-getProperty:TargetFramework", "-getProperty:TargetFrameworks"], directory, cancellationToken).ConfigureAwait(false);
-        if (result.ExitCode != 0)
-        {
-            throw new CliException($"Can't read the target framework of {Path.GetFileName(project)}:\n{Tail(result.Output + result.Error)}");
-        }
-
-        JsonDocument json;
-        try
-        {
-            json = JsonDocument.Parse(result.Output);
-        }
-        catch (JsonException)
-        {
-            throw new CliException($"Can't read the target framework of {Path.GetFileName(project)}; MSBuild printed:\n{Tail(result.Output)}");
-        }
-
-        using var _ = json;
-        var properties = json.RootElement.GetProperty("Properties");
-        var single = properties.GetProperty("TargetFramework").GetString();
-        return !string.IsNullOrEmpty(single)
-            ? single
-            : properties.GetProperty("TargetFrameworks").GetString()?.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault()
-                ?? throw new CliException($"{Path.GetFileName(project)} has no target framework.");
-    }
-
     internal static (IReadOnlyList<string> Analyzers, string? AssetsFile) ParseBuild(string json)
     {
         using var document = JsonDocument.Parse(json);
@@ -205,9 +178,5 @@ internal static class DoctorCommand
         return reader.AssemblyReferences.Select(h => reader.GetString(reader.GetAssemblyReference(h).Name)).ToList();
     }
 
-    private static string Tail(string text)
-    {
-        var lines = text.Split('\n').Where(l => l.Trim().Length > 0).ToList();
-        return string.Join("\n", lines.Skip(Math.Max(0, lines.Count - 15)));
-    }
+    private static string Tail(string text) => Dotnet.Tail(text);
 }

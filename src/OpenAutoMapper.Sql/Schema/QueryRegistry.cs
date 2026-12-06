@@ -75,12 +75,21 @@ public static class QueryRegistry
     public static IReadOnlyList<RegisteredQuery> Read(IEnumerable<CustomAttributeData> attributes)
     {
         ArgumentNullException.ThrowIfNull(attributes);
-        return attributes
-            .Where(a => a.AttributeType.FullName == AttributeName)
+        return Read(attributes.Where(a => a.AttributeType.FullName == AttributeName).Select(AttributeEntry.From));
+    }
+
+    /// <summary>
+    /// The registered queries of the assembly file at <paramref name="path"/>, read from its metadata without loading
+    /// it: it may target any runtime (a newer one than the reader's) and reference any package versions.
+    /// </summary>
+    public static IReadOnlyList<RegisteredQuery> ReadFile(string path) => Read(AttributeFile.Read(path));
+
+    internal static IReadOnlyList<RegisteredQuery> Read(IEnumerable<AttributeEntry> attributes) =>
+        attributes
+            .Where(a => a.TypeName == AttributeName)
             .Select(Parse)
             .OrderBy(q => q.Name, StringComparer.Ordinal)
             .ToList();
-    }
 
     /// <summary>The names of the registered queries, for test frameworks' theory data (names serialize everywhere).</summary>
     public static IReadOnlyList<string> Names(Assembly assembly) => Read(assembly).Select(q => q.Name).ToList();
@@ -90,18 +99,12 @@ public static class QueryRegistry
         Read(assembly).FirstOrDefault(q => q.Name == name)
             ?? throw new ArgumentException($"No query named '{name}' is registered in {assembly.GetName().Name}.", nameof(name));
 
-    private static RegisteredQuery Parse(CustomAttributeData attribute)
+    private static RegisteredQuery Parse(AttributeEntry attribute)
     {
-        var name = (string)attribute.ConstructorArguments[0].Value!;
-        var sql = (string)attribute.ConstructorArguments[1].Value!;
-        var named = attribute.NamedArguments.ToDictionary(a => a.MemberName, a => a.TypedValue);
-
-        string Text(string key) => named.TryGetValue(key, out var value) && value.Value is string s ? s : "none";
-
-        IReadOnlyList<T> Array<T>(string key) =>
-            named.TryGetValue(key, out var value) && value.Value is IEnumerable<CustomAttributeTypedArgument> items
-                ? items.Select(i => (T)i.Value!).ToList()
-                : [];
+        var name = (string)attribute.Positional[0]!;
+        var sql = (string)attribute.Positional[1]!;
+        string Text(string key) => attribute.Text(key) ?? "none";
+        IReadOnlyList<T> Array<T>(string key) => attribute.Array<T>(key);
 
         var parameterNames = Array<string>("ParameterNames");
         var parameterTypes = Array<string>("ParameterTypes");
