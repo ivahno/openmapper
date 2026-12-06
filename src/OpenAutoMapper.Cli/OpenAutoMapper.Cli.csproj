@@ -13,6 +13,7 @@
     <AssemblyName>oam</AssemblyName>
     <RootNamespace>OpenAutoMapper.Cli</RootNamespace>
     <Description>The oam tool for OpenAutoMapper.Sql: scaffold C# table metadata and row types from SQL Server, verify the metadata against a database, write procedure result types, check a project's wiring.</Description>
+    <OamPackageReadme>$(MSBuildThisFileDirectory)README.md</OamPackageReadme>
     <PackageTags>$(PackageTags);sql;sql-server;scaffold;cli;dotnet-tool</PackageTags>
   </PropertyGroup>
   <ItemGroup>

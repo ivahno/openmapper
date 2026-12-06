@@ -56,5 +56,10 @@
           Visible="false" />
   </ItemGroup>
 
+  <!-- A clear build error instead of silently generating nothing on a compiler too old to load the generator. -->
+  <ItemGroup>
+    <None Include="$(MSBuildThisFileDirectory)../../eng/packaging/compiler-check.targets" Pack="true" PackagePath="buildTransitive/OpenAutoMapper.targets" Visible="false" />
+  </ItemGroup>
+
   <!-- README.md and icon.png are included via Directory.Build.props -->
 </Project>

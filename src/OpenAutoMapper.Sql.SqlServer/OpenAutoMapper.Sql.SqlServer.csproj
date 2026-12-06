@@ -7,6 +7,7 @@
     <IsPackable>true</IsPackable>
     <IsAotCompatible>true</IsAotCompatible>
     <Description>SQL Server provider for OpenAutoMapper.Sql: build-time SQL mapping for Microsoft.Data.SqlClient without an ORM, typed parameters, no runtime reflection (Native AOT).</Description>
+    <OamPackageReadme>$(MSBuildThisFileDirectory)README.md</OamPackageReadme>
     <PackageTags>$(PackageTags);sql;sqlclient;sql-server;dapper-alternative</PackageTags>
   </PropertyGroup>
   <ItemGroup>
@@ -47,6 +48,8 @@
 
   <ItemGroup>
     <None Include="THIRD-PARTY-NOTICES.md" Pack="true" PackagePath="" />
+    <!-- A clear build error instead of silently generating nothing on a compiler too old to load the generator. -->
+    <None Include="$(MSBuildThisFileDirectory)../../eng/packaging/compiler-check.targets" Pack="true" PackagePath="buildTransitive/OpenAutoMapper.Sql.SqlServer.targets" Visible="false" />
     <None Include="$(_StagedSqlGeneratorPath)"
           Pack="true"
           PackagePath="analyzers/dotnet/cs"

@@ -7,6 +7,7 @@
     <IsPackable>true</IsPackable>
     <IsAotCompatible>true</IsAotCompatible>
     <Description>Schema checks for OpenAutoMapper.Sql: verifies every generated query against a database (result columns, types, nullability, parameter types), one test per query in any test framework.</Description>
+    <OamPackageReadme>$(MSBuildThisFileDirectory)README.md</OamPackageReadme>
     <PackageTags>$(PackageTags);sql;testing;schema;drift</PackageTags>
   </PropertyGroup>
   <ItemGroup>

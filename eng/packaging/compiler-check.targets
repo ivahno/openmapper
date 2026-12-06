@@ -1,0 +1,15 @@
+<Project>
+  <!--
+    Packed as buildTransitive/OpenAutoMapper.targets and buildTransitive/OpenAutoMapper.Sql.SqlServer.targets.
+
+    The source generators are built against Roslyn 4.14, the C# compiler of the .NET SDK 9.0.300. An older compiler
+    can't load them and only warns (CS9057), so the build succeeds without generated code: the mapper then throws at
+    runtime ("No mapper factory registered") and [Sql] methods have no bodies. Stop the build with a clear error
+    instead. Both packages define the same target, so a project referencing both reports it once.
+  -->
+  <Target Name="_OpenAutoMapperCheckCompiler" BeforeTargets="CoreCompile"
+          Condition="'$(NETCoreSdkVersion)' != '' and $([MSBuild]::VersionLessThan('$(NETCoreSdkVersion)', '9.0.300'))">
+    <Error Code="OM0001"
+           Text="OpenAutoMapper's source generators need the C# compiler of the .NET SDK 9.0.300 or later. This build uses SDK $(NETCoreSdkVersion), whose compiler can't load them (warning CS9057), so no code would be generated. Build with the .NET SDK 10.0.100 or later (check global.json)." />
+  </Target>
+</Project>

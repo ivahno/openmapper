@@ -7,6 +7,7 @@
     <IsPackable>true</IsPackable>
     <IsAotCompatible>true</IsAotCompatible>
     <Description>Build-time SQL mapping without an ORM, provider-neutral core: [Sql] partial methods, table metadata attributes, session and execution helpers over ADO.NET. Use with a provider package such as OpenAutoMapper.Sql.SqlServer.</Description>
+    <OamPackageReadme>$(MSBuildThisFileDirectory)README.md</OamPackageReadme>
     <PackageTags>$(PackageTags);sql;ado.net;dapper-alternative</PackageTags>
   </PropertyGroup>
   <ItemGroup>

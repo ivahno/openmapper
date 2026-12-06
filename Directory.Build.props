@@ -40,10 +40,14 @@
     <PackageReference Include="Microsoft.SourceLink.GitHub" PrivateAssets="All" />
   </ItemGroup>
 
-  <!-- Include icon.png and README.md in NuGet packages -->
+  <!-- Include icon.png and a README.md in NuGet packages. A package with a README of its own sets OamPackageReadme
+       in its project file (properties are evaluated before items, so the item below sees it). -->
+  <PropertyGroup>
+    <OamPackageReadme Condition="'$(OamPackageReadme)' == ''">$(MSBuildThisFileDirectory)README.md</OamPackageReadme>
+  </PropertyGroup>
   <ItemGroup Condition="'$(IsPackable)' == 'true'">
     <None Include="$(MSBuildThisFileDirectory)icon.png" Pack="true" PackagePath="" />
-    <None Include="$(MSBuildThisFileDirectory)README.md" Pack="true" PackagePath="" />
+    <None Include="$(OamPackageReadme)" Pack="true" PackagePath="README.md" />
   </ItemGroup>
 
 </Project>

@@ -62,6 +62,57 @@ for id in OpenAutoMapper.Abstractions OpenAutoMapper.Core OpenAutoMapper OpenAut
   fi
 done
 
+# release.yml pushes every package in the output folder, so it must hold exactly the expected ones (the standalone
+# generator package is optional, see above).
+for pkg in "$OUT"/*.nupkg "$OUT"/*.snupkg; do
+  [ -e "$pkg" ] || continue
+  name="$(basename "$pkg")"
+  id="${name%.$VERSION.nupkg}"
+  id="${id%.$VERSION.snupkg}"
+  case "$id" in
+    OpenAutoMapper.Abstractions|OpenAutoMapper.Core|OpenAutoMapper|OpenAutoMapper.DependencyInjection|OpenAutoMapper.Generator|\
+    OpenAutoMapper.Sql|OpenAutoMapper.Sql.SqlServer|OpenAutoMapper.Sql.Testing|OpenAutoMapper.Cli) ;;
+    *)
+      echo "FAIL: unexpected package in $OUT: $name (expected version $VERSION of a known package)"
+      exit 1
+      ;;
+  esac
+done
+
+# Only the meta-package and the provider package carry generators; the SQL core, the testing package and the tool must not.
+for id in OpenAutoMapper.Sql OpenAutoMapper.Sql.Testing OpenAutoMapper.Cli; do
+  LISTING="$(unzip -l "$OUT/$id.$VERSION.nupkg" | awk '{ print $4 }')"
+  if grep -q '^analyzers/' <<<"$LISTING"; then
+    echo "FAIL: $id.$VERSION.nupkg carries an analyzers/ folder; only OpenAutoMapper and OpenAutoMapper.Sql.SqlServer may."
+    exit 1
+  fi
+done
+
+# Each package shows a README on nuget.org: the SQL packages and the tool their own, the others the repository's.
+REPO_README_TITLE="$(head -1 "$REPO_ROOT/README.md")"
+for id in OpenAutoMapper.Abstractions OpenAutoMapper.Core OpenAutoMapper OpenAutoMapper.DependencyInjection OpenAutoMapper.Sql OpenAutoMapper.Sql.SqlServer OpenAutoMapper.Sql.Testing OpenAutoMapper.Cli; do
+  case "$id" in
+    OpenAutoMapper.Sql*|OpenAutoMapper.Cli) expected="# $id" ;;
+    *) expected="$REPO_README_TITLE" ;;
+  esac
+  title="$(unzip -p "$OUT/$id.$VERSION.nupkg" README.md)"
+  title="${title%%$'\n'*}"
+  if [ "$title" != "$expected" ]; then
+    echo "FAIL: $id.$VERSION.nupkg has the README starting '$title'; expected '$expected'."
+    exit 1
+  fi
+done
+# Both generator packages stop a build on a compiler too old to load their generator (OM0001), not silently.
+for id in OpenAutoMapper OpenAutoMapper.Sql.SqlServer; do
+  LISTING="$(unzip -l "$OUT/$id.$VERSION.nupkg" | awk '{ print $4 }')"
+  if ! grep -qx "buildTransitive/$id.targets" <<<"$LISTING"; then
+    echo "FAIL: $id.$VERSION.nupkg lacks buildTransitive/$id.targets (the OM0001 compiler check)."
+    echo "$LISTING"
+    exit 1
+  fi
+done
+echo "    OK: exactly the expected packages, each with its README; generators only where they belong, with the compiler check"
+
 # The meta-package must carry the source generator, or consumers get no generated code.
 # (List first, then grep: piping unzip into `grep -q` fails under pipefail when grep
 # exits early and unzip gets SIGPIPE.)
