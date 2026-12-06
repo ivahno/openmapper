@@ -42,6 +42,16 @@ jobs:
       - name: Test
         run: dotnet test --no-build -c Release
 
+      - name: SQL integration tests (SQL Server 2022 via Testcontainers)
+        env:
+          OAM_SQL_INTEGRATION: '1'
+        run: >
+          dotnet test tests/OpenAutoMapper.Sql.IntegrationTests --no-build -c Release
+          --logger trx --results-directory TestResults/sql
+
+      - name: Assert SQL integration tests ran
+        run: python3 eng/assert-tests-ran.py TestResults/sql 2
+
       # Same script as the CI release dry run and the package smoke test.
       - name: Pack and verify
         run: PACK_VERSION="${{ env.VERSION }}" GENERATE_SBOM=1 ./eng/pack-and-verify.sh nupkg
