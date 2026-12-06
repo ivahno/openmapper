@@ -66,37 +66,8 @@ jobs:
 
       - name: Coverage Gate (70% minimum)
         if: matrix.os == 'ubuntu-latest'
-        run: |
-          # Coverlet writes one summary report per test run and also per-module
-          # copies under an In/ folder. Summing every copy counts the same lines
-          # twice and makes this gate fail or pass depending on which copies exist.
-          FILES=$(find TestResults -mindepth 2 -maxdepth 2 -name 'coverage.cobertura.xml')
-          if [ -z "$FILES" ]; then
-            echo "::warning::No coverage files found, skipping gate"
-            exit 0
-          fi
-          TOTAL_COVERED=0
-          TOTAL_COVERABLE=0
-          for f in $FILES; do
-            COVERED=$(grep -oP 'lines-covered="\K[0-9]+' "$f" | head -1)
-            VALID=$(grep -oP 'lines-valid="\K[0-9]+' "$f" | head -1)
-            if [ -n "$COVERED" ] && [ -n "$VALID" ] && [ "$VALID" -gt 0 ]; then
-              TOTAL_COVERED=$((TOTAL_COVERED + COVERED))
-              TOTAL_COVERABLE=$((TOTAL_COVERABLE + VALID))
-              RATE=$(echo "scale=1; $COVERED * 100 / $VALID" | bc -l)
-              echo "  $(basename $(dirname $(dirname $f))): ${RATE}% ($COVERED/$VALID)"
-            fi
-          done
-          if [ "$TOTAL_COVERABLE" -eq 0 ]; then
-            echo "::warning::No coverable lines found, skipping gate"
-            exit 0
-          fi
-          PERCENT=$((TOTAL_COVERED * 100 / TOTAL_COVERABLE))
-          echo "Overall line coverage: ${PERCENT}% ($TOTAL_COVERED/$TOTAL_COVERABLE)"
-          if [ "$PERCENT" -lt 70 ]; then
-            echo "::error::Line coverage ${PERCENT}% is below 70% threshold"
-            exit 1
-          fi
+        # Merges every report (a line counts once, covered if any run covered it); see the script.
+        run: python3 eng/coverage-gate.py TestResults 70
 
   package-smoke:
     name: Packaged Consumer Smoke Test
