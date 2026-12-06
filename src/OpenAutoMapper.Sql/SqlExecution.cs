@@ -2,21 +2,22 @@
 
 using System;
 using System.Collections.Generic;
+using System.Data.Common;
 using System.Threading;
 using System.Threading.Tasks;
-using Microsoft.Data.SqlClient;
 
 namespace OpenAutoMapper.Sql;
 
 /// <summary>
-/// Execution helpers the generated methods call. Readers are generated per result type, so there is
+/// Provider-neutral execution helpers the generated methods call (row counts and other
+/// dialect-specific helpers live in the provider packages). Readers are generated per result type, so there is
 /// no reflection; each reader first checks the result shape (<see cref="SqlShape.Verify"/>).
 /// </summary>
 public static class SqlExecution
 {
     /// <summary>The first row, or default when there is none (also the result of a compare-and-set
     /// <c>UPDATE … OUTPUT …</c> whose condition matched no row: a conflict, not an exception).</summary>
-    public static async Task<T?> QueryFirstOrDefaultAsync<T>(SqlCommand command, Func<SqlDataReader, T> read, CancellationToken cancellationToken)
+    public static async Task<T?> QueryFirstOrDefaultAsync<T>(DbCommand command, Func<DbDataReader, T> read, CancellationToken cancellationToken)
     {
         using (command)
         {
@@ -26,7 +27,7 @@ public static class SqlExecution
     }
 
     /// <summary>All rows.</summary>
-    public static async Task<IReadOnlyList<T>> QueryListAsync<T>(SqlCommand command, Func<SqlDataReader, T> read, CancellationToken cancellationToken)
+    public static async Task<IReadOnlyList<T>> QueryListAsync<T>(DbCommand command, Func<DbDataReader, T> read, CancellationToken cancellationToken)
     {
         using (command)
         {
@@ -42,23 +43,12 @@ public static class SqlExecution
     }
 
     /// <summary>The first column of the first row; default for no row or DBNull.</summary>
-    public static async Task<T?> ScalarAsync<T>(SqlCommand command, CancellationToken cancellationToken)
+    public static async Task<T?> ScalarAsync<T>(DbCommand command, CancellationToken cancellationToken)
     {
         using (command)
         {
             var value = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
             return value is null or DBNull ? default : (T)value;
         }
-    }
-
-    /// <summary>
-    /// Rows affected by the last statement, read with <c>SELECT @@ROWCOUNT</c> after it. Unlike
-    /// <c>ExecuteNonQuery</c>'s return value, this works under <c>SET NOCOUNT ON</c> (which makes it -1).
-    /// </summary>
-    public static async Task<int> RowCountAsync(SqlCommand command, CancellationToken cancellationToken)
-    {
-        command.CommandText += "\nSELECT @@ROWCOUNT;";
-        var count = await ScalarAsync<int>(command, cancellationToken).ConfigureAwait(false);
-        return count;
     }
 }

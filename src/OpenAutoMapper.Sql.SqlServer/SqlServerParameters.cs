@@ -6,7 +6,7 @@ using System.Data;
 using Microsoft.Data.SqlClient;
 using Microsoft.Data.SqlClient.Server;
 
-namespace OpenAutoMapper.Sql;
+namespace OpenAutoMapper.Sql.SqlServer;
 
 /// <summary>
 /// Typed parameter factories. Every parameter carries the exact SQL type of the column it is
@@ -15,7 +15,7 @@ namespace OpenAutoMapper.Sql;
 /// </summary>
 [System.Diagnostics.CodeAnalysis.SuppressMessage("Naming", "CA1720:Identifier contains type name",
     Justification = "Factory names mirror SqlDbType members (Int, Char, Decimal, ...) on purpose.")]
-public static class SqlParameters
+public static class SqlServerParameters
 {
     public static SqlParameter VarChar(string name, string? value, int size) => Create(name, SqlDbType.VarChar, value, size);
 
@@ -72,12 +72,33 @@ public static class SqlParameters
     /// <summary>A rowversion value (binary(8)), e.g. for <c>WHERE RV = @rv</c> compare-and-set.</summary>
     public static SqlParameter RowVersion(string name, byte[]? value) => Create(name, SqlDbType.Timestamp, value);
 
-    /// <summary>A table-valued parameter of the given user-defined table type (see <see cref="SqlTvp"/>).</summary>
+    /// <summary>A table-valued parameter of the given user-defined table type (see <see cref="SqlServerTvp"/>).</summary>
     public static SqlParameter Structured(string name, string typeName, IEnumerable<SqlDataRecord>? rows)
     {
         // An empty sequence must be passed as null: SqlClient rejects TVPs with no rows.
         IEnumerable<SqlDataRecord>? value = rows is null ? null : NullIfEmpty(rows);
         return new SqlParameter(name, SqlDbType.Structured) { TypeName = typeName, Value = value };
+    }
+
+    /// <summary>
+    /// A parameter typed from a SQL Server type name ("varchar(20)", "decimal(9,2)", "datetime2(3)"),
+    /// for SQL built at runtime from metadata. Generated code calls the typed factories directly.
+    /// </summary>
+    public static SqlParameter FromStoreType(string name, string storeType, object? value)
+    {
+        var type = SqlServerStoreType.Parse(storeType);
+        var parameter = Create(name, type.Type, value, type.Size);
+        if (type.Type == SqlDbType.Decimal)
+        {
+            parameter.Precision = type.Precision;
+            parameter.Scale = type.Scale;
+        }
+        else if (type.Type is SqlDbType.DateTime2 or SqlDbType.DateTimeOffset or SqlDbType.Time)
+        {
+            parameter.Scale = type.Scale;
+        }
+
+        return parameter;
     }
 
     private static SqlParameter Create(string name, SqlDbType type, object? value, int size = 0)

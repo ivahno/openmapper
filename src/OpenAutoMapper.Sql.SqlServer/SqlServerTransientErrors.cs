@@ -5,7 +5,7 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using Microsoft.Data.SqlClient;
 
-namespace OpenAutoMapper.Sql;
+namespace OpenAutoMapper.Sql.SqlServer;
 
 /// <summary>
 /// Classifies SQL Server failures that are worth retrying, for callers' retry policies (for example
@@ -18,7 +18,7 @@ namespace OpenAutoMapper.Sql;
 /// <c>SqlServerTransientExceptionDetector</c> (MIT License, Copyright (c) .NET Foundation and
 /// Contributors), retrieved 2026-12-06, so retry behaviour matches what EF users get.
 /// </remarks>
-public static class SqlTransientErrors
+public static class SqlServerTransientErrors
 {
     private static readonly HashSet<int> _transientNumbers =
     [

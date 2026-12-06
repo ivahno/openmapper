@@ -3,6 +3,7 @@
 - **Status:** Accepted (2026-12-06, maintainer approval). D2 settled 2026-12-06 by the merge prototype (see D2).
 - **Date:** 2026-12-06
 - **Scope:** new packages `OpenAutoMapper.Sql`, `OpenAutoMapper.Sql.Testing`, `OpenAutoMapper.Cli` (`oam`)
+- **Amended by:** ADR 0002 (provider-neutral core; SQL Server specifics move to `OpenAutoMapper.Sql.SqlServer`; store types as text)
 
 ## Context
 

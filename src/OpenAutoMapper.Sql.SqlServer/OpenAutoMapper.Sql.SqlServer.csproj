@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- SQL Server provider for OpenAutoMapper.Sql (ADR 0002): Microsoft.Data.SqlClient session, typed
+       parameters, table-valued parameters, row counts and transient-error rules. The build-time
+       generator for SQL Server (with the T-SQL parser merged in) is added to this package in OM4. -->
+  <PropertyGroup>
+    <TargetFrameworks>net8.0;net10.0;net11.0</TargetFrameworks>
+    <IsPackable>true</IsPackable>
+    <IsAotCompatible>true</IsAotCompatible>
+    <Description>SQL Server provider for OpenAutoMapper.Sql: build-time SQL mapping for Microsoft.Data.SqlClient without an ORM, typed parameters, no runtime reflection (Native AOT).</Description>
+    <PackageTags>$(PackageTags);sql;sqlclient;sql-server;dapper-alternative</PackageTags>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="OpenAutoMapper.Sql.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../OpenAutoMapper.Sql/OpenAutoMapper.Sql.csproj" />
+    <!-- 7.1.x on net8.0, 8.x on net10.0/net11.0 (ADR 0001 D1; see Directory.Packages.props). -->
+    <PackageReference Include="Microsoft.Data.SqlClient" />
+  </ItemGroup>
+</Project>

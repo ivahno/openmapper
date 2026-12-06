@@ -5,14 +5,14 @@ using System.Collections.Generic;
 using System.Data;
 using Microsoft.Data.SqlClient.Server;
 
-namespace OpenAutoMapper.Sql;
+namespace OpenAutoMapper.Sql.SqlServer;
 
 /// <summary>
 /// Rows for single-column table-valued parameters, the safe way to pass a list (<c>WHERE Id IN
 /// (SELECT Value FROM @ids)</c>): one parameter regardless of list length, no 2,100-parameter limit
 /// and one cached plan. The column is named "Value" unless given.
 /// </summary>
-public static class SqlTvp
+public static class SqlServerTvp
 {
     public static IEnumerable<SqlDataRecord> Ints(IEnumerable<int> values, string column = "Value") =>
         Rows(values, new SqlMetaData(column, SqlDbType.Int), static (r, v) => r.SetInt32(0, v));

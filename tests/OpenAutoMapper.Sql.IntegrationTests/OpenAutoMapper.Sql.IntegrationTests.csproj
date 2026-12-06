@@ -18,7 +18,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="../../src/OpenAutoMapper.Sql/OpenAutoMapper.Sql.csproj" />
+    <ProjectReference Include="../../src/OpenAutoMapper.Sql.SqlServer/OpenAutoMapper.Sql.SqlServer.csproj" />
   </ItemGroup>
 
   <ItemGroup>
