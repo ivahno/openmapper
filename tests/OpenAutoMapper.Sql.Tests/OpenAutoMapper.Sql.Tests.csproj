@@ -15,5 +15,6 @@
 
   <ItemGroup>
     <ProjectReference Include="../../src/OpenAutoMapper.Sql.SqlServer/OpenAutoMapper.Sql.SqlServer.csproj" />
+    <ProjectReference Include="../../src/OpenAutoMapper.Sql.Testing/OpenAutoMapper.Sql.Testing.csproj" />
   </ItemGroup>
 </Project>

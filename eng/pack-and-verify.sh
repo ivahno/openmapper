@@ -33,7 +33,8 @@ for proj in \
   OpenAutoMapper \
   OpenAutoMapper.DependencyInjection \
   OpenAutoMapper.Sql \
-  OpenAutoMapper.Sql.SqlServer; do
+  OpenAutoMapper.Sql.SqlServer \
+  OpenAutoMapper.Sql.Testing; do
   echo "==> Packing $proj"
   if ! PACK_LOG="$(dotnet pack "$REPO_ROOT/src/$proj/$proj.csproj" "${PACK_OPTS[@]}" 2>&1)"; then
     echo "FAIL: dotnet pack failed for $proj"
@@ -52,7 +53,7 @@ VERSION="${PACK_VERSION:-$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' "$REPO_
 META_PKG="$OUT/OpenAutoMapper.$VERSION.nupkg"
 
 echo "==> Verifying packages ($VERSION)"
-for id in OpenAutoMapper.Abstractions OpenAutoMapper.Core OpenAutoMapper OpenAutoMapper.DependencyInjection OpenAutoMapper.Sql OpenAutoMapper.Sql.SqlServer; do
+for id in OpenAutoMapper.Abstractions OpenAutoMapper.Core OpenAutoMapper OpenAutoMapper.DependencyInjection OpenAutoMapper.Sql OpenAutoMapper.Sql.SqlServer OpenAutoMapper.Sql.Testing; do
   if [ ! -f "$OUT/$id.$VERSION.nupkg" ]; then
     echo "FAIL: $id.$VERSION.nupkg was not produced in $OUT"
     ls -la "$OUT"

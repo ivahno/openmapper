@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Schema checks for OpenAutoMapper.Sql (OM4b): compares every query the generator registered with what a
+       database says about it. Provider-neutral; the provider package supplies the describer (for SQL Server:
+       SqlServerSchemaDescriber in OpenAutoMapper.Sql.SqlServer). Works with any test framework. -->
+  <PropertyGroup>
+    <TargetFrameworks>net8.0;net10.0;net11.0</TargetFrameworks>
+    <IsPackable>true</IsPackable>
+    <IsAotCompatible>true</IsAotCompatible>
+    <Description>Schema checks for OpenAutoMapper.Sql: verifies every generated query against a database (result columns, types, nullability, parameter types), one test per query in any test framework.</Description>
+    <PackageTags>$(PackageTags);sql;testing;schema;drift</PackageTags>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../OpenAutoMapper.Sql/OpenAutoMapper.Sql.csproj" />
+  </ItemGroup>
+</Project>

@@ -41,11 +41,23 @@ public sealed class CompletionTests
 
         Clean(run);
         var cas = Source(run, " CompareAndSet(");
-        cas.Should().Contain("DECLARE @__oam_output TABLE ([RV] binary(8) NULL);");
+        cas.Should().Contain("DECLARE @__oam_output TABLE ([RV] binary(8) NOT NULL);");
         cas.Should().Contain("OUTPUT INSERTED.RV INTO @__oam_output WHERE ShipmentNo = @no AND RV = @rv;");
         cas.Should().Contain("SELECT [RV] FROM @__oam_output;");
         var merge = Source(run, " Merge(");
-        merge.Should().Contain("DECLARE @__oam_output TABLE ([MergeAction] nvarchar(10) NULL, [ShipmentNo] nvarchar(16) NULL);", "varchar passes through as nvarchar, whatever its collation");
+        merge.Should().Contain("DECLARE @__oam_output TABLE ([MergeAction] nvarchar(10) NOT NULL, [ShipmentNo] nvarchar(16) NOT NULL);", "varchar passes through as nvarchar, whatever its collation; no DELETE action, so INSERTED is never NULL");
+    }
+
+    [Fact]
+    public void A_MERGE_with_a_DELETE_action_has_nullable_INSERTED_columns()
+    {
+        var run = Run("""
+            [Sql("MERGE dbo.Shipment AS t USING (SELECT @no AS ShipmentNo) AS src ON t.ShipmentNo = src.ShipmentNo WHEN MATCHED THEN DELETE OUTPUT $action AS MergeAction, INSERTED.ShipmentNo;")]
+            public static partial Task<Merged?> M(ISqlSession s, [SqlParam("varchar(16)")] string no, CancellationToken ct);
+            """);
+
+        run.Ids().Should().Equal("OMSQL012");
+        run.GeneratorDiagnostics.Single().GetMessage(System.Globalization.CultureInfo.InvariantCulture).Should().Contain("ShipmentNo");
     }
 
     [Fact]

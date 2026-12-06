@@ -27,6 +27,10 @@ public sealed record ItemPlace(string Sku, string? WarehouseName, string RegionC
 
 public sealed record IdSku(int ItemId, string Sku);
 
+public sealed record PricedItem(int ItemId, decimal Price, string? Description);
+
+public sealed record SkuTotal(string Sku, decimal Total);
+
 public sealed class MergeResult
 {
     public string MergeAction { get; set; } = "";
@@ -97,6 +101,13 @@ public static partial class Queries
 
     [Sql("INSERT INTO dbo.Label (Text) OUTPUT INSERTED.LabelId VALUES (@text);")]
     public static partial Task<int> AddLabelAsync(this ISqlSession session, string text, CancellationToken cancellationToken);
+
+    [Sql("SELECT ItemId, Price, Description FROM dbo.Item WHERE Description = @description;")]
+    public static partial Task<IReadOnlyList<PricedItem>> ItemsByDescriptionAsync(this ISqlSession session, string? description, CancellationToken cancellationToken);
+
+    // Uses a temp table: SQL Server can't describe it without running it.
+    [Sql("EXEC dbo.ItemTotalsWithTemp;")]
+    public static partial Task<IReadOnlyList<SkuTotal>> ItemTotalsAsync(this ISqlSession session, CancellationToken cancellationToken);
 
     [SqlReader]
     public static partial Task<IReadOnlyList<IdSku>> ReadIdSkusAsync(System.Data.Common.DbCommand command, CancellationToken cancellationToken);

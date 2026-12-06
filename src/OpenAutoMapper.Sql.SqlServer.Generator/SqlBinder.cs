@@ -261,7 +261,8 @@ internal static class SqlBinder
 
         const string Table = "@__oam_output";
         var names = columns.Select(c => "[" + c.Name.Replace("]", "]]") + "]").ToList();
-        var declare = "DECLARE " + Table + " TABLE (" + string.Join(", ", columns.Select((c, i) => names[i] + " " + TableVariableType(c.StoreType!) + " NULL")) + ");\n";
+        // NOT NULL where the column can't be NULL, so the batch is described as precisely as the plain OUTPUT.
+        var declare = "DECLARE " + Table + " TABLE (" + string.Join(", ", columns.Select((c, i) => names[i] + " " + TableVariableType(c.StoreType!) + (c.Nullable == false ? " NOT NULL" : " NULL"))) + ");\n";
         var intoAt = output.StartOffset + output.FragmentLength;
         var end = statement.StartOffset + statement.FragmentLength;
         var terminator = sql[end - 1] == ';' ? "" : ";";
@@ -582,6 +583,8 @@ internal static class SqlBinder
         private readonly HashSet<string> _ctes = new(StringComparer.OrdinalIgnoreCase);
         private readonly List<Scope> _scopes = new();
         private Entry? _target;
+        private bool _insertedNullable;
+        private bool _deletedNullable;
 
         public StatementBinder(BindContext context, TSqlFragment unit, bool isResult)
         {
@@ -655,6 +658,9 @@ internal static class SqlBinder
 
         public override void ExplicitVisit(MergeSpecification node)
         {
+            // MERGE's OUTPUT: INSERTED.* is NULL on rows a DELETE action handled, DELETED.* on inserted rows.
+            _insertedNullable = node.ActionClauses.Any(a => a.Action is DeleteMergeAction);
+            _deletedNullable = node.ActionClauses.Any(a => a.Action is InsertMergeAction);
             var scope = Push();
             _target = ResolveTarget(scope, node.Target, node.TableAlias?.Value);
             Register(scope, node.TableReference, false);
@@ -1039,7 +1045,10 @@ internal static class SqlBinder
             if (identifiers.Count >= 2)
             {
                 var qualifier = identifiers[identifiers.Count - 2].Value;
-                entry = (Same(qualifier, "inserted") || Same(qualifier, "deleted")) && _target is not null ? _target : Lookup(qualifier);
+                var pseudo = Same(qualifier, "inserted") ? _insertedNullable : Same(qualifier, "deleted") ? _deletedNullable : (bool?)null;
+                entry = pseudo is { } pseudoNullable && _target is not null
+                    ? (pseudoNullable ? new Entry(_target.Source, true) : _target)
+                    : Lookup(qualifier);
                 if (entry is null)
                 {
                     _context.Report("alias:" + qualifier, SqlDiagnostics.UnknownObject, qualifier, "alias or table");
