@@ -1,0 +1,161 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Runtime.CompilerServices;
+using System.Threading;
+using System.Threading.Tasks;
+using FluentAssertions;
+using Microsoft.Data.SqlClient;
+using OpenAutoMapper.Cli;
+using OpenAutoMapper.Cli.Scaffold;
+using OpenAutoMapper.Sql.IntegrationTests.Fixture;
+using OpenAutoMapper.Sql.SqlServer;
+using Xunit;
+using Xunit.Abstractions;
+
+namespace OpenAutoMapper.Sql.IntegrationTests;
+
+/// <summary>OM5a: the oam tool against the SQL Server fixture.</summary>
+[Collection(SqlServerGroup.Name)]
+[Trait("Category", "SqlIntegration")]
+public sealed class CliTests(SqlServerFixture fixture, ITestOutputHelper log) : IDisposable
+{
+    private readonly string _output = Directory.CreateTempSubdirectory("oam-cli-").FullName;
+
+    public void Dispose() => Directory.Delete(_output, recursive: true);
+
+    [SqlFact]
+    public async Task Scaffolded_metadata_is_the_hand_written_fixture_metadata_and_verifies_clean()
+    {
+        await using var connection = await fixture.OpenAsync();
+        var session = new SqlServerSession(connection);
+
+        var (exit, text) = await Oam(session, "sql", "scaffold", "--output", _output, "--namespace", "Fixture.Data");
+        var (verify, report) = await Oam(session, "sql", "scaffold", "--verify-types", "--output", _output);
+
+        exit.Should().Be(0, text);
+        Directory.GetFiles(_output).Select(Path.GetFileName).Should().BeEquivalentTo(
+            "SqlMetadata.cs", "Item.cs", "ItemAudit.cs", "Label.cs", "Shipment.cs", "Warehouse.cs", "VwItemWithWarehouse.cs");
+        var scaffolded = MetadataFileReader.Read([Path.Combine(_output, "SqlMetadata.cs")]);
+        var handWritten = MetadataFileReader.Read([HandWrittenMetadata()]);
+        scaffolded.Problems.Should().BeEmpty();
+        scaffolded.Tables.Should().Equal(handWritten.Tables, "scaffolding the fixture gives exactly the metadata written by hand for it");
+        verify.Should().Be(0, report);
+        report.Should().Contain("The metadata matches the database (6 table(s) and view(s)).");
+        File.ReadAllText(Path.Combine(_output, "Warehouse.cs")).Should().Contain("public string? DisplayName { get; set; }").And.Contain("select it AS DisplayName");
+    }
+
+    [SqlFact]
+    public async Task Verify_types_fails_on_drift_and_cannot_pass_on_nothing()
+    {
+        await using var connection = await fixture.OpenAsync();
+        (await Oam(new SqlServerSession(connection), "sql", "scaffold", "--metadata-only", "--output", _output)).Exit.Should().Be(0);
+        await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync();
+        var session = new SqlServerSession(connection, transaction);
+        await using (var alter = session.CreateCommand("ALTER TABLE dbo.Label ALTER COLUMN Text varchar(80) COLLATE Cyrillic_General_CI_AS NULL;"))
+        {
+            await alter.ExecuteNonQueryAsync();
+        }
+
+        var (drift, report) = await Oam(session, "sql", "scaffold", "--verify-types", "--output", _output);
+        var (empty, emptyReport) = await Oam(session, "sql", "scaffold", "--verify-types", "--output", Directory.CreateTempSubdirectory("oam-empty-").FullName);
+
+        drift.Should().Be(1, report);
+        report.Should().Contain("dbo.Label: failed").And.Contain("Column 'Text' is varchar(80) in the database but varchar(40) in the metadata");
+        empty.Should().Be(2);
+        emptyReport.Should().Contain("no [assembly: SqlColumn] metadata").And.Contain("oam sql verify");
+        Directory.GetFiles(_output).Select(Path.GetFileName).Should().Equal("SqlMetadata.cs");
+        await transaction.RollbackAsync();
+    }
+
+    [SqlFact]
+    public async Task Procedure_result_types_are_described_or_stubbed_and_never_overwritten_without_force()
+    {
+        await using var connection = await fixture.OpenAsync();
+        var session = new SqlServerSession(connection);
+
+        var (exit, text) = await Oam(session, "sql", "scaffold", "--procedure", "dbo.ItemsByIds", "--procedure", "ItemTotals*", "--records", "--output", _output);
+        var (again, againText) = await Oam(session, "sql", "scaffold", "--procedure", "dbo.ItemsByIds", "--output", _output);
+
+        exit.Should().Be(0, text);
+        text.Should().Contain("warning: dbo.ItemTotalsWithTemp: SQL Server can't describe its result without running it");
+        File.ReadAllText(Path.Combine(_output, "ItemsByIdsResult.cs")).Should()
+            .Contain("public sealed record ItemsByIdsResult(int ItemId, string Sku);")
+            .And.Contain("[SqlParam(\"dbo.IntList\", IsTableType = true)]");
+        File.Exists(Path.Combine(_output, "SqlMetadata.cs")).Should().BeFalse("scaffolding procedures alone leaves the metadata file alone");
+        File.ReadAllText(Path.Combine(_output, "ItemTotalsWithTempResult.cs")).Should().Contain("TODO: one property per result column");
+        again.Should().Be(2);
+        againText.Should().Contain("add --force to overwrite");
+    }
+
+    [SqlFact]
+    public async Task Proc_template_runs_an_undescribable_procedure_only_when_asked_and_only_on_the_fixture()
+    {
+        await using var connection = await fixture.OpenAsync();
+        var session = new SqlServerSession(connection);
+
+        var (stub, stubText) = await Oam(session, "sql", "proc-template", "--procedure", "dbo.ItemTotalsWithTemp", "--output", _output);
+        var (ran, ranText) = await Oam(session, "sql", "proc-template", "--procedure", "dbo.ItemTotalsWithTemp", "--run-on-fixture", "--force", "--output", _output);
+        var written = File.ReadAllText(Path.Combine(_output, "ItemTotalsWithTempResult.cs"));
+
+        await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync();
+        await using (var drop = connection.CreateCommand())
+        {
+            drop.Transaction = transaction;
+            drop.CommandText = "EXEC sys.sp_dropextendedproperty @name = N'oam.fixture';";
+            await drop.ExecuteNonQueryAsync();
+        }
+
+        var (refused, refusedText) = await Oam(new SqlServerSession(connection, transaction), "sql", "proc-template", "--procedure", "dbo.ItemTotalsWithTemp", "--run-on-fixture", "--force", "--output", _output);
+        await transaction.RollbackAsync();
+
+        stub.Should().Be(1, stubText);
+        stubText.Should().Contain("add --run-on-fixture");
+        ran.Should().Be(0, ranText);
+        written.Should().Contain("public string Sku { get; set; }").And.Contain("public decimal Total { get; set; }");
+        refused.Should().Be(1, refusedText);
+        refusedText.Should().Contain("It was not run: the database has no fixture marker");
+    }
+
+    [SqlFact]
+    public async Task A_statement_template_takes_declared_parameters()
+    {
+        await using var connection = await fixture.OpenAsync();
+
+        var (exit, text) = await Oam(new SqlServerSession(connection), "sql", "proc-template", "--sql", "SELECT ItemId, Sku, Name FROM dbo.Item WHERE Sku LIKE @prefix;", "--param", "@prefix varchar(20)", "--name", "SkuRow", "--records", "--output", _output);
+
+        exit.Should().Be(0, text);
+        File.ReadAllText(Path.Combine(_output, "SkuRow.cs")).Should().Contain("public sealed record SkuRow(int ItemId, string Sku, string? Name);");
+    }
+
+    [SqlFact]
+    public async Task The_real_connection_path_works_and_never_prints_the_password()
+    {
+        var password = new SqlConnectionStringBuilder(fixture.ConnectionString).Password;
+        var services = new CliServices { Environment = name => name == "OAM_FIXTURE" ? fixture.ConnectionString : null };
+        var output = new StringWriter();
+
+        var exit = await OamCli.RunAsync(["sql", "scaffold", "--connection-env", "OAM_FIXTURE", "--metadata-only", "--output", _output], output, output, services, CancellationToken.None);
+        var verifyExit = await OamCli.RunAsync(["sql", "scaffold", "--connection-env", "OAM_FIXTURE", "--verify-types", "--output", _output], output, output, services, CancellationToken.None);
+        var bad = new SqlConnectionStringBuilder(fixture.ConnectionString) { InitialCatalog = "NoSuchDatabase" }.ConnectionString;
+        var badExit = await OamCli.RunAsync(["sql", "scaffold", "--connection", bad, "--output", _output], output, output, services, CancellationToken.None);
+
+        log.WriteLine(output.ToString());
+        exit.Should().Be(0);
+        verifyExit.Should().Be(0);
+        badExit.Should().Be(2);
+        password.Should().NotBeNullOrEmpty();
+        output.ToString().Should().NotContain(password).And.NotContain(fixture.ConnectionString);
+    }
+
+    private async Task<(int Exit, string Text)> Oam(SqlServerSession session, params string[] args)
+    {
+        var output = new StringWriter();
+        var exit = await OamCli.RunAsync(args, output, output, new CliServices { Session = session }, CancellationToken.None);
+        log.WriteLine($"oam {string.Join(' ', args)} -> {exit}\n{output}");
+        return (exit, output.ToString());
+    }
+
+    private static string HandWrittenMetadata([CallerFilePath] string here = "") => Path.Combine(Path.GetDirectoryName(here)!, "Data", "SchemaMetadata.cs");
+}

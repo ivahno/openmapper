@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The `oam` dotnet tool (OM5): scaffolds C# table metadata and row types from SQL Server, checks the
+       metadata against the database, writes result types for procedures, and checks a project's wiring.
+       Runs only catalog and describe queries; user SQL runs only on a database carrying the fixture marker,
+       and only when asked. Connection strings and passwords are never printed. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFrameworks>net8.0;net10.0;net11.0</TargetFrameworks>
+    <IsPackable>true</IsPackable>
+    <PackAsTool>true</PackAsTool>
+    <ToolCommandName>oam</ToolCommandName>
+    <PackageId>OpenAutoMapper.Cli</PackageId>
+    <AssemblyName>oam</AssemblyName>
+    <RootNamespace>OpenAutoMapper.Cli</RootNamespace>
+    <Description>The oam tool for OpenAutoMapper.Sql: scaffold C# table metadata and row types from SQL Server, verify the metadata against a database, write procedure result types, check a project's wiring.</Description>
+    <PackageTags>$(PackageTags);sql;sql-server;scaffold;cli;dotnet-tool</PackageTags>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="OpenAutoMapper.Cli.Tests" />
+    <InternalsVisibleTo Include="OpenAutoMapper.Sql.IntegrationTests" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../OpenAutoMapper.Sql.SqlServer/OpenAutoMapper.Sql.SqlServer.csproj" />
+    <ProjectReference Include="../OpenAutoMapper.Sql.Testing/OpenAutoMapper.Sql.Testing.csproj" />
+    <PackageReference Include="System.CommandLine" />
+    <!-- Syntax only: reads [assembly: SqlColumn] from metadata files without building. -->
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
+  </ItemGroup>
+</Project>

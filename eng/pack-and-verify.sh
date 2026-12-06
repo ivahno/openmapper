@@ -34,7 +34,8 @@ for proj in \
   OpenAutoMapper.DependencyInjection \
   OpenAutoMapper.Sql \
   OpenAutoMapper.Sql.SqlServer \
-  OpenAutoMapper.Sql.Testing; do
+  OpenAutoMapper.Sql.Testing \
+  OpenAutoMapper.Cli; do
   echo "==> Packing $proj"
   if ! PACK_LOG="$(dotnet pack "$REPO_ROOT/src/$proj/$proj.csproj" "${PACK_OPTS[@]}" 2>&1)"; then
     echo "FAIL: dotnet pack failed for $proj"
@@ -53,7 +54,7 @@ VERSION="${PACK_VERSION:-$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' "$REPO_
 META_PKG="$OUT/OpenAutoMapper.$VERSION.nupkg"
 
 echo "==> Verifying packages ($VERSION)"
-for id in OpenAutoMapper.Abstractions OpenAutoMapper.Core OpenAutoMapper OpenAutoMapper.DependencyInjection OpenAutoMapper.Sql OpenAutoMapper.Sql.SqlServer OpenAutoMapper.Sql.Testing; do
+for id in OpenAutoMapper.Abstractions OpenAutoMapper.Core OpenAutoMapper OpenAutoMapper.DependencyInjection OpenAutoMapper.Sql OpenAutoMapper.Sql.SqlServer OpenAutoMapper.Sql.Testing OpenAutoMapper.Cli; do
   if [ ! -f "$OUT/$id.$VERSION.nupkg" ]; then
     echo "FAIL: $id.$VERSION.nupkg was not produced in $OUT"
     ls -la "$OUT"
@@ -105,6 +106,15 @@ if ! grep -q 'id="OpenAutoMapper.Sql"' <<<"$SQL_NUSPEC"; then
   exit 1
 fi
 echo "    OK: merged SQL generator ($SQL_ANALYZER_SIZE bytes) is bundled in OpenAutoMapper.Sql.SqlServer.$VERSION.nupkg"
+
+# The CLI must pack as a dotnet tool (oam), or `dotnet tool install` refuses it.
+CLI_NUSPEC="$(unzip -p "$OUT/OpenAutoMapper.Cli.$VERSION.nupkg" OpenAutoMapper.Cli.nuspec)"
+if ! grep -q 'packageType name="DotnetTool"' <<<"$CLI_NUSPEC"; then
+  echo "FAIL: OpenAutoMapper.Cli.$VERSION.nupkg is not a DotnetTool package:"
+  echo "$CLI_NUSPEC"
+  exit 1
+fi
+echo "    OK: OpenAutoMapper.Cli.$VERSION.nupkg is a dotnet tool (oam)"
 
 if [ "${GENERATE_SBOM:-0}" = "1" ]; then
   echo "==> Generating SBOM"

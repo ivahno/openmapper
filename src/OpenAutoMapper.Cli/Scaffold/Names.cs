@@ -1,0 +1,116 @@
+using System.Text;
+using Microsoft.CodeAnalysis.CSharp;
+
+namespace OpenAutoMapper.Cli.Scaffold;
+
+/// <summary>SQL names to C# identifiers, and SQL Server types to C# types.</summary>
+internal static class Names
+{
+    /// <summary>
+    /// PascalCase from the parts between separators ("Display Name" → DisplayName, "Region.Code" → RegionCode,
+    /// "is_active" → IsActive); the rest of each part keeps its case. A leading digit gets "_"; a keyword gets "@".
+    /// </summary>
+    public static string Identifier(string sqlName)
+    {
+        var text = new StringBuilder();
+        var upper = true;
+        foreach (var c in sqlName)
+        {
+            if (char.IsLetterOrDigit(c))
+            {
+                text.Append(upper ? char.ToUpperInvariant(c) : c);
+                upper = false;
+            }
+            else
+            {
+                upper = true;
+            }
+        }
+
+        if (text.Length == 0)
+        {
+            text.Append("Column");
+        }
+
+        if (char.IsDigit(text[0]))
+        {
+            text.Insert(0, '_');
+        }
+
+        var identifier = text.ToString();
+        return SyntaxFacts.GetKeywordKind(identifier) != SyntaxKind.None ? "@" + identifier : identifier;
+    }
+
+    /// <summary>Member identifiers for columns: unique, and never the containing type's name (CS0542).</summary>
+    public static IReadOnlyList<string> Members(string typeName, IEnumerable<string> columns)
+    {
+        var used = new HashSet<string>(StringComparer.Ordinal) { typeName.TrimStart('@') };
+        var result = new List<string>();
+        foreach (var column in columns)
+        {
+            var name = Identifier(column);
+            var bare = name.TrimStart('@');
+            var candidate = bare;
+            for (var i = 1; used.Contains(candidate); i++)
+            {
+                candidate = bare + i.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            }
+
+            used.Add(candidate);
+            result.Add(candidate == bare ? name : candidate);
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// The C# type for a SQL Server type, without nullability; null when unsupported (sql_variant, geography, ...).
+    /// Non-keyword types are written System-qualified, so the file compiles without implicit usings.
+    /// </summary>
+    public static string? ClrType(string storeType)
+    {
+        var name = BaseName(storeType);
+        return name switch
+        {
+            "bit" => "bool",
+            "tinyint" => "byte",
+            "smallint" => "short",
+            "int" => "int",
+            "bigint" => "long",
+            "decimal" or "numeric" or "money" or "smallmoney" => "decimal",
+            "float" => "double",
+            "real" => "float",
+            "char" or "varchar" or "nchar" or "nvarchar" or "text" or "ntext" or "xml" => "string",
+            "date" => "System.DateOnly",
+            "datetime" or "datetime2" or "smalldatetime" => "System.DateTime",
+            "datetimeoffset" => "System.DateTimeOffset",
+            "time" => "System.TimeOnly",
+            "uniqueidentifier" => "System.Guid",
+            "binary" or "varbinary" or "image" or "rowversion" or "timestamp" => "byte[]",
+            _ => null,
+        };
+    }
+
+    public static bool IsReferenceType(string clrType) => clrType is "string" or "byte[]";
+
+    public static string BaseName(string storeType)
+    {
+        var text = storeType.Trim().ToLowerInvariant();
+        var open = text.IndexOf('(', StringComparison.Ordinal);
+        return open < 0 ? text : text.Substring(0, open).Trim();
+    }
+
+    /// <summary>[name], with ] doubled.</summary>
+    public static string Quote(string name) => "[" + name.Replace("]", "]]", StringComparison.Ordinal) + "]";
+
+    /// <summary>A C# string literal.</summary>
+    public static string Literal(string value) =>
+        "\"" + value.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal) + "\"";
+
+    /// <summary>Whether <paramref name="name"/> matches a pattern with * and ? wildcards (case-insensitive).</summary>
+    public static bool Matches(string pattern, string name)
+    {
+        var regex = "^" + System.Text.RegularExpressions.Regex.Escape(pattern).Replace("\\*", ".*", StringComparison.Ordinal).Replace("\\?", ".", StringComparison.Ordinal) + "$";
+        return System.Text.RegularExpressions.Regex.IsMatch(name, regex, System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+    }
+}
