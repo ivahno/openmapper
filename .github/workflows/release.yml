@@ -4,10 +4,9 @@ on:
   push:
     tags: ['v*']
 
+# Least privilege by default; only the publish job can mint the OIDC token.
 permissions:
-  contents: write
-  packages: write
-  id-token: write
+  contents: read
 
 env:
   DOTNET_NOLOGO: true
@@ -15,10 +14,9 @@ env:
   DOTNET_SKIP_FIRST_TIME_EXPERIENCE: true
 
 jobs:
-  release:
-    name: Build, Test & Publish
+  test:
+    name: Build, Test & Pack
     runs-on: ubuntu-latest
-    environment: production
     steps:
       - uses: actions/checkout@v7
         with:
@@ -30,7 +28,7 @@ jobs:
           dotnet-version: '10.0.x'
 
       - name: Extract version from tag
-        run: echo "VERSION=${GITHUB_REF#refs/tags/v}" >> $GITHUB_ENV
+        run: echo "VERSION=${GITHUB_REF#refs/tags/v}" >> "$GITHUB_ENV"
 
       - name: Restore
         run: dotnet restore
@@ -41,37 +39,34 @@ jobs:
       - name: Test
         run: dotnet test --no-build -c Release
 
-      - name: Pack
-        run: |
-          PACK_OPTS="-c Release /p:Version=${{ env.VERSION }} /p:ContinuousIntegrationBuild=true /p:Deterministic=true --no-build -o nupkg/"
-          dotnet pack src/OpenAutoMapper.Abstractions/ $PACK_OPTS
-          dotnet pack src/OpenAutoMapper.Core/ $PACK_OPTS
-          dotnet pack src/OpenAutoMapper/ $PACK_OPTS
-          dotnet pack src/OpenAutoMapper.DependencyInjection/ $PACK_OPTS
-          dotnet pack src/OpenAutoMapper.Generator/ $PACK_OPTS || true
-          echo "Packages created:"
-          ls -la nupkg/
+      # Same script as the CI release dry run and the package smoke test.
+      - name: Pack and verify
+        run: PACK_VERSION="${{ env.VERSION }}" GENERATE_SBOM=1 ./eng/pack-and-verify.sh nupkg
 
-      - name: Verify generator is bundled in the meta-package
-        run: |
-          PKG="nupkg/OpenAutoMapper.${{ env.VERSION }}.nupkg"
-          if ! unzip -l "$PKG" | grep -q "analyzers/dotnet/cs/OpenAutoMapper.Generator.dll"; then
-            echo "::error::$PKG does not contain the source generator (analyzers/dotnet/cs/OpenAutoMapper.Generator.dll). Refusing to publish a package that would generate nothing for consumers."
-            unzip -l "$PKG"
-            exit 1
-          fi
-          echo "OK: source generator is bundled in $PKG"
+      # The publish job pushes exactly these tested packages; it never rebuilds.
+      - name: Upload packages
+        uses: actions/upload-artifact@v7
+        with:
+          name: packages
+          path: nupkg/
+          if-no-files-found: error
 
-      - name: Generate SBOM
-        run: |
-          dotnet tool install -g Microsoft.Sbom.DotNetTool || true
-          sbom-tool generate \
-            -b nupkg/ \
-            -bc src/ \
-            -pn OpenAutoMapper \
-            -pv ${{ env.VERSION }} \
-            -ps "OpenAutoMapper" \
-            -nsb https://github.com/ivahno/openmapper || echo "SBOM generation skipped"
+  publish:
+    name: Publish
+    needs: test
+    runs-on: ubuntu-latest
+    # NuGet trusted publishing is bound to this workflow file and environment.
+    environment: production
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+    steps:
+      - name: Download tested packages
+        uses: actions/download-artifact@v8
+        with:
+          name: packages
+          path: nupkg/
 
       - name: NuGet Login (Trusted Publishing via OIDC)
         id: nuget-login
