@@ -1,6 +1,6 @@
 # ADR 0001 — `OpenAutoMapper.Sql`: build-time SQL mapping without an ORM
 
-- **Status:** Accepted (2026-12-06, maintainer approval; D2 provisional until the OM4 merge prototype)
+- **Status:** Accepted (2026-12-06, maintainer approval). D2 settled 2026-12-06 by the merge prototype (see D2).
 - **Date:** 2026-12-06
 - **Scope:** new packages `OpenAutoMapper.Sql`, `OpenAutoMapper.Sql.Testing`, `OpenAutoMapper.Cli` (`oam`)
 
@@ -96,7 +96,12 @@ bumping to 16.3.0. New dependencies (SqlClient, ScriptDom, Testcontainers) widen
   session throws a clear exception on first use when invariant mode is on, which needs no build files in the
   package. An optional build-time diagnostic would need a `buildTransitive` props file declaring
   `CompilerVisibleProperty`; that is the maintainer's call (it is MSBuild wiring, not validation input).
-- **D2 — ScriptDom packaging (provisional).** Measured baseline: ScriptDom as a separate DLL next to the
+- **D2 — ScriptDom packaging: merge (settled).** Merge prototype (2026-12-06): ScriptDom 180.154.0 merged into
+  the prototype generator with `ilrepack /internalize` (dotnet-ilrepack 2.0.48), shipped as a single 6.9 MB
+  analyzer DLL. In a consumer that also referenced an analyzer bundling ScriptDom 161.9142.1, our generator ran on
+  its internalized parser and the other analyzer got its own 16.1.0.0 (before the merge both got 18.0.0.0); parse
+  errors, binding and diagnostics behaved exactly as unmerged. The text below records the decision as proposed.
+- **D2 (as proposed) — ScriptDom packaging (provisional).** Measured baseline: ScriptDom as a separate DLL next to the
   generator works and is unified upward with other analyzers' copies (F2). Recommended, but **not yet
   prototyped**: merge ScriptDom into the Sql generator assembly with its types internalized (e.g. ILRepack), so no
   same-named DLL meets another analyzer's copy in either direction. OM4 prototypes the merge first (parse,
@@ -131,7 +136,7 @@ bumping to 16.3.0. New dependencies (SqlClient, ScriptDom, Testcontainers) widen
 ## Consequences
 
 - Consumers must disable invariant globalization and, on net8, stay on SqlClient 7.1.x.
-- D2 stays provisional until the OM4 merge prototype passes.
+- D2 is settled: the Sql generator ships with ScriptDom merged and internalized.
 - The Sql generator carries a ~7 MB parser (internalized or bundled).
 - Still to verify before 1.1: F1 on win-x64 (CI), natively on linux-x64 in CI (OM1b/OM6), and F2 under Visual
   Studio.
