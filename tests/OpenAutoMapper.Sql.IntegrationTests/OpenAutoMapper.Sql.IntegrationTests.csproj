@@ -18,6 +18,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="../../src/OpenAutoMapper.Sql/OpenAutoMapper.Sql.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
     <EmbeddedResource Include="Schema/*.sql" />
   </ItemGroup>
 </Project>
