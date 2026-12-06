@@ -14,6 +14,7 @@
     <Project Path="tests/OpenAutoMapper.Benchmarks/OpenAutoMapper.Benchmarks.csproj" />
     <Project Path="tests/OpenAutoMapper.Benchmarks.Aot/OpenAutoMapper.Benchmarks.Aot.csproj" />
     <Project Path="tests/OpenAutoMapper.Projection.Tests/OpenAutoMapper.Projection.Tests.csproj" />
+    <Project Path="tests/OpenAutoMapper.Sql.IntegrationTests/OpenAutoMapper.Sql.IntegrationTests.csproj" />
   </Folder>
   <Folder Name="/samples/">
     <Project Path="samples/OpenAutoMapper.Samples.Basic/OpenAutoMapper.Samples.Basic.csproj" />
