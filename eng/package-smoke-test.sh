@@ -129,4 +129,24 @@ if ! grep -q "SMOKE OK" "$WORK/run.log"; then
   exit 1
 fi
 
+# The oam tool must install from the package and start (its own dependencies, SqlClient included, load).
+echo "==> Installing the oam tool from the local feed and starting it"
+TOOLS="$WORK/tools"
+if ! dotnet tool install OpenAutoMapper.Cli --version "$PKG_VERSION" --tool-path "$TOOLS" --add-source "$FEED" >"$WORK/tool.log" 2>&1; then
+  echo "FAIL: dotnet tool install OpenAutoMapper.Cli failed"
+  cat "$WORK/tool.log"
+  exit 1
+fi
+if ! "$TOOLS/oam" sql --help >"$WORK/oam.log" 2>&1 || ! grep -q "scaffold" "$WORK/oam.log"; then
+  echo "FAIL: the installed oam tool did not start or lacks its commands"
+  cat "$WORK/oam.log"
+  exit 1
+fi
+if "$TOOLS/oam" sql scaffold --connection-env OAM_SMOKE_NOT_SET >"$WORK/oam-error.log" 2>&1 || ! grep -q "OAM_SMOKE_NOT_SET is not set" "$WORK/oam-error.log"; then
+  echo "FAIL: oam did not report a missing connection as expected"
+  cat "$WORK/oam-error.log"
+  exit 1
+fi
+echo "    OK: oam installs, starts and reports errors"
+
 echo "==> PASS: packaged-consumer smoke test succeeded"

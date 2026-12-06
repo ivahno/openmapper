@@ -1,5 +1,6 @@
 using OpenAutoMapper.Cli.Infrastructure;
 using OpenAutoMapper.Cli.Scaffold;
+using OpenAutoMapper.Sql.Schema;
 using OpenAutoMapper.Sql.SqlServer;
 using OpenAutoMapper.Sql.Testing;
 
@@ -22,8 +23,18 @@ internal sealed record ScaffoldOptions(
 /// <summary>oam sql scaffold: metadata and row types from the database, or --verify-types to check existing metadata.</summary>
 internal static class ScaffoldCommand
 {
+    /// <summary>Checks the options before anything connects.</summary>
+    public static void Validate(ScaffoldOptions options)
+    {
+        if (options.MetadataOnly && options.Procedures.Count > 0)
+        {
+            throw new CliException("--metadata-only writes table metadata only; drop --procedure, or scaffold procedure result types in a separate run.");
+        }
+    }
+
     public static async Task<int> RunAsync(ScaffoldOptions options, SqlServerSession session, TextWriter output, TextWriter error, CancellationToken cancellationToken)
     {
+        Validate(options);
         if (options.VerifyTypes)
         {
             return await VerifyAsync(options, session, output, error, cancellationToken).ConfigureAwait(false);
@@ -53,10 +64,21 @@ internal static class ScaffoldCommand
             throw new CliException("Nothing matched the --schema, --table, --view and --procedure filters.");
         }
 
+        // One broken or unreadable object (a view over a dropped column, a table the login can't read) must not
+        // stop the rest: it is skipped and named, and the exit code says the output is incomplete.
         var tables = new List<CatalogTable>();
+        var skipped = new List<string>();
         foreach (var (schema, name, isView) in selected)
         {
-            tables.Add(await catalog.TableAsync(schema, name, isView, cancellationToken).ConfigureAwait(false));
+            try
+            {
+                tables.Add(await catalog.TableAsync(schema, name, isView, cancellationToken).ConfigureAwait(false));
+            }
+            catch (Exception exception) when (exception is SqlDescribeException or CliException or Microsoft.Data.SqlClient.SqlException)
+            {
+                skipped.Add($"{schema}.{name}");
+                error.WriteLine($"warning: skipped {schema}.{name}: {exception.Message}");
+            }
         }
 
         var writer = new WriterOptions(options.Namespace, options.Records, options.NullableAnnotations);
@@ -79,7 +101,18 @@ internal static class ScaffoldCommand
 
             foreach (var (schema, name) in procedures)
             {
-                var procedure = await catalog.ProcedureAsync(schema, name, runOnFixture: false, cancellationToken).ConfigureAwait(false);
+                CatalogProcedure procedure;
+                try
+                {
+                    procedure = await catalog.ProcedureAsync(schema, name, runOnFixture: false, cancellationToken).ConfigureAwait(false);
+                }
+                catch (Exception exception) when (exception is SqlDescribeException or CliException or Microsoft.Data.SqlClient.SqlException)
+                {
+                    skipped.Add($"{schema}.{name}");
+                    error.WriteLine($"warning: skipped {schema}.{name}: {exception.Message}");
+                    continue;
+                }
+
                 var type = typeNames[(schema, name + "Result")];
                 var source = $"A row of the result of procedure {Names.Quote(schema)}.{Names.Quote(name)}";
                 if (procedure.Result is null)
@@ -110,6 +143,12 @@ internal static class ScaffoldCommand
         foreach (var (path, _) in files)
         {
             output.WriteLine("  " + Path.GetFileName(path));
+        }
+
+        if (skipped.Count > 0)
+        {
+            output.WriteLine($"Skipped {skipped.Count} object(s), see the warnings: {string.Join(", ", skipped)}.");
+            return 1;
         }
 
         return 0;

@@ -28,7 +28,7 @@ internal static class DoctorCommand
         var project = Path.GetFullPath(Projects.File(options.Project));
         var directory = Path.GetDirectoryName(project)!;
         var framework = options.Framework ?? await FrameworkAsync(project, directory, run, cancellationToken).ConfigureAwait(false);
-        var build = await run("dotnet", ["build", project, "-f", framework, "-nologo", "-getItem:Analyzer", "-getProperty:ProjectAssetsFile"], directory, cancellationToken).ConfigureAwait(false);
+        var build = await run("dotnet", ["build", project, "-f", framework, "-nologo", "-nodeReuse:false", "-getItem:Analyzer", "-getProperty:ProjectAssetsFile"], directory, cancellationToken).ConfigureAwait(false);
         if (build.ExitCode != 0)
         {
             error.WriteLine($"error: building {Path.GetFileName(project)} ({framework}) failed, so its analyzers can't be listed:");
@@ -36,7 +36,19 @@ internal static class DoctorCommand
             return 2;
         }
 
-        var (analyzers, assetsFile) = ParseBuild(build.Output);
+        IReadOnlyList<string> analyzers;
+        string? assetsFile;
+        try
+        {
+            (analyzers, assetsFile) = ParseBuild(build.Output);
+        }
+        catch (JsonException)
+        {
+            error.WriteLine("error: the build printed something other than the analyzer list it was asked for:");
+            error.WriteLine(Tail(build.Output));
+            return 2;
+        }
+
         var packages = Packages(assetsFile);
         var metadata = MetadataFileReader.Read(MetadataFileReader.Files(directory));
         var findings = Diagnose(analyzers, packages, metadata, AssemblyReferences);
@@ -124,13 +136,23 @@ internal static class DoctorCommand
 
     private static async Task<string> FrameworkAsync(string project, string directory, ProcessRunner run, CancellationToken cancellationToken)
     {
-        var result = await run("dotnet", ["msbuild", project, "-nologo", "-getProperty:TargetFramework", "-getProperty:TargetFrameworks"], directory, cancellationToken).ConfigureAwait(false);
+        var result = await run("dotnet", ["msbuild", project, "-nologo", "-nodeReuse:false", "-getProperty:TargetFramework", "-getProperty:TargetFrameworks"], directory, cancellationToken).ConfigureAwait(false);
         if (result.ExitCode != 0)
         {
             throw new CliException($"Can't read the target framework of {Path.GetFileName(project)}:\n{Tail(result.Output + result.Error)}");
         }
 
-        using var json = JsonDocument.Parse(result.Output);
+        JsonDocument json;
+        try
+        {
+            json = JsonDocument.Parse(result.Output);
+        }
+        catch (JsonException)
+        {
+            throw new CliException($"Can't read the target framework of {Path.GetFileName(project)}; MSBuild printed:\n{Tail(result.Output)}");
+        }
+
+        using var _ = json;
         var properties = json.RootElement.GetProperty("Properties");
         var single = properties.GetProperty("TargetFramework").GetString();
         return !string.IsNullOrEmpty(single)

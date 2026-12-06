@@ -23,13 +23,13 @@ public sealed class Order
 
     public bool Class { get; set; }
 
-    public byte[] RV { get; set; } = System.Array.Empty<byte>();
+    public byte[] RV { get; set; } = global::System.Array.Empty<byte>();
 
     public decimal? Total { get; set; }
 
-    public System.DateOnly? ShippedOn { get; set; }
+    public global::System.DateOnly? ShippedOn { get; set; }
 
-    public System.DateTime At { get; set; }
+    public global::System.DateTime At { get; set; }
 
     public byte[]? Bytes { get; set; }
 

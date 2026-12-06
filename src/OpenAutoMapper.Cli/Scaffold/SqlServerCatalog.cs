@@ -56,24 +56,26 @@ internal sealed class SqlServerCatalog(SqlServerSession session)
     {
         var described = await _describer.DescribeTableAsync(schema, name, cancellationToken).ConfigureAwait(false)
             ?? throw new CliException($"{schema}.{name} doesn't exist.");
-        var flags = new Dictionary<string, (bool Key, bool Identity, bool Computed)>(StringComparer.OrdinalIgnoreCase);
+        var flags = new Dictionary<string, (bool Key, bool Identity, bool Computed, string Type)>(StringComparer.OrdinalIgnoreCase);
         using (var command = session.CreateCommand(
             "SELECT c.name, CAST(CASE WHEN EXISTS (SELECT 1 FROM sys.index_columns AS ic JOIN sys.indexes AS i ON i.object_id = ic.object_id AND i.index_id = ic.index_id " +
-            "WHERE i.is_primary_key = 1 AND ic.object_id = c.object_id AND ic.column_id = c.column_id) THEN 1 ELSE 0 END AS bit), c.is_identity, c.is_computed " +
+            "WHERE i.is_primary_key = 1 AND ic.object_id = c.object_id AND ic.column_id = c.column_id) THEN 1 ELSE 0 END AS bit), c.is_identity, c.is_computed, TYPE_NAME(c.user_type_id) " +
             "FROM sys.columns AS c WHERE c.object_id = OBJECT_ID(@name);"))
         {
             command.Parameters.Add(SqlServerParameters.NVarChar("@name", Names.Quote(schema) + "." + Names.Quote(name), 600));
             using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
             while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
             {
-                flags[reader.GetString(0)] = (reader.GetBoolean(1), reader.GetBoolean(2), reader.GetBoolean(3));
+                flags[reader.GetString(0)] = (reader.GetBoolean(1), reader.GetBoolean(2), reader.GetBoolean(3), reader.IsDBNull(4) ? "" : reader.GetString(4));
             }
         }
 
+        // Key and identity belong to tables; a view column only passes them through.
         var columns = described.Select(c =>
         {
             flags.TryGetValue(c.Name, out var f);
-            return new CatalogColumn(c.Name, c.StoreType, c.IsNullable, f.Key, f.Identity, c.StoreType.Equals("timestamp", StringComparison.OrdinalIgnoreCase), f.Computed);
+            var type = c.StoreType.Length > 0 ? c.StoreType : f.Type; // CLR types (geography, hierarchyid, user CLR types)
+            return new CatalogColumn(c.Name, type, c.IsNullable, !isView && f.Key, !isView && f.Identity, type.Equals("timestamp", StringComparison.OrdinalIgnoreCase), f.Computed);
         }).ToList();
         return new CatalogTable(schema, name, isView, columns);
     }

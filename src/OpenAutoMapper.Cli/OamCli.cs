@@ -165,6 +165,7 @@ internal static class OamCli
                 parse.GetValue(schema) ?? [], parse.GetValue(table) ?? [], parse.GetValue(view) ?? [], parse.GetValue(procedure) ?? [],
                 parse.GetValue(scaffoldNamespace)!, parse.GetValue(scaffoldOutput)!, parse.GetValue(scaffoldRecords), parse.GetValue(scaffoldNullable) == "enable",
                 parse.GetValue(scaffoldForce), parse.GetValue(metadataOnly), parse.GetValue(metadataFile)!, parse.GetValue(verifyTypes));
+            ScaffoldCommand.Validate(options);
             await using var session = await OpenAsync(parse, cancellationToken).ConfigureAwait(false);
             return await ScaffoldCommand.RunAsync(options, session.Session, output, error, cancellationToken).ConfigureAwait(false);
         });

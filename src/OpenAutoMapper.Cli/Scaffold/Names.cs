@@ -65,7 +65,8 @@ internal static class Names
 
     /// <summary>
     /// The C# type for a SQL Server type, without nullability; null when unsupported (sql_variant, geography, ...).
-    /// Non-keyword types are written System-qualified, so the file compiles without implicit usings.
+    /// Non-keyword types are written global::System-qualified, so the file compiles without implicit usings and
+    /// whatever its namespace or a table is called.
     /// </summary>
     public static string? ClrType(string storeType)
     {
@@ -81,11 +82,11 @@ internal static class Names
             "float" => "double",
             "real" => "float",
             "char" or "varchar" or "nchar" or "nvarchar" or "text" or "ntext" or "xml" => "string",
-            "date" => "System.DateOnly",
-            "datetime" or "datetime2" or "smalldatetime" => "System.DateTime",
-            "datetimeoffset" => "System.DateTimeOffset",
-            "time" => "System.TimeOnly",
-            "uniqueidentifier" => "System.Guid",
+            "date" => "global::System.DateOnly",
+            "datetime" or "datetime2" or "smalldatetime" => "global::System.DateTime",
+            "datetimeoffset" => "global::System.DateTimeOffset",
+            "time" => "global::System.TimeOnly",
+            "uniqueidentifier" => "global::System.Guid",
             "binary" or "varbinary" or "image" or "rowversion" or "timestamp" => "byte[]",
             _ => null,
         };

@@ -55,6 +55,29 @@ public sealed class DoctorTests
     }
 
     [Fact]
+    public async Task A_build_that_prints_more_than_the_analyzer_list_is_an_error_not_a_crash()
+    {
+        var directory = Directory.CreateTempSubdirectory("oam-doctor-").FullName;
+        File.WriteAllText(Path.Combine(directory, "App.csproj"), "<Project />");
+        var services = new CliServices
+        {
+            RunProcess = (_, args, _, _) => Task.FromResult(new ProcessResult(0, args.Contains("msbuild") ? """{"Properties":{"TargetFramework":"net10.0","TargetFrameworks":""}}""" : "Build succeeded.\nnot json", "")),
+        };
+
+        try
+        {
+            var (exit, output) = await RedactionTests.Run(["doctor", "--project", directory], services);
+
+            exit.Should().Be(2);
+            output.Should().Contain("the build printed something other than the analyzer list").And.Contain("not json");
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task A_real_project_with_the_SQL_generator_twice_is_diagnosed_from_its_build()
     {
         var merged = typeof(DoctorTests).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>().Single(a => a.Key == "MergedGenerator").Value!;
@@ -79,7 +102,14 @@ public sealed class DoctorTests
         }
         finally
         {
-            Directory.Delete(directory, recursive: true);
+            try
+            {
+                Directory.Delete(directory, recursive: true);
+            }
+            catch (IOException)
+            {
+                // Best effort: a build process may still hold a file on Windows.
+            }
         }
     }
 

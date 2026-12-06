@@ -162,7 +162,7 @@ internal static class CSharpWriter
         !options.NullableAnnotations ? "" : type switch
         {
             "string" => " = \"\";",
-            "byte[]" => " = System.Array.Empty<byte>();",
+            "byte[]" => " = global::System.Array.Empty<byte>();",
             _ => "",
         };
 

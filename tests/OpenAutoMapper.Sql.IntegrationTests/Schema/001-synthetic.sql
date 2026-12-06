@@ -53,8 +53,9 @@ CREATE TABLE dbo.Shipment
 (
     ShipmentNo varchar(16) NOT NULL CONSTRAINT PK_Shipment PRIMARY KEY,
     ItemId     int         NOT NULL CONSTRAINT FK_Shipment_Item REFERENCES dbo.Item (ItemId),
-    Quantity   int         NOT NULL,
-    RV         rowversion  NOT NULL
+    Quantity      int         NOT NULL,
+    RV            rowversion  NOT NULL,
+    QuantityTwice AS (Quantity * 2)
 );
 GO
 
@@ -80,6 +81,15 @@ CREATE TABLE dbo.Label
 (
     LabelId int         IDENTITY(1, 1) NOT NULL CONSTRAINT PK_Label PRIMARY KEY,
     Text    varchar(40) COLLATE Cyrillic_General_CI_AS NOT NULL
+);
+GO
+
+-- CLR types, which have no system type name and no C# mapping.
+CREATE TABLE dbo.Place
+(
+    PlaceId  int         NOT NULL CONSTRAINT PK_Place PRIMARY KEY,
+    Location geography   NULL,
+    Node     hierarchyid NULL
 );
 GO
 

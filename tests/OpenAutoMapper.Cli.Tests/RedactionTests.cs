@@ -132,6 +132,7 @@ public sealed class ArgumentTests
     [InlineData("sql scaffold --nullable maybe", "maybe")]
     [InlineData("sql proc-template --sql \"SELECT 1\" --procedure dbo.P", "Give either --procedure")]
     [InlineData("sql nope", "nope")]
+    [InlineData("sql scaffold --metadata-only --procedure dbo.P", "--metadata-only writes table metadata only")]
     public async Task Bad_arguments_exit_2_with_a_message(string line, string echoed)
     {
         var args = System.CommandLine.Parsing.CommandLineParser.SplitCommandLine(line).ToArray();

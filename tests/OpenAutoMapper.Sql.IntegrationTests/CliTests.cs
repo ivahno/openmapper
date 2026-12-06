@@ -36,14 +36,86 @@ public sealed class CliTests(SqlServerFixture fixture, ITestOutputHelper log) : 
 
         exit.Should().Be(0, text);
         Directory.GetFiles(_output).Select(Path.GetFileName).Should().BeEquivalentTo(
-            "SqlMetadata.cs", "Item.cs", "ItemAudit.cs", "Label.cs", "Shipment.cs", "Warehouse.cs", "VwItemWithWarehouse.cs");
-        var scaffolded = MetadataFileReader.Read([Path.Combine(_output, "SqlMetadata.cs")]);
-        var handWritten = MetadataFileReader.Read([HandWrittenMetadata()]);
-        scaffolded.Problems.Should().BeEmpty();
-        scaffolded.Tables.Should().Equal(handWritten.Tables, "scaffolding the fixture gives exactly the metadata written by hand for it");
+            "SqlMetadata.cs", "Item.cs", "ItemAudit.cs", "Label.cs", "Place.cs", "Shipment.cs", "Warehouse.cs", "VwItemWithWarehouse.cs");
+
+        // Line for line within each table, flags included: key, identity, rowversion, computed, view, CLR types.
+        static Dictionary<string, List<string>> Tables(string path)
+        {
+            var tables = new Dictionary<string, List<string>>();
+            List<string>? current = null;
+            foreach (var line in File.ReadAllLines(path).Select(l => l.Trim()))
+            {
+                if (line.StartsWith("[assembly: SqlTable(", StringComparison.Ordinal))
+                {
+                    tables[line] = current = [];
+                }
+                else if (line.StartsWith("[assembly: SqlColumn(", StringComparison.Ordinal))
+                {
+                    current!.Add(line);
+                }
+            }
+
+            return tables;
+        }
+
+        var scaffolded = Tables(Path.Combine(_output, "SqlMetadata.cs"));
+        var handWritten = Tables(HandWrittenMetadata());
+        scaffolded.Keys.Should().BeEquivalentTo(handWritten.Keys);
+        foreach (var (table, columns) in handWritten)
+        {
+            scaffolded[table].Should().Equal(columns, "scaffolding the fixture writes exactly the metadata written by hand for {0}", table);
+        }
         verify.Should().Be(0, report);
-        report.Should().Contain("The metadata matches the database (6 table(s) and view(s)).");
+        report.Should().Contain("The metadata matches the database (7 table(s) and view(s)).");
+        File.ReadAllText(Path.Combine(_output, "Place.cs")).Should()
+            .Contain("// Column [Location] (geography) has no supported C# type and was skipped.")
+            .And.Contain("// Column [Node] (hierarchyid) has no supported C# type and was skipped.");
         File.ReadAllText(Path.Combine(_output, "Warehouse.cs")).Should().Contain("public string? DisplayName { get; set; }").And.Contain("select it AS DisplayName");
+    }
+
+    [SqlFact]
+    public async Task Filters_select_schemas_tables_and_views()
+    {
+        await using var connection = await fixture.OpenAsync();
+
+        var (exit, text) = await Oam(new SqlServerSession(connection), "sql", "scaffold", "--schema", "dbo", "--table", "Item*", "--view", "vw_*", "--metadata-only", "--output", _output);
+        var (none, noneText) = await Oam(new SqlServerSession(connection), "sql", "scaffold", "--schema", "sales", "--output", _output);
+
+        exit.Should().Be(0, text);
+        MetadataFileReader.Read([Path.Combine(_output, "SqlMetadata.cs")]).Tables.Select(t => t.Name).Should().Equal("dbo.Item", "dbo.ItemAudit", "dbo.vw_ItemWithWarehouse");
+        none.Should().Be(2);
+        noneText.Should().Contain("Nothing matched");
+    }
+
+    [SqlFact]
+    public async Task A_broken_view_is_skipped_and_named_and_the_rest_is_written()
+    {
+        await using var connection = await fixture.OpenAsync();
+        await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync();
+        var session = new SqlServerSession(connection, transaction);
+        foreach (var ddl in new[] { "CREATE VIEW dbo.vw_Descriptions AS SELECT ItemId, Description FROM dbo.Item;", "ALTER TABLE dbo.Item DROP COLUMN Description;" })
+        {
+            await using var command = session.CreateCommand(ddl);
+            await command.ExecuteNonQueryAsync();
+        }
+
+        var (exit, text) = await Oam(session, "sql", "scaffold", "--metadata-only", "--output", _output);
+        await transaction.RollbackAsync();
+
+        exit.Should().Be(1, text);
+        text.Should().Contain("warning: skipped dbo.vw_Descriptions:").And.Contain("Skipped 1 object(s)");
+        MetadataFileReader.Read([Path.Combine(_output, "SqlMetadata.cs")]).Tables.Should().HaveCount(7);
+    }
+
+    [SqlFact]
+    public async Task Proc_template_resolves_the_connection_too()
+    {
+        var output = new StringWriter();
+
+        var exit = await OamCli.RunAsync(["sql", "proc-template", "--procedure", "dbo.ItemsByIds", "--connection-env", "OAM_NOT_SET"], output, output, new CliServices { Environment = _ => null }, CancellationToken.None);
+
+        exit.Should().Be(2);
+        output.ToString().Should().Contain("The environment variable OAM_NOT_SET is not set.");
     }
 
     [SqlFact]

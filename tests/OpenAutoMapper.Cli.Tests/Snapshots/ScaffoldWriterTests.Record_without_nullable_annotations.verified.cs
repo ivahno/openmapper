@@ -9,4 +9,4 @@ namespace Shop.Data;
 /// <param name="Order1">Column [Order]: select it AS Order1, as results map to members by name.</param>
 /// <param name="_2ndLine">Column [2ndLine]: select it AS _2ndLine, as results map to members by name.</param>
 /// <param name="SayHi">Column [Say "hi"]: select it AS SayHi, as results map to members by name.</param>
-public sealed record Order(int OrderId, string DisplayName, string RegionCode, string RegionCode1, string Order1, string _2ndLine, bool Class, byte[] RV, decimal? Total, System.DateOnly? ShippedOn, System.DateTime At, byte[] Bytes, string SayHi);
+public sealed record Order(int OrderId, string DisplayName, string RegionCode, string RegionCode1, string Order1, string _2ndLine, bool Class, byte[] RV, decimal? Total, global::System.DateOnly? ShippedOn, global::System.DateTime At, byte[] Bytes, string SayHi);
