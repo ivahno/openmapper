@@ -1,4 +1,5 @@
 using FluentAssertions;
+using Microsoft.CodeAnalysis;
 using OpenAutoMapper.Generator.Tests.Helpers;
 using Xunit;
 
@@ -113,5 +114,40 @@ public class TestProfile : Profile { public TestProfile() { CreateMap<Source, De
         generatedSources.Should().Contain(s => s.Contains("source.Id"));
         generatedSources.Should().NotContain(s => s.Contains("source.Ignored"));
         generatedSources.Should().Contain(s => s.Contains("source.Renamed"));
+    }
+
+    // ---- AutoMapper-style [SourceMember] ----
+
+    [Fact]
+    public void SourceMemberAttribute_MapsFromTheNamedSourceMember()
+    {
+        var source = @"
+using OpenAutoMapper;
+namespace TestApp;
+public class Source { public string FullName { get; set; } public string Name { get; set; } }
+public class Dest { [SourceMember(nameof(Source.FullName))] public string Name { get; set; } }
+public class TestProfile : Profile { public TestProfile() { CreateMap<Source, Dest>(); } }
+";
+        var (diagnostics, generatedSources) = TestHelper.RunGenerator(source);
+
+        GetOMDiagnostics(diagnostics).Should().NotContain(d => d.Severity == DiagnosticSeverity.Error);
+        generatedSources.Should().Contain(s => s.Contains("Name = source.FullName"));
+        generatedSources.Should().NotContain(s => s.Contains("Name = source.Name"));
+    }
+
+    [Fact]
+    public void SourceMemberAttribute_UnresolvableName_ReportsOM1060()
+    {
+        var source = @"
+using OpenAutoMapper;
+namespace TestApp;
+public class Source { public string Name { get; set; } }
+public class Dest { [SourceMember(""Missing"")] public string Name { get; set; } }
+public class TestProfile : Profile { public TestProfile() { CreateMap<Source, Dest>(); } }
+";
+        var (diagnostics, generatedSources) = TestHelper.RunGenerator(source);
+
+        GetOMDiagnostics(diagnostics).Should().Contain(d => d.Id == "OM1060");
+        generatedSources.Should().NotContain(s => s.Contains("Name = source.Name"));
     }
 }

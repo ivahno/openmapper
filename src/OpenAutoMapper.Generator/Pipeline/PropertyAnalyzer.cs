@@ -20,6 +20,7 @@ internal static class PropertyAnalyzer
     private const string IgnoreAttributeName = "OpenAutoMapper.IgnoreAttribute";
     private const string SensitivePropertyAttributeName = "OpenAutoMapper.SensitivePropertyAttribute";
     private const string MapFromAttributeName = "OpenAutoMapper.MapFromAttribute";
+    private const string SourceMemberAttributeName = "OpenAutoMapper.SourceMemberAttribute";
 
     public static List<TypePairDescriptor> AnalyzeProfile(
         Compilation compilation,
@@ -478,8 +479,9 @@ internal static class PropertyAnalyzer
                 continue;
             }
 
-            // Check for [MapFrom] on destination
-            var mapFromAttr = TypeSymbolHelper.GetAttribute(destProp, MapFromAttributeName);
+            // Check for [MapFrom] (or AutoMapper-style [SourceMember]) on destination
+            var mapFromAttr = TypeSymbolHelper.GetAttribute(destProp, MapFromAttributeName)
+                ?? TypeSymbolHelper.GetAttribute(destProp, SourceMemberAttributeName);
             if (mapFromAttr is not null)
             {
                 var sourceNameArg = mapFromAttr.ConstructorArguments.FirstOrDefault();
