@@ -29,12 +29,16 @@ public sealed class DiagnosticTests
     [InlineData("OMSQL014", """[Sql("SELECT ItemId FROM dbo.Item; SELECT ItemId FROM dbo.Shipment;")] public static partial Task<IReadOnlyList<int>> M(ISqlSession s, CancellationToken ct);""")]
     [InlineData("OMSQL015", """[Sql("SELECT ItemId FROM dbo.Item WHERE Sku = @sku;")] public static partial Task<IReadOnlyList<int>> M(ISqlSession s, System.Uri sku, CancellationToken ct);""")]
     [InlineData("OMSQL016", """[Sql("SELECT ItemId FROM dbo.Item WHERE LEN(Sku) = @n;")] public static partial Task<IReadOnlyList<int>> M(ISqlSession s, [SqlParam("integer")] int n, CancellationToken ct);""")]
+    [InlineData("OMSQL020", """[Sql(Text.Query)] public static partial Task<IReadOnlyList<int>> M(ISqlSession s, CancellationToken ct);""")]
+    [InlineData("OMSQL020", """[Sql("SELECT ItemId " + "FROM dbo.Item;")] public static partial Task<IReadOnlyList<int>> M(ISqlSession s, CancellationToken ct);""")]
+    [InlineData("OMSQL002", """[SqlReader] public static partial Task<IReadOnlyList<int>> M(ISqlSession s, CancellationToken ct);""")]
+    [InlineData("OMSQL002", """[SqlReader] public static partial Task M(System.Data.Common.DbCommand command, CancellationToken ct);""")]
     public void Raises(string id, string member)
     {
         var run = GeneratorHarness.Run(GeneratorHarness.Metadata, Wrap(member));
 
         run.Ids().Should().Equal([id], "the declaration has exactly one problem: {0}", string.Join(" | ", run.GeneratorDiagnostics.Select(d => d.GetMessage(System.Globalization.CultureInfo.InvariantCulture))));
-        run.CompilationErrors.Where(d => !d.Id.StartsWith("OMSQL", System.StringComparison.Ordinal) && d.Id != "CS8795").Should().BeEmpty("a method with SQL errors still gets a body that compiles");
+        run.CompilationErrors.Where(d => !d.Id.StartsWith("OMSQL", System.StringComparison.Ordinal)).Should().BeEmpty("a method with errors still gets a body that compiles (ADR 0001 D5: no CS8795)");
     }
 
     [Fact]
@@ -93,6 +97,11 @@ public sealed class DiagnosticTests
         }
 
         public sealed record IdSku(int ItemId, string Sku);
+
+        public static class Text
+        {
+            public const string Query = "SELECT ItemId FROM dbo.Item;";
+        }
 
         public static partial class Q
         {

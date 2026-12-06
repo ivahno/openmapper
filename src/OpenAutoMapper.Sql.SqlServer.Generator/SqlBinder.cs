@@ -14,27 +14,81 @@ internal enum ResultShape
     Unknown,
 }
 
-internal sealed class ResultColumn
+/// <summary>
+/// A result column: its name (empty for an expression without an alias), its SQL type when known at
+/// build time (a table column, a table variable column, a CAST), whether it can be null when known, and
+/// the SQL text of an unaliased expression (a scalar result may have one; a row may not).
+/// </summary>
+internal sealed record ResultColumn(string Name, string? StoreType, bool? Nullable, string? UnnamedExpression = null);
+
+internal sealed record BoundError(string Id, EquatableArray<string> Arguments);
+
+internal sealed record NamedText(string Name, string Text);
+
+/// <summary>
+/// The equatable result of binding one SQL text against the metadata. It is its own incremental step,
+/// keyed by the SQL and the metadata only, so moving or editing other methods never re-parses this SQL.
+/// </summary>
+internal sealed record BoundSql(
+    string Sql,
+    string? ParseError,
+    string? Failure,
+    EquatableArray<BoundError> Errors,
+    EquatableArray<string> Parameters,
+    EquatableArray<NamedText> BindingList,
+    EquatableArray<NamedText> ConflictList,
+    EquatableArray<string> TableParameters,
+    ResultShape Shape,
+    EquatableArray<ResultColumn> Columns,
+    bool HasStar,
+    bool HasDataModification,
+    bool RowCountApplies,
+    string? RewrittenSql)
 {
-    public ResultColumn(string name, string? storeType, bool? nullable, string? unnamedExpression = null)
+    /// <summary>A [SqlReader]: no SQL; the columns are the members of T, resolved by name at runtime.</summary>
+    public static BoundSql Reader { get; } = Failed("", null) with { Shape = ResultShape.Unknown };
+
+    public static BoundSql From(string sql, BindResult r) =>
+        new(
+            sql,
+            r.ParseError,
+            null,
+            EquatableArray<BoundError>.From(r.Errors.Select(e => new BoundError(e.Descriptor.Id, EquatableArray<string>.From(e.Arguments)))),
+            EquatableArray<string>.From(r.Parameters),
+            EquatableArray<NamedText>.From(r.Bindings.OrderBy(b => b.Key, StringComparer.OrdinalIgnoreCase).Select(b => new NamedText(b.Key, b.Value))),
+            EquatableArray<NamedText>.From(r.Conflicts.OrderBy(c => c.Key, StringComparer.OrdinalIgnoreCase).Select(c => new NamedText(c.Key, string.Join(", ", c.Value)))),
+            EquatableArray<string>.From(r.TableParameters.OrderBy(t => t, StringComparer.OrdinalIgnoreCase)),
+            r.Shape,
+            EquatableArray<ResultColumn>.From(r.Columns),
+            r.HasStar,
+            r.HasDataModification,
+            r.RowCountApplies,
+            r.RewrittenSql);
+
+    public static BoundSql Failed(string sql, string? failure) =>
+        new(sql, null, failure, EquatableArray<BoundError>.Empty, EquatableArray<string>.Empty, EquatableArray<NamedText>.Empty,
+            EquatableArray<NamedText>.Empty, EquatableArray<string>.Empty, ResultShape.None, EquatableArray<ResultColumn>.Empty, false, false, false, null);
+
+    public bool IsTableParameter(string name) => TableParameters.Contains(name, StringComparer.OrdinalIgnoreCase);
+
+    public bool TryGetBinding(string name, out string type) => TryGet(BindingList, name, out type);
+
+    public bool TryGetConflict(string name, out string types) => TryGet(ConflictList, name, out types);
+
+    private static bool TryGet(EquatableArray<NamedText> list, string name, out string text)
     {
-        Name = name;
-        StoreType = storeType;
-        Nullable = nullable;
-        UnnamedExpression = unnamedExpression;
+        foreach (var item in list)
+        {
+            if (string.Equals(item.Name, name, StringComparison.OrdinalIgnoreCase))
+            {
+                text = item.Text;
+                return true;
+            }
+        }
+
+        text = "";
+        return false;
     }
-
-    /// <summary>The column name; empty for an expression without an alias.</summary>
-    public string Name { get; }
-
-    /// <summary>The column's SQL type when known at build time (a table column, a table variable column or a CAST).</summary>
-    public string? StoreType { get; }
-
-    /// <summary>Whether the column can be null, when known.</summary>
-    public bool? Nullable { get; }
-
-    /// <summary>The SQL text of an expression without an alias (a scalar result may have one; a row may not).</summary>
-    public string? UnnamedExpression { get; }
 }
 
 internal sealed class BindError
@@ -75,6 +129,12 @@ internal sealed class BindResult
     /// <summary>The result uses '*', so its columns aren't all known.</summary>
     public bool HasStar { get; set; }
 
+    /// <summary>
+    /// The SQL to send instead of the declared one, or null. OUTPUT rows go through a table variable
+    /// (OUTPUT ... INTO), because a plain OUTPUT clause fails on a table with enabled triggers.
+    /// </summary>
+    public string? RewrittenSql { get; set; }
+
     /// <summary>The batch modifies data somewhere.</summary>
     public bool HasDataModification { get; set; }
 
@@ -94,6 +154,19 @@ internal sealed class BindResult
 /// </summary>
 internal static class SqlBinder
 {
+    /// <summary>Binds, turning a binder bug into a per-query failure (OMSQL018) instead of a generator crash.</summary>
+    public static BoundSql BindSafely(string sql, MetadataModel metadata)
+    {
+        try
+        {
+            return BoundSql.From(sql, Bind(sql, metadata));
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            return BoundSql.Failed(sql, exception.GetType().Name + ": " + exception.Message);
+        }
+    }
+
     public static BindResult Bind(string sql, MetadataModel metadata)
     {
         var result = new BindResult();
@@ -155,8 +228,44 @@ internal static class SqlBinder
             unit.Accept(new StatementBinder(context, unit, ReferenceEquals(unit, last)));
         }
 
+        if (last is DataModificationStatement dml && topLevel.Contains(dml))
+        {
+            result.RewrittenSql = RouteOutputThroughTable(sql, dml, result.Columns);
+        }
+
         return result;
     }
+
+    /// <summary>
+    /// DECLARE @t TABLE (...); DML ... OUTPUT cols INTO @t ...; SELECT cols FROM @t; — the same rows,
+    /// and it works on tables with triggers. Needs every column's type (table columns, CAST, $action);
+    /// otherwise the SQL is sent as written.
+    /// </summary>
+    private static string? RouteOutputThroughTable(string sql, DataModificationStatement statement, List<ResultColumn> columns)
+    {
+        var output = OutputOf(statement);
+        if (output is null || columns.Count == 0
+            || columns.Any(c => c.Name.Length == 0 || c.StoreType is null)
+            || columns.Select(c => c.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() != columns.Count)
+        {
+            return null;
+        }
+
+        const string Table = "@__oam_output";
+        var names = columns.Select(c => "[" + c.Name.Replace("]", "]]") + "]").ToList();
+        var declare = "DECLARE " + Table + " TABLE (" + string.Join(", ", columns.Select((c, i) => names[i] + " " + TableVariableType(c.StoreType!) + " NULL")) + ");\n";
+        var intoAt = output.StartOffset + output.FragmentLength;
+        var end = statement.StartOffset + statement.FragmentLength;
+        var terminator = sql[end - 1] == ';' ? "" : ";";
+        var select = terminator + "\nSELECT " + string.Join(", ", names) + " FROM " + Table + ";";
+        return declare + sql.Substring(0, intoAt) + " INTO " + Table + sql.Substring(intoAt, end - intoAt) + select + sql.Substring(end);
+    }
+
+    // A table variable can't hold a second rowversion column; the 8 bytes are what callers compare.
+    private static string TableVariableType(string storeType) =>
+        storeType.Equals("rowversion", StringComparison.OrdinalIgnoreCase) || storeType.Equals("timestamp", StringComparison.OrdinalIgnoreCase)
+            ? "binary(8)"
+            : storeType;
 
     /// <summary>Whether every statement that can run last is an INSERT, UPDATE, DELETE or MERGE.</summary>
     private static bool EndsWithDataModification(TSqlStatement statement) =>
@@ -715,6 +824,10 @@ internal static class SqlBinder
                         {
                             switch (expression)
                             {
+                                case ColumnReferenceExpression { ColumnType: ColumnType.PseudoColumnAction }:
+                                    type = "nvarchar(10)"; // MERGE's $action: INSERT, UPDATE or DELETE
+                                    nullable = false;
+                                    break;
                                 case ColumnReferenceExpression column when ResolveColumn(column, out var t, out var n):
                                     type = t;
                                     nullable = n;

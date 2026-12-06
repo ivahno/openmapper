@@ -81,6 +81,20 @@ public static partial class Queries
     [Sql("SELECT Sku FROM dbo.Item WHERE ShippedOn = @shipped AND SyncedAt = @synced AND ExternalId = @external AND CAST(LastCheck AS time(0)) = @checkedAt;")]
     public static partial Task<string?> SkuByTimesAsync(this ISqlSession session, DateOnly shipped, DateTimeOffset synced, Guid external, [SqlParam("time(0)")] TimeOnly checkedAt, CancellationToken cancellationToken);
 
+    [Sql("SELECT RV FROM dbo.Item WHERE ItemId = @id;")]
+    public static partial Task<byte[]?> ItemVersionAsync(this ISqlSession session, int id, CancellationToken cancellationToken);
+
+    // dbo.Item has an enabled trigger: a plain OUTPUT clause fails there (error 334); the generator
+    // routes OUTPUT through a table variable.
+    [Sql("UPDATE dbo.Item SET Price = @price OUTPUT INSERTED.RV WHERE ItemId = @id AND RV = @rv;")]
+    public static partial Task<byte[]?> SetPriceAsync(this ISqlSession session, decimal price, int id, byte[] rv, CancellationToken cancellationToken);
+
+    [Sql("SELECT COUNT(*) FROM dbo.ItemAudit WHERE ItemId = @id;")]
+    public static partial Task<int> AuditCountAsync(this ISqlSession session, int id, CancellationToken cancellationToken);
+
+    [SqlReader]
+    public static partial Task<IReadOnlyList<IdSku>> ReadIdSkusAsync(System.Data.Common.DbCommand command, CancellationToken cancellationToken);
+
     [Sql("INSERT INTO dbo.Item (Sku, WarehouseCode, Price, CreatedAt, IsActive) VALUES (@sku, @warehouseCode, @price, @createdAt, @isActive);")]
     public static partial Task AddItemAsync(this SqlServerSession session, string sku, string warehouseCode, decimal price, DateTime createdAt, bool isActive, CancellationToken cancellationToken);
 }

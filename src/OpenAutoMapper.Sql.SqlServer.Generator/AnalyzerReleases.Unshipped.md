@@ -24,3 +24,4 @@ OMSQL016 | OpenAutoMapper.Sql | Error | Unknown store type
 OMSQL017 | OpenAutoMapper.Sql | Error | Parameter meets columns of different types
 OMSQL018 | OpenAutoMapper.Sql | Error | SQL generator failure
 OMSQL019 | OpenAutoMapper.Sql | Error | Duplicate result column
+OMSQL020 | OpenAutoMapper.Sql | Error | SQL is not a string literal

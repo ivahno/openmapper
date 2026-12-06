@@ -14,6 +14,13 @@
     <PackageReference Include="FluentAssertions" />
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
     <PackageReference Include="Microsoft.SqlServer.TransactSql.ScriptDom" />
+    <PackageReference Include="Verify.Xunit" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Verify snapshots of generated code: data, not part of this project's compilation. -->
+    <Compile Remove="Snapshots/**" />
+    <None Include="Snapshots/**" />
   </ItemGroup>
 
   <ItemGroup>
@@ -21,6 +28,12 @@
                       OutputItemType="None"
                       ReferenceOutputAssembly="true" />
     <ProjectReference Include="../../src/OpenAutoMapper.Sql.SqlServer/OpenAutoMapper.Sql.SqlServer.csproj" />
+    <!-- The mapper generator, to check both generators together in one consumer. -->
+    <ProjectReference Include="../../src/OpenAutoMapper.Generator/OpenAutoMapper.Generator.csproj"
+                      OutputItemType="None"
+                      ReferenceOutputAssembly="true" />
+    <ProjectReference Include="../../src/OpenAutoMapper.Abstractions/OpenAutoMapper.Abstractions.csproj" />
+    <ProjectReference Include="../../src/OpenAutoMapper.Core/OpenAutoMapper.Core.csproj" />
   </ItemGroup>
 
   <ItemGroup>

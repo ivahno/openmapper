@@ -196,6 +196,44 @@ public sealed class GeneratedQueryTests(SqlServerFixture fixture)
     }
 
     [SqlFact]
+    public async Task Compare_and_set_works_on_a_table_with_a_trigger()
+    {
+        await using var connection = await fixture.OpenAsync();
+        await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync();
+        var session = new SqlServerSession(connection, transaction);
+        var audits = await session.AuditCountAsync(1, _ct);
+
+        var current = await session.ItemVersionAsync(1, _ct);
+        var fresh = await session.SetPriceAsync(25.00m, 1, current!, _ct);
+        var stale = await session.SetPriceAsync(26.00m, 1, current!, _ct);
+
+        fresh.Should().NotBeNull().And.HaveCount(8).And.NotEqual(current);
+        stale.Should().BeNull();
+        (await session.AuditCountAsync(1, _ct)).Should().Be(audits + 1, "the trigger ran for the one update that matched");
+
+        // Control: the same statement with a plain OUTPUT clause fails on this table.
+        var plain = session.CreateCommand("UPDATE dbo.Item SET Price = Price OUTPUT INSERTED.RV WHERE ItemId = 1;");
+        var run = async () => await SqlExecution.ScalarAsync<byte[]>(plain, _ct);
+        (await run.Should().ThrowAsync<SqlException>()).Which.Number.Should().Be(334);
+        await transaction.RollbackAsync();
+    }
+
+    [SqlFact]
+    public async Task A_reader_maps_SQL_built_at_runtime_and_reports_a_missing_column()
+    {
+        await using var connection = await fixture.OpenAsync();
+        var session = new SqlServerSession(connection);
+        var filter = "WHERE i.IsActive = 1";
+
+        var command = session.CreateCommand($"SELECT i.Sku, i.ItemId FROM dbo.Item AS i {filter} ORDER BY i.ItemId;");
+        var rows = await Queries.ReadIdSkusAsync(command, _ct);
+        var broken = async () => await Queries.ReadIdSkusAsync(session.CreateCommand("SELECT ItemId FROM dbo.Item;"), _ct);
+
+        rows.Should().Equal(new IdSku(1, "SKU-0001"));
+        (await broken.Should().ThrowAsync<ShapeMismatchException>()).Which.Message.Should().Contain("Sku");
+    }
+
+    [SqlFact]
     public async Task What_resets_ROWCOUNT_before_the_appended_SELECT()
     {
         // Why the generator accepts Task<int> only when DML runs last (OMSQL002 otherwise).
@@ -220,7 +258,7 @@ public sealed class GeneratedQueryTests(SqlServerFixture fixture)
         await Task.CompletedTask;
         var registry = typeof(Queries).Assembly.GetCustomAttributes(typeof(SqlQueryAttribute), false).Cast<SqlQueryAttribute>().ToList();
 
-        registry.Should().HaveCount(16);
+        registry.Should().HaveCount(19, "every [Sql] method, and no [SqlReader]");
         var bySku = registry.Single(q => q.Name == "OpenAutoMapper.Sql.IntegrationTests.Data.Queries.ItemBySkuAsync");
         bySku.Returns.Should().Be("row");
         bySku.ParameterNames.Should().Equal("@sku");

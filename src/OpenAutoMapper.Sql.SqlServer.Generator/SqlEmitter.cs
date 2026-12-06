@@ -13,7 +13,7 @@ internal static class SqlEmitter
     private const string SqlDbType = "global::System.Data.SqlDbType";
     private const string DbNull = "global::System.DBNull.Value";
 
-    public static void Emit(SourceProductionContext context, MethodModel method, MetadataModel metadata)
+    public static void Emit(SourceProductionContext context, MethodModel method, BoundSql bind)
     {
         var diagnostics = new List<Diagnostic>();
         void Report(DiagnosticDescriptor descriptor, params string[] args) =>
@@ -21,25 +21,36 @@ internal static class SqlEmitter
 
         foreach (var error in method.ShapeErrors.Items)
         {
-            context.ReportDiagnostic(Diagnostic.Create(Descriptor(error.Id), error.Location.ToLocation(), error.Arguments.Items.Cast<object>().ToArray()));
+            context.ReportDiagnostic(Diagnostic.Create(SqlDiagnostics.ById(error.Id), error.Location.ToLocation(), error.Arguments.Items.Cast<object>().ToArray()));
         }
 
         if (method.ShapeErrors.Count > 0)
         {
-            return; // the declaration itself is unusable; emitting would only add noise
+            // ADR 0001 D5: always a body, so the build shows OMSQL002 and not CS8795 as well. It throws.
+            if (method.CanStub)
+            {
+                context.AddSource(method.HintName, Render(method, true, method.Sql, new List<string>(), new List<(string, string, bool)>(), new List<string>(), new List<(string, string, string)>(), null, method.ReturnKind));
+            }
+
+            return;
         }
 
         string source;
         try
         {
-            source = EmitBody(method, metadata, diagnostics, Report);
+            if (bind.Failure is not null)
+            {
+                throw new InvalidOperationException(bind.Failure);
+            }
+
+            source = EmitBody(method, bind, diagnostics, Report);
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
             // A generator bug must not take down every other method: report it, keep this one compiling.
             diagnostics.Clear();
             Report(SqlDiagnostics.GeneratorFailure, method.QueryName, exception.GetType().Name + ": " + exception.Message);
-            source = Render(method, true, new List<string>(), new List<(string, string, bool)>(), new List<string>(), new List<(string, string, string)>(), null, method.ReturnKind);
+            source = Render(method, true, method.Sql, new List<string>(), new List<(string, string, bool)>(), new List<string>(), new List<(string, string, string)>(), null, method.ReturnKind);
         }
 
         foreach (var diagnostic in diagnostics)
@@ -50,9 +61,13 @@ internal static class SqlEmitter
         context.AddSource(method.HintName, source);
     }
 
-    private static string EmitBody(MethodModel method, MetadataModel metadata, List<Diagnostic> diagnostics, Action<DiagnosticDescriptor, string[]> Report)
+    private static string EmitBody(MethodModel method, BoundSql bind, List<Diagnostic> diagnostics, Action<DiagnosticDescriptor, string[]> Report)
     {
-        var bind = SqlBinder.Bind(method.Sql, metadata);
+        if (!method.SqlIsLiteral)
+        {
+            Report(SqlDiagnostics.NonLiteralSql, new[] { method.QueryName });
+        }
+
         if (bind.ParseError is not null)
         {
             Report(SqlDiagnostics.ParseError, new[] { method.QueryName, bind.ParseError });
@@ -60,7 +75,7 @@ internal static class SqlEmitter
 
         foreach (var error in bind.Errors)
         {
-            Report(error.Descriptor, new[] { method.QueryName }.Concat(error.Arguments).ToArray());
+            Report(SqlDiagnostics.ById(error.Id), new[] { method.QueryName }.Concat(error.Arguments).ToArray());
         }
 
         var parameterCode = new List<string>();
@@ -84,10 +99,10 @@ internal static class SqlEmitter
             Report(SqlDiagnostics.NullableResultRequired, new[] { method.QueryName, (method.ElementType ?? "T").TrimEnd('?') });
         }
 
-        return Render(method, diagnostics.Count > 0, parameterCode, registryParameters, columns, registryColumns, reader, mode);
+        return Render(method, diagnostics.Count > 0, bind.RewrittenSql ?? method.Sql, parameterCode, registryParameters, columns, registryColumns, reader, mode);
     }
 
-    private static void BindParameters(MethodModel method, BindResult bind, Action<DiagnosticDescriptor, string[]> report, List<string> code, List<(string Name, string Type, bool IsTable)> registry)
+    private static void BindParameters(MethodModel method, BoundSql bind, Action<DiagnosticDescriptor, string[]> report, List<string> code, List<(string Name, string Type, bool IsTable)> registry)
     {
         var declared = new HashSet<string>(method.Parameters.Items.Select(p => "@" + p.Name), StringComparer.OrdinalIgnoreCase);
         foreach (var sqlParameter in bind.Parameters)
@@ -108,7 +123,7 @@ internal static class SqlEmitter
             }
 
             var valueName = Identifier(parameter.Name);
-            if (bind.TableParameters.Contains(sqlName) || parameter.IsTableType || parameter.Kind is ClrKind.TableOfInt32 or ClrKind.TableOfInt64 or ClrKind.TableOfGuid or ClrKind.TableOfRecords)
+            if (bind.IsTableParameter(sqlName) || parameter.IsTableType || parameter.Kind is ClrKind.TableOfInt32 or ClrKind.TableOfInt64 or ClrKind.TableOfGuid or ClrKind.TableOfRecords)
             {
                 if (!parameter.IsTableType || parameter.SqlParamStoreType is null)
                 {
@@ -135,13 +150,13 @@ internal static class SqlEmitter
                 continue;
             }
 
-            if (parameter.SqlParamStoreType is null && bind.Conflicts.TryGetValue(sqlName, out var conflicting))
+            if (parameter.SqlParamStoreType is null && bind.TryGetConflict(sqlName, out var conflicting))
             {
-                report(SqlDiagnostics.ConflictingParameterTypes, new[] { method.QueryName, parameter.Name, string.Join(", ", conflicting) });
+                report(SqlDiagnostics.ConflictingParameterTypes, new[] { method.QueryName, parameter.Name, conflicting });
                 continue;
             }
 
-            var storeText = parameter.SqlParamStoreType ?? (bind.Bindings.TryGetValue(sqlName, out var bound) ? bound : null);
+            var storeText = parameter.SqlParamStoreType ?? (bind.TryGetBinding(sqlName, out var bound) ? bound : null);
             if (storeText is null)
             {
                 report(SqlDiagnostics.ParameterTypeUnresolved, new[] { method.QueryName, parameter.Name });
@@ -206,7 +221,7 @@ internal static class SqlEmitter
         }
     }
 
-    private static string? BuildReader(MethodModel method, BindResult bind, Action<DiagnosticDescriptor, string[]> report, List<string> columns, List<(string Name, string Type, string Target)> registry, ref ReturnKind mode)
+    private static string? BuildReader(MethodModel method, BoundSql bind, Action<DiagnosticDescriptor, string[]> report, List<string> columns, List<(string Name, string Type, string Target)> registry, ref ReturnKind mode)
     {
         var element = method.Element;
         if (element is null)
@@ -394,7 +409,7 @@ internal static class SqlEmitter
 
     private static string Target(ClrKind kind, bool nullable) => kind + (nullable ? "?" : "");
 
-    private static string Render(MethodModel method, bool stub, List<string> parameters, List<(string Name, string Type, bool IsTable)> registryParameters, List<string> columns, List<(string Name, string Type, string Target)> registryColumns, string? reader, ReturnKind mode)
+    private static string Render(MethodModel method, bool stub, string sql, List<string> parameters, List<(string Name, string Type, bool IsTable)> registryParameters, List<string> columns, List<(string Name, string Type, string Target)> registryColumns, string? reader, ReturnKind mode)
     {
         var sb = new StringBuilder();
         sb.AppendLine("// <auto-generated/>");
@@ -402,7 +417,7 @@ internal static class SqlEmitter
         // The consumer's nullable context: a #nullable enable file would make an oblivious
         // Task<Row> declaration non-nullable and warn on the row-or-null implementation.
         sb.AppendLine(method.NullableEnabled ? "#nullable enable" : "#nullable disable");
-        if (!stub)
+        if (!stub && !method.IsReader)
         {
             var returns = mode switch
             {
@@ -412,7 +427,7 @@ internal static class SqlEmitter
                 ReturnKind.RowCount => "rowcount",
                 _ => "none",
             };
-            sb.Append("[assembly: global::OpenAutoMapper.Sql.SqlQueryAttribute(").Append(Literal(method.QueryName)).Append(", ").Append(Literal(method.Sql))
+            sb.Append("[assembly: global::OpenAutoMapper.Sql.SqlQueryAttribute(").Append(Literal(method.QueryName)).Append(", ").Append(Literal(sql))
                 .Append(", Returns = \"").Append(returns).Append('"')
                 .Append(", ParameterNames = ").Append(StringArray(registryParameters.Select(p => p.Name)))
                 .Append(", ParameterTypes = ").Append(StringArray(registryParameters.Select(p => p.Type)))
@@ -456,7 +471,9 @@ internal static class SqlEmitter
         }
         else
         {
-            sb.AppendLine($"{body}var __command = {Identifier(method.SessionParameter)}.CreateCommand({Literal(method.Sql)});");
+            sb.AppendLine(method.IsReader
+                ? $"{body}var __command = {Identifier(method.SessionParameter)};"
+                : $"{body}var __command = {Identifier(method.SessionParameter)}.CreateCommand({Literal(sql)});");
             foreach (var line in parameters)
             {
                 sb.AppendLine($"{body}{line}");
@@ -491,13 +508,6 @@ internal static class SqlEmitter
 
         return sb.ToString();
     }
-
-    private static DiagnosticDescriptor Descriptor(string id) =>
-        id switch
-        {
-            "OMSQL002" => SqlDiagnostics.InvalidMethod,
-            _ => SqlDiagnostics.InvalidMethod,
-        };
 
     private static string StringArray(IEnumerable<string> values) => "new string[] { " + string.Join(", ", values.Select(Literal)) + " }";
 

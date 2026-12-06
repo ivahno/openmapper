@@ -18,6 +18,7 @@ namespace OpenAutoMapper.Sql.SqlServer.Generator;
 public sealed class SqlServerGenerator : IIncrementalGenerator
 {
     private const string SqlAttribute = "OpenAutoMapper.Sql.SqlAttribute";
+    private const string SqlReaderAttribute = "OpenAutoMapper.Sql.SqlReaderAttribute";
     private const string SqlColumnAttribute = "OpenAutoMapper.Sql.SqlColumnAttribute";
     private const string SqlDefaultSchemaAttribute = "OpenAutoMapper.Sql.SqlDefaultSchemaAttribute";
     private const string SqlMetadataAttribute = "OpenAutoMapper.Sql.SqlMetadataAttribute";
@@ -32,10 +33,18 @@ public sealed class SqlServerGenerator : IIncrementalGenerator
         var methods = context.SyntaxProvider.ForAttributeWithMetadataName(
                 SqlAttribute,
                 static (node, _) => node is MethodDeclarationSyntax,
-                static (ctx, ct) => MethodReader.Read(ctx, ct))
+                static (ctx, ct) => MethodReader.Read(ctx, isReader: false, ct))
             .Where(static m => m is not null)
             .Select(static (m, _) => m!)
             .WithTrackingName("SqlMethods");
+
+        var readers = context.SyntaxProvider.ForAttributeWithMetadataName(
+                SqlReaderAttribute,
+                static (node, _) => node is MethodDeclarationSyntax,
+                static (ctx, ct) => MethodReader.Read(ctx, isReader: true, ct))
+            .Where(static m => m is not null)
+            .Select(static (m, _) => m!)
+            .WithTrackingName("SqlReaders");
 
         var localColumns = context.SyntaxProvider.ForAttributeWithMetadataName(
                 SqlColumnAttribute,
@@ -67,7 +76,19 @@ public sealed class SqlServerGenerator : IIncrementalGenerator
             })
             .WithTrackingName("SqlMetadata");
 
-        context.RegisterSourceOutput(methods.Combine(metadata), static (spc, pair) => SqlEmitter.Emit(spc, pair.Left, pair.Right));
+        // Parse and bind per SQL text and metadata only: a method's location moves whenever text above it
+        // changes, and that must not re-parse its SQL (an edit to one literal re-parses only that one).
+        var bound = methods
+            .Select(static (m, _) => m.Sql)
+            .WithTrackingName("SqlBindKeys")
+            .Combine(metadata)
+            .Select(static (pair, _) => SqlBinder.BindSafely(pair.Left, pair.Right))
+            .WithTrackingName("SqlBind")
+            .Collect();
+
+        context.RegisterSourceOutput(methods.Combine(bound), static (spc, pair) =>
+            SqlEmitter.Emit(spc, pair.Left, pair.Right.FirstOrDefault(b => b.Sql == pair.Left.Sql) ?? BoundSql.Failed(pair.Left.Sql, "no bind result")));
+        context.RegisterSourceOutput(readers, static (spc, method) => SqlEmitter.Emit(spc, method, BoundSql.Reader));
     }
 
     private static ColumnModel? ReadColumn(AttributeData attribute)
@@ -114,7 +135,7 @@ public sealed class SqlServerGenerator : IIncrementalGenerator
     /// <summary>Reads one [Sql] method into a <see cref="MethodModel"/>, validating its shape.</summary>
     private static class MethodReader
     {
-        public static MethodModel? Read(GeneratorAttributeSyntaxContext ctx, CancellationToken cancellationToken)
+        public static MethodModel? Read(GeneratorAttributeSyntaxContext ctx, bool isReader, CancellationToken cancellationToken)
         {
             if (ctx.TargetSymbol is not IMethodSymbol method)
             {
@@ -127,6 +148,11 @@ public sealed class SqlServerGenerator : IIncrementalGenerator
             void Shape(string reason) => errors.Add(DiagnosticInfo.Create(SqlDiagnostics.InvalidMethod, location, queryName, reason));
 
             var sql = ctx.Attributes[0].ConstructorArguments.FirstOrDefault().Value as string ?? "";
+
+            // ADR 0001 D5: the SQL is a literal where it is declared (raw and verbatim literals count).
+            var sqlIsLiteral = isReader
+                || ctx.Attributes[0].ApplicationSyntaxReference?.GetSyntax(cancellationToken) is AttributeSyntax { ArgumentList.Arguments.Count: 1 } attribute
+                    && attribute.ArgumentList.Arguments[0].Expression.IsKind(SyntaxKind.StringLiteralExpression);
 
             if (!method.IsPartialDefinition || method.PartialImplementationPart is not null && !IsGenerated(method.PartialImplementationPart))
             {
@@ -156,9 +182,13 @@ public sealed class SqlServerGenerator : IIncrementalGenerator
 
             var parameters = method.Parameters;
             string sessionName = "", cancellationName = "";
-            if (parameters.Length < 2
+            if (isReader && (parameters.Length != 2 || !IsCommandType(parameters[0].Type) || parameters[1].Type.ToDisplayString() != "System.Threading.CancellationToken"))
+            {
+                Shape("a [SqlReader] method takes the command (DbCommand or SqlCommand) and a CancellationToken");
+            }
+            else if (!isReader && (parameters.Length < 2
                 || !IsSessionType(parameters[0].Type)
-                || parameters[parameters.Length - 1].Type.ToDisplayString() != "System.Threading.CancellationToken")
+                || parameters[parameters.Length - 1].Type.ToDisplayString() != "System.Threading.CancellationToken"))
             {
                 Shape("the first parameter must be an ISqlSession (or SqlServerSession) and the last a CancellationToken");
             }
@@ -180,6 +210,14 @@ public sealed class SqlServerGenerator : IIncrementalGenerator
             }
 
             var (kind, elementType, element, nullableRequired) = ReadReturn(method.ReturnType, Shape);
+            if (isReader && kind == ReturnKind.Execute)
+            {
+                Shape("a [SqlReader] method returns rows or a scalar: Task<T?>, Task<IReadOnlyList<T>> or Task<scalar>");
+            }
+
+            // ADR 0001 D5: always a body. With a shape error the body throws, when one can be written.
+            var canStub = method.IsPartialDefinition && method.PartialImplementationPart is null && !method.IsGenericMethod
+                && Containing(method).All(t => !t.IsGenericType && t.DeclaringSyntaxReferences.Any(r => r.GetSyntax(cancellationToken) is TypeDeclarationSyntax d && d.Modifiers.Any(SyntaxKind.PartialKeyword)));
 
             // The implementing part repeats the declaration's modifiers (static, virtual, new, ...) and
             // its parameter modifiers ("this" of an extension method, "params"), but not default values.
@@ -206,11 +244,28 @@ public sealed class SqlServerGenerator : IIncrementalGenerator
                 EquatableArray<ParameterModel>.From(parameterModels),
                 EquatableArray<DiagnosticInfo>.From(errors),
                 location,
-                ctx.SemanticModel.GetNullableContext(ctx.TargetNode.SpanStart).AnnotationsEnabled());
+                ctx.SemanticModel.GetNullableContext(ctx.TargetNode.SpanStart).AnnotationsEnabled(),
+                isReader,
+                sqlIsLiteral,
+                canStub);
         }
 
         private static bool IsGenerated(IMethodSymbol implementation) =>
             implementation.DeclaringSyntaxReferences.All(r => r.SyntaxTree.FilePath.EndsWith(".g.cs", StringComparison.Ordinal));
+
+        private static IEnumerable<INamedTypeSymbol> Containing(IMethodSymbol method)
+        {
+            for (var type = method.ContainingType; type is not null; type = type.ContainingType)
+            {
+                yield return type;
+            }
+        }
+
+        private static bool IsCommandType(ITypeSymbol type)
+        {
+            var name = type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat.WithMiscellaneousOptions(SymbolDisplayMiscellaneousOptions.None));
+            return name is "global::System.Data.Common.DbCommand" or "global::Microsoft.Data.SqlClient.SqlCommand";
+        }
 
         private static bool IsSessionType(ITypeSymbol type)
         {

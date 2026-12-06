@@ -291,7 +291,7 @@ CreateProjection<Product, ProductDto>()
 
 ## SQL diagnostics (OMSQL)
 
-Reported by the SQL Server generator in `OpenAutoMapper.Sql.SqlServer` on `[Sql]` methods. All are errors and point at the `[Sql]` attribute. A method whose SQL has an error still gets a body (it throws `InvalidOperationException`), so the build shows the OMSQL error rather than a missing-implementation error. A declaration the generator can't implement at all (OMSQL002 about the method itself: not partial, generic, wrong parameters or return type) gets no body, so CS8795 appears next to it.
+Reported by the SQL Server generator in `OpenAutoMapper.Sql.SqlServer` on `[Sql]` methods. All are errors and point at the `[Sql]` attribute. A method with an error still gets a body (it throws `InvalidOperationException`), so the build shows the OMSQL error rather than a missing-implementation error (CS8795). The exceptions are declarations no body can be written for: a generic method, or one in a type that isn't `partial`.
 
 | Code | Meaning | Usual fix |
 |---|---|---|
@@ -314,6 +314,7 @@ Reported by the SQL Server generator in `OpenAutoMapper.Sql.SqlServer` on `[Sql]
 | OMSQL017 | A parameter meets columns of different types. | Choose one with `[SqlParam("...")]`. |
 | OMSQL018 | The generator failed on this method (a generator bug). | Please report it with the SQL. |
 | OMSQL019 | Two result columns have the same name. | Give each a distinct alias. |
+| OMSQL020 | The SQL is a constant, a concatenation or an interpolation instead of a string literal. | Write the SQL as a literal on the attribute (raw `"""` and verbatim `@""` literals work). For SQL built at runtime, use `[SqlReader]`. |
 
 ## Suppressing Diagnostics
 

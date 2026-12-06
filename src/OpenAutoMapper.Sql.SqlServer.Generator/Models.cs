@@ -24,7 +24,10 @@ internal sealed record MethodModel(
     EquatableArray<ParameterModel> Parameters,
     EquatableArray<DiagnosticInfo> ShapeErrors,
     LocationInfo Location,
-    bool NullableEnabled);
+    bool NullableEnabled,
+    bool IsReader,
+    bool SqlIsLiteral,
+    bool CanStub);
 
 internal enum ReturnKind
 {
@@ -101,7 +104,7 @@ internal sealed record LocationInfo(string Path, TextSpan Span, LinePositionSpan
     public Location ToLocation() => Path.Length == 0 ? Microsoft.CodeAnalysis.Location.None : Microsoft.CodeAnalysis.Location.Create(Path, Span, Lines);
 }
 
-internal readonly struct EquatableArray<T> : IEquatable<EquatableArray<T>>
+internal readonly struct EquatableArray<T> : IEquatable<EquatableArray<T>>, IEnumerable<T>
     where T : IEquatable<T>
 {
     public static readonly EquatableArray<T> Empty = new(ImmutableArray<T>.Empty);
@@ -114,6 +117,14 @@ internal readonly struct EquatableArray<T> : IEquatable<EquatableArray<T>>
     public ImmutableArray<T> Items { get; }
 
     public int Count => Items.Length;
+
+    public T this[int index] => Items[index];
+
+    public ImmutableArray<T>.Enumerator GetEnumerator() => Items.GetEnumerator();
+
+    IEnumerator<T> IEnumerable<T>.GetEnumerator() => ((IEnumerable<T>)Items).GetEnumerator();
+
+    System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => ((IEnumerable<T>)Items).GetEnumerator();
 
     public bool Equals(EquatableArray<T> other) => Items.SequenceEqual(other.Items);
 

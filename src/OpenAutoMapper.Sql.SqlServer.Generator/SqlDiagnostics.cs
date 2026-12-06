@@ -1,3 +1,4 @@
+using System.Linq;
 using Microsoft.CodeAnalysis;
 
 namespace OpenAutoMapper.Sql.SqlServer.Generator;
@@ -60,8 +61,22 @@ internal static class SqlDiagnostics
     public static readonly DiagnosticDescriptor DuplicateResultColumn = Error("OMSQL019", "Duplicate result column",
         "Result column '{1}' appears more than once in the SQL of '{0}'; give each column a distinct alias");
 
+    public static readonly DiagnosticDescriptor NonLiteralSql = Error("OMSQL020", "SQL is not a string literal",
+        "The SQL of '{0}' must be a string literal (raw and verbatim literals allowed), not a constant, a concatenation or an interpolation, so it can be read where it is declared");
+
     public static readonly DiagnosticDescriptor UnknownStoreType = Error("OMSQL016", "Unknown store type",
         "'{1}' used by '{0}' is not a SQL Server type this generator supports");
+
+    private static readonly System.Collections.Generic.Dictionary<string, DiagnosticDescriptor> _byId = new[]
+    {
+        ParseError, InvalidMethod, SqlParameterNotDeclared, MethodParameterUnused, ParameterTypeUnresolved, UnknownObject,
+        AmbiguousColumn, SelectStar, UnaliasedExpression, ColumnWithoutMember, MemberWithoutColumn, TypeMismatch,
+        NullableResultRequired, MultipleResultSets, UnsupportedParameterType, UnknownStoreType, ConflictingParameterTypes,
+        GeneratorFailure, DuplicateResultColumn, NonLiteralSql,
+    }.ToDictionary(d => d.Id);
+
+    /// <summary>The descriptor of an id carried through the pipeline as text (equatable models).</summary>
+    public static DiagnosticDescriptor ById(string id) => _byId.TryGetValue(id, out var descriptor) ? descriptor : GeneratorFailure;
 
     private static DiagnosticDescriptor Error(string id, string title, string message) =>
         new(id, title, message, Category, DiagnosticSeverity.Error, isEnabledByDefault: true);

@@ -20,3 +20,15 @@ public sealed class SqlAttribute : Attribute
     /// <summary>The SQL text.</summary>
     public string Sql { get; }
 }
+
+/// <summary>
+/// Declares a reader for SQL built at runtime: a partial method taking the caller's command and a
+/// <see cref="System.Threading.CancellationToken"/>, returning <c>Task&lt;T?&gt;</c>,
+/// <c>Task&lt;IReadOnlyList&lt;T&gt;&gt;</c> or a scalar task. The generator writes the mapping into
+/// <c>T</c> by member name; the columns are checked when the command runs
+/// (<see cref="ShapeMismatchException"/> for a missing one). The command is disposed after reading.
+/// </summary>
+[AttributeUsage(AttributeTargets.Method, AllowMultiple = false)]
+public sealed class SqlReaderAttribute : Attribute
+{
+}
