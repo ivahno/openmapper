@@ -1,0 +1,16 @@
+Items:
+  1 SKU-0001 Kettle 24.50 weight 1.250 created 2026-01-02T03:04:05.1234567 shipped 2026-01-03 synced 2026-01-02T03:04:05.1234567+01:00 active True external a3f1c8de-0000-4000-8000-000000000001 rv 8 bytes
+  2 SKU-0002 - 3.99 weight - created 2026-02-03T04:05:06.0000000 shipped - synced - active False external - rv 8 bytes
+Warehouses: WH-NORTH North hub (NOR), WH-SOUTH Süd – Lager (SOU)
+Active items: 1
+Items in [2, 1, 99]: 1 SKU-0001, 2 SKU-0002
+Items in []: none
+Items in 1..20000: 1 SKU-0001, 2 SKU-0002
+Totals (procedure with a temp table): SKU-0001 24.50, SKU-0002 3.99
+Reader over SQL built at runtime (IsActive = 1): 1 SKU-0001
+Compare-and-set: fresh updated, stale conflict
+Compare-and-set on a table with a trigger: updated, audit rows +1
+Label in a Cyrillic collation, through OUTPUT: Привет
+Upsert: existing 1 row(s), new 1 row(s)
+Inserted item got a new identity; datetime2 2026-03-01T01:02:03.1234567 round-trips exactly
+Done; all writes rolled back.

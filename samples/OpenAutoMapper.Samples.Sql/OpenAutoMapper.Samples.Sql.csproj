@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- OpenAutoMapper.Sql end to end (OM6), published with Native AOT and run against SQL Server in CI.
+       Data/SqlMetadata.cs and the row types are `oam sql scaffold` output; Data/ItemTotalsWithTempResult.cs is
+       the output of oam sql proc-template with run-on-fixture. `setup` creates the database from the synthetic schema. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <PublishAot>true</PublishAot>
+    <TrimMode>full</TrimMode>
+    <!-- SqlClient 8.x has documented trim/AOT warnings of its own (ADR 0001 F1); eng/sql-aot-sample.sh fails the
+         publish on any other warning, so this sample's and OpenAutoMapper's code stay warning-free. -->
+    <IlcTreatWarningsAsErrors>false</IlcTreatWarningsAsErrors>
+    <IsPackable>false</IsPackable>
+    <!-- SqlClient needs culture data (ADR 0001 D1). -->
+    <InvariantGlobalization>false</InvariantGlobalization>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../src/OpenAutoMapper.Sql.SqlServer/OpenAutoMapper.Sql.SqlServer.csproj" />
+    <!-- The merged SQL generator, as the package ships it. -->
+    <ProjectReference Include="../../src/OpenAutoMapper.Sql.SqlServer.Generator/OpenAutoMapper.Sql.SqlServer.Generator.csproj"
+                      ReferenceOutputAssembly="false" />
+    <Analyzer Include="../../src/OpenAutoMapper.Sql.SqlServer.Generator/bin/$(Configuration)/netstandard2.0/merged/OpenAutoMapper.Sql.SqlServer.Generator.dll" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="../../tests/OpenAutoMapper.Sql.IntegrationTests/Schema/001-synthetic.sql" LogicalName="schema.sql" />
+  </ItemGroup>
+</Project>

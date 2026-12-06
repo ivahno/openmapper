@@ -190,6 +190,45 @@ jobs:
           -c Release
           -r ${{ matrix.rid }}
 
+  sql-aot-sample:
+    # OM6: the scaffold → build → check → run chain against a real SQL Server, and the sample published with
+    # Native AOT and run (the AOT job above only publishes).
+    name: SQL AOT Sample (linux-x64, SQL Server)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: |
+            10.0.x
+            11.0.x
+
+      - name: Start SQL Server
+        run: |
+          password="Oam-$(openssl rand -hex 12)"
+          echo "::add-mask::$password"
+          docker run -d --name sql -e ACCEPT_EULA=Y -e "MSSQL_SA_PASSWORD=$password" -p 1433:1433 mcr.microsoft.com/mssql/server:2022-CU27-ubuntu-22.04
+          echo "OAM_SAMPLE_CONNECTION=Server=127.0.0.1,1433;User Id=sa;Password=$password;TrustServerCertificate=true;Initial Catalog=OamSample" >> "$GITHUB_ENV"
+
+      - name: Build the sample and the oam tool
+        run: |
+          dotnet build samples/OpenAutoMapper.Samples.Sql -c Release
+          dotnet build src/OpenAutoMapper.Cli -c Release -f net11.0
+
+      - name: Create the sample database (synthetic schema, fixture marker)
+        run: dotnet run --project samples/OpenAutoMapper.Samples.Sql -c Release --no-build -- setup
+
+      - name: The scaffolded metadata matches the database (oam sql scaffold --verify-types)
+        run: dotnet src/OpenAutoMapper.Cli/bin/Release/net11.0/oam.dll sql scaffold --verify-types --output samples/OpenAutoMapper.Samples.Sql/Data --connection-env OAM_SAMPLE_CONNECTION
+
+      - name: The sample's queries match the database (oam sql verify)
+        run: dotnet src/OpenAutoMapper.Cli/bin/Release/net11.0/oam.dll sql verify --project samples/OpenAutoMapper.Samples.Sql --configuration Release --no-build --fixture --connection-env OAM_SAMPLE_CONNECTION
+
+      - name: Publish with Native AOT, run, compare the output
+        run: ./eng/sql-aot-sample.sh linux-x64
+
   security-scan:
     name: Security Scan
     runs-on: ubuntu-latest
