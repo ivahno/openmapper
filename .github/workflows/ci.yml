@@ -18,20 +18,23 @@ env:
 
 jobs:
   build-and-test:
-    name: Build & Test (.NET ${{ matrix.dotnet }}, ${{ matrix.os }})
+    name: Build & Test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
-        dotnet: ['8.0.x', '9.0.x', '10.0.x']
     steps:
       - uses: actions/checkout@v7
 
       - name: Setup .NET
         uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: ${{ matrix.dotnet }}
+          # SDK 11 builds; the 8 and 10 runtimes run the multi-targeted tests.
+          dotnet-version: |
+            8.0.x
+            10.0.x
+            11.0.x
 
       - name: Restore
         run: dotnet restore
@@ -51,18 +54,18 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: test-results-${{ matrix.os }}-net${{ matrix.dotnet }}
+          name: test-results-${{ matrix.os }}
           path: TestResults/
 
       - name: Upload Coverage
-        if: matrix.os == 'ubuntu-latest' && matrix.dotnet == '10.0.x'
+        if: matrix.os == 'ubuntu-latest'
         uses: actions/upload-artifact@v7
         with:
           name: coverage-report
           path: TestResults/**/coverage.cobertura.xml
 
       - name: Coverage Gate (70% minimum)
-        if: matrix.os == 'ubuntu-latest' && matrix.dotnet == '10.0.x'
+        if: matrix.os == 'ubuntu-latest'
         run: |
           # Coverlet writes one summary report per test run and also per-module
           # copies under an In/ folder. Summing every copy counts the same lines
@@ -106,8 +109,8 @@ jobs:
         with:
           dotnet-version: |
             8.0.x
-            9.0.x
             10.0.x
+            11.0.x
 
       # Packs the real packages, installs them into a throwaway consumer, and
       # asserts the source generator is delivered and runs (direct + DI flows).
@@ -125,7 +128,9 @@ jobs:
       - name: Setup .NET
         uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: '10.0.x'
+          dotnet-version: |
+            10.0.x
+            11.0.x
 
       - name: Build
         run: dotnet build -c Release
@@ -145,7 +150,9 @@ jobs:
       - name: Setup .NET
         uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: '10.0.x'
+          dotnet-version: |
+            10.0.x
+            11.0.x
 
       - name: Check Formatting
         run: dotnet format --verify-no-changes --severity warn
@@ -169,7 +176,9 @@ jobs:
       - name: Setup .NET
         uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: '10.0.x'
+          dotnet-version: |
+            10.0.x
+            11.0.x
 
       - name: Publish AOT Sample (zero trim warnings required)
         run: >
@@ -186,7 +195,9 @@ jobs:
       - name: Setup .NET
         uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: '10.0.x'
+          dotnet-version: |
+            10.0.x
+            11.0.x
 
       - name: Restore
         run: dotnet restore
@@ -210,7 +221,9 @@ jobs:
       - name: Setup .NET
         uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: '10.0.x'
+          dotnet-version: |
+            10.0.x
+            11.0.x
 
       - name: Run Benchmarks (short mode)
         run: >
