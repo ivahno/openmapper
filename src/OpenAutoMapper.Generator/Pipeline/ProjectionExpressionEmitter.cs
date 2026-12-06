@@ -171,9 +171,9 @@ internal static class ProjectionExpressionEmitter
         string sourceParam,
         List<TypePairDescriptor> allProjectionPairs)
     {
-        var sourceAccess = match.SourcePropertyName.Contains(".")
-            ? $"{sourceParam}.{match.SourcePropertyName}"
-            : $"{sourceParam}.{match.SourcePropertyName}";
+        // Dotted paths (flattening, MapFrom(s => s.Nav.Prop)) get the null-forgiving operator on each
+        // navigation: compile-time only, so EF still translates them (LEFT JOIN for optional navigations).
+        var sourceAccess = $"{sourceParam}.{match.SourcePropertyName.Replace(".", "!.")}";
 
         switch (match.ConversionKind)
         {

@@ -603,11 +603,11 @@ internal static class ProfileDiscovery
             }
             else
             {
-                // Expression-based MapFrom: opt.MapFrom(s => s.Prop)
+                // Expression-based MapFrom: opt.MapFrom(s => s.Prop) or s => s.Nav.Prop (full path kept)
                 var optArgs = optInvocation.ArgumentList.Arguments;
                 if (optArgs.Count >= 1)
                 {
-                    var sourceName = ExtractMemberName(optArgs[0].Expression);
+                    var sourceName = ExtractSourceMemberPath(optArgs[0].Expression);
                     if (sourceName is not null)
                     {
                         memberConfigs.Add(new MemberConfigReference(destName, sourceName, false));
@@ -719,7 +719,7 @@ internal static class ProfileDiscovery
             return;
 
         var destName = ExtractMemberName(args[0].Expression);
-        var sourceName = ExtractMemberName(args[1].Expression);
+        var sourceName = ExtractSourceMemberPath(args[1].Expression);
 
         if (destName is not null && sourceName is not null)
         {
@@ -746,6 +746,69 @@ internal static class ProfileDiscovery
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// Extracts the source member path of a MapFrom lambda relative to its parameter:
+    /// <c>s =&gt; s.Prop</c> gives "Prop", <c>s =&gt; s.Nav.Prop</c> and <c>s =&gt; s.Nav!.Prop</c> give "Nav.Prop".
+    /// Only plain member-access chains rooted at the lambda parameter qualify (casts and the
+    /// null-forgiving operator are unwrapped); anything else returns null.
+    /// </summary>
+    private static string? ExtractSourceMemberPath(ExpressionSyntax expression)
+    {
+        string parameterName;
+        CSharpSyntaxNode body;
+        if (expression is SimpleLambdaExpressionSyntax simpleLambda)
+        {
+            parameterName = simpleLambda.Parameter.Identifier.Text;
+            body = simpleLambda.Body;
+        }
+        else if (expression is ParenthesizedLambdaExpressionSyntax parenLambda && parenLambda.ParameterList.Parameters.Count >= 1)
+        {
+            parameterName = parenLambda.ParameterList.Parameters[0].Identifier.Text;
+            body = parenLambda.Body;
+        }
+        else
+        {
+            return null;
+        }
+
+        if (body is CastExpressionSyntax cast)
+            body = cast.Expression;
+
+        var segments = new List<string>();
+        var current = Unwrap(body);
+        while (current is MemberAccessExpressionSyntax access)
+        {
+            segments.Insert(0, access.Name.Identifier.Text);
+            current = Unwrap(access.Expression);
+        }
+
+        if (segments.Count == 0 || current is not IdentifierNameSyntax root
+            || !string.Equals(root.Identifier.Text, parameterName, StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        return string.Join(".", segments);
+
+        static ExpressionSyntax? Unwrap(SyntaxNode node)
+        {
+            while (true)
+            {
+                switch (node)
+                {
+                    case PostfixUnaryExpressionSyntax postfix when postfix.IsKind(SyntaxKind.SuppressNullableWarningExpression):
+                        node = postfix.Operand;
+                        continue;
+                    case ParenthesizedExpressionSyntax parens:
+                        node = parens.Expression;
+                        continue;
+                    default:
+                        return node as ExpressionSyntax;
+                }
+            }
+        }
     }
 
     /// <summary>

@@ -358,7 +358,88 @@ public class TestProfile : Profile
 }
 ";
         var (diagnostics, generatedSources) = TestHelper.RunGenerator(source);
-        generatedSources.Should().Contain(s => s.Contains("source.Address.City"));
+        generatedSources.Should().Contain(s => s.Contains("source.Address!.City"));
         GetOMErrors(diagnostics).Should().BeEmpty();
+    }
+
+    // ---- MapFrom navigation paths (never fall back to a same-named member) ----
+
+    private const string NavigationModel = @"
+using OpenAutoMapper;
+namespace TestApp;
+public class Category { public string Color { get; set; } }
+public class Supplier { public System.DateTime? LockedAt { get; set; } }
+public class Product
+{
+    public int Id { get; set; }
+    public string Color { get; set; }
+    public Category Category { get; set; }
+    public Supplier? Supplier { get; set; }
+}
+";
+
+    [Fact]
+    public void Projection_ForMember_MapFrom_NavigationPath_EmitsTheNavigation()
+    {
+        var source = NavigationModel + @"
+public class ProductDto { public int Id { get; set; } public string Color { get; set; } public System.DateTime? SupplierLockedAt { get; set; } }
+public class TestProfile : Profile
+{
+    public TestProfile()
+    {
+        CreateProjection<Product, ProductDto>()
+            .ForMember(d => d.Color, o => o.MapFrom(s => s.Category.Color))
+            .ForMember(d => d.SupplierLockedAt, o => o.MapFrom(s => s.Supplier!.LockedAt));
+    }
+}
+";
+        var (diagnostics, generatedSources) = TestHelper.RunGenerator(source);
+
+        GetOMDiagnostics(diagnostics).Should().NotContain(d => d.Severity == DiagnosticSeverity.Error);
+        var projection = generatedSources.Single(s => s.Contains("class ProductToProductDtoProjectionExpressions"));
+        projection.Should().Contain("Color = source.Category!.Color");
+        projection.Should().Contain("SupplierLockedAt = source.Supplier!.LockedAt");
+        projection.Should().NotContain("Color = source.Color");
+    }
+
+    [Fact]
+    public void Projection_MapFromAttribute_NavigationPath_EmitsTheNavigation()
+    {
+        var source = NavigationModel + @"
+public class ProductDto { public int Id { get; set; } [MapFrom(""Category.Color"")] public string Color { get; set; } }
+public class TestProfile : Profile { public TestProfile() { CreateProjection<Product, ProductDto>(); } }
+";
+        var (_, generatedSources) = TestHelper.RunGenerator(source);
+
+        var projection = generatedSources.Single(s => s.Contains("class ProductToProductDtoProjectionExpressions"));
+        projection.Should().Contain("Color = source.Category!.Color");
+    }
+
+    [Fact]
+    public void ForMember_MapFrom_UnresolvablePath_ReportsOM1060()
+    {
+        var source = NavigationModel + @"
+public class ProductDto { public string Color { get; set; } }
+public class TestProfile : Profile
+{
+    public TestProfile() { CreateMap<Product, ProductDto>().ForMember(d => d.Color, o => o.MapFrom(s => s.Category.Shade)); }
+}
+";
+        var (diagnostics, _) = TestHelper.RunGenerator(source);
+
+        GetOMDiagnostics(diagnostics).Should().Contain(d => d.Id == "OM1060" && d.Severity == DiagnosticSeverity.Error);
+    }
+
+    [Fact]
+    public void MapFromAttribute_UnresolvableName_ReportsOM1060_InsteadOfMatchingByName()
+    {
+        var source = NavigationModel + @"
+public class ProductDto { [MapFrom(""Category.Shade"")] public string Color { get; set; } }
+public class TestProfile : Profile { public TestProfile() { CreateMap<Product, ProductDto>(); } }
+";
+        var (diagnostics, generatedSources) = TestHelper.RunGenerator(source);
+
+        GetOMDiagnostics(diagnostics).Should().Contain(d => d.Id == "OM1060");
+        generatedSources.Should().NotContain(s => s.Contains("Color = source.Color"));
     }
 }

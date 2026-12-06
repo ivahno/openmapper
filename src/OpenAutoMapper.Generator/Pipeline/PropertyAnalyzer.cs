@@ -298,6 +298,29 @@ internal static class PropertyAnalyzer
         }
     }
 
+    /// <summary>
+    /// Resolves a source member path ("Prop" or "Nav.Prop", exact names) against the source type's
+    /// public properties and returns the leaf type, or null when any segment is missing.
+    /// </summary>
+    private static ITypeSymbol? ResolveSourcePath(List<IPropertySymbol> sourceProperties, string path)
+    {
+        var properties = sourceProperties;
+        ITypeSymbol? type = null;
+        foreach (var segment in path.Split('.'))
+        {
+            var property = properties.FirstOrDefault(p => string.Equals(p.Name, segment, StringComparison.Ordinal));
+            if (property is null)
+                return null;
+
+            type = property.Type;
+            properties = type is INamedTypeSymbol named
+                ? TypeSymbolHelper.GetAllPublicProperties(named)
+                : new List<IPropertySymbol>();
+        }
+
+        return type;
+    }
+
     private static bool InheritsFrom(INamedTypeSymbol derived, INamedTypeSymbol baseType)
     {
         var current = derived.BaseType;
@@ -397,6 +420,28 @@ internal static class PropertyAnalyzer
                     continue;
                 }
 
+                if (fluentConfig.SourceMemberName is not null && fluentConfig.SourceMemberName.Contains("."))
+                {
+                    // MapFrom(s => s.Nav.Prop): follow the path; never fall back to a same-named member.
+                    var leafType = ResolveSourcePath(sourceProperties, fluentConfig.SourceMemberName);
+                    if (leafType is not null)
+                    {
+                        var convKind = ConversionResolver.DetermineConversion(compilation, leafType, destProp.Type);
+                        var match = PropertyMatchFactory.CreatePropertyMatch(fluentConfig.SourceMemberName, leafType, destProp, convKind);
+                        match = PropertyMatchFactory.WithMemberConfig(match, fluentConfig);
+                        matches.Add(match);
+                    }
+                    else
+                    {
+                        context.ReportDiagnostic(Diagnostic.Create(
+                            DiagnosticDescriptors.SourcePathNotFound, Location.None,
+                            fluentConfig.SourceMemberName, destProp.Name, sourceType.Name));
+                    }
+
+                    matchedDestNames.Add(destProp.Name);
+                    continue;
+                }
+
                 if (fluentConfig.SourceMemberName is not null)
                 {
                     var mappedSource = sourceProperties.FirstOrDefault(
@@ -440,16 +485,23 @@ internal static class PropertyAnalyzer
                 var sourceNameArg = mapFromAttr.ConstructorArguments.FirstOrDefault();
                 if (sourceNameArg.Value is string sourceMemberName)
                 {
-                    var mappedSource = sourceProperties.FirstOrDefault(
-                        sp => string.Equals(sp.Name, sourceMemberName, StringComparison.Ordinal));
-
-                    if (mappedSource is not null)
+                    // [MapFrom("Prop")] or [MapFrom("Nav.Prop")]: follow the path; an unresolvable
+                    // source is an error, never a silent fall-back to the same-named member.
+                    var leafType = ResolveSourcePath(sourceProperties, sourceMemberName);
+                    if (leafType is not null)
                     {
-                        var convKind = ConversionResolver.DetermineConversion(compilation, mappedSource.Type, destProp.Type);
-                        matches.Add(PropertyMatchFactory.CreatePropertyMatch(mappedSource.Name, mappedSource.Type, destProp, convKind));
-                        matchedDestNames.Add(destProp.Name);
-                        continue;
+                        var convKind = ConversionResolver.DetermineConversion(compilation, leafType, destProp.Type);
+                        matches.Add(PropertyMatchFactory.CreatePropertyMatch(sourceMemberName, leafType, destProp, convKind));
                     }
+                    else
+                    {
+                        context.ReportDiagnostic(Diagnostic.Create(
+                            DiagnosticDescriptors.SourcePathNotFound, Location.None,
+                            sourceMemberName, destProp.Name, sourceType.Name));
+                    }
+
+                    matchedDestNames.Add(destProp.Name);
+                    continue;
                 }
             }
 

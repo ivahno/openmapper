@@ -17,3 +17,4 @@ OM1041  | OpenAutoMapper | Error | Polymorphic Include in projection
 OM1042  | OpenAutoMapper | Warning | Dictionary property in projection
 OM1050  | OpenAutoMapper | Error | No matching constructor
 OM1051  | OpenAutoMapper | Warning | Constructor parameter not found
+OM1060  | OpenAutoMapper | Error | MapFrom source path not found

@@ -653,7 +653,7 @@ public class TestProfile : Profile
         fields.Should().HaveCountGreaterThanOrEqualTo(6);
 
         var expectedIds = new[] { "OM1001", "OM1002", "OM1003", "OM1004", "OM1010", "OM1011",
-            "OM1020", "OM1021", "OM1022", "OM1030", "OM1040", "OM1041", "OM1042", "OM1050", "OM1051" };
+            "OM1020", "OM1021", "OM1022", "OM1030", "OM1040", "OM1041", "OM1042", "OM1050", "OM1051", "OM1060" };
 
         var actualIds = fields.Select(f => ((DiagnosticDescriptor)f.GetValue(null)!).Id).ToList();
 

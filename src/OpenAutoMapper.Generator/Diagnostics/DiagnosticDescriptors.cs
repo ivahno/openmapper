@@ -77,6 +77,11 @@ internal static class DiagnosticDescriptors
         "Destination type '{0}' has no parameterless constructor. No constructor parameters match source properties on '{1}'.",
         Category, DiagnosticSeverity.Error, true);
 
+    public static readonly DiagnosticDescriptor SourcePathNotFound = new(
+        "OM1060", "MapFrom source path not found",
+        "MapFrom source '{0}' for destination member '{1}' could not be resolved on '{2}'. Members are never matched by name instead; fix the path or map the member explicitly.",
+        Category, DiagnosticSeverity.Error, true);
+
     public static readonly DiagnosticDescriptor CtorParamNotFound = new(
         "OM1051", "Constructor parameter not found",
         "ForCtorParam('{0}') does not match any constructor parameter on '{1}'. Verify the parameter name is correct.",
