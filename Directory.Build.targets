@@ -5,4 +5,12 @@
     <IsPackable>false</IsPackable>
   </PropertyGroup>
 
+  <!-- Transitive pinning (Directory.Packages.props) makes every pinned transitive package a dependency of the package
+       being packed, at the pinned version: a floor higher than the package needs, which a consumer pinning a lower
+       version gets as a NU1605 restore error (found in OM8 on Microsoft.Extensions). Library packages declare only
+       what they reference. The tool keeps pinning: it ships its dependencies inside the package. -->
+  <PropertyGroup Condition="'$(IsPackable)' == 'true' and '$(PackAsTool)' != 'true'">
+    <CentralPackageTransitivePinningEnabled>false</CentralPackageTransitivePinningEnabled>
+  </PropertyGroup>
+
 </Project>

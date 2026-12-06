@@ -13,9 +13,10 @@
     <PackageVersion Include="Microsoft.CodeAnalysis.CSharp" Version="4.14.0" />
     <PackageVersion Include="Microsoft.CodeAnalysis.Analyzers" Version="3.11.0" />
 
-    <!-- DI and logging. net8.0 gets the 8.0 line: these versions become the packages' dependencies (directly, or
-         through transitive pinning, as SqlClient's on OpenAutoMapper.Sql.SqlServer), and a net8.0 consumer that pins
-         Microsoft.Extensions 8.x would otherwise fail restore with NU1605 (a package downgrade). -->
+    <!-- DI and logging. net8.0 gets the 8.0 line: OpenAutoMapper.DependencyInjection references the abstractions
+         directly, and a floor above what a net8.0 app pins is a NU1605 restore error (a package downgrade). Library
+         packages don't inherit pins of transitive packages (Directory.Build.targets), so the logging version here
+         only serves the tests. -->
     <PackageVersion Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="8.0.2" Condition="'$(TargetFramework)' == 'net8.0'" />
     <PackageVersion Include="Microsoft.Extensions.DependencyInjection" Version="8.0.1" Condition="'$(TargetFramework)' == 'net8.0'" />
     <PackageVersion Include="Microsoft.Extensions.Logging.Abstractions" Version="8.0.3" Condition="'$(TargetFramework)' == 'net8.0'" />
