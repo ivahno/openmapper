@@ -105,3 +105,36 @@ public class CollectionRootMappingTests
         act.Should().Throw<InvalidOperationException>();
     }
 }
+
+public class ItemSummary
+{
+    public int Id { get; set; }
+}
+
+public class ItemSummaryProfile : Profile
+{
+    public ItemSummaryProfile() => CreateMap<Item, ItemSummary>();
+}
+
+/// <summary>
+/// One source type mapped to several destinations: the generated dispatch must compile
+/// (each branch's pattern variable in its own scope) and pick the requested destination.
+/// </summary>
+public class OneSourceManyDestinationsTests
+{
+    private static readonly IMapper _mapper = new MapperConfiguration(cfg =>
+    {
+        cfg.AddProfile<ItemProfile>();
+        cfg.AddProfile<ItemSummaryProfile>();
+    }).CreateMapper();
+
+    [Fact]
+    public void Each_destination_is_dispatched()
+    {
+        var item = new Item { Id = 5, Name = "e" };
+
+        _mapper.Map<ItemDto>(item).Name.Should().Be("e");
+        _mapper.Map<ItemSummary>(item).Id.Should().Be(5);
+        _mapper.Map<List<ItemSummary>>(new List<Item> { item }).Single().Id.Should().Be(5);
+    }
+}
