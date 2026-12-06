@@ -238,6 +238,8 @@ See the full [Migration Guide](docs/migration-from-automapper.md) for a detailed
 - [Migration from AutoMapper](docs/migration-from-automapper.md)
 - [AOT Guide](docs/aot-guide.md)
 - [Diagnostics Reference](docs/diagnostics.md)
+- [SQL Mapping](docs/sql.md): build-time SQL without an ORM (`OpenAutoMapper.Sql`, `OpenAutoMapper.Sql.SqlServer`)
+- [The oam Tool](docs/cli.md): scaffolding and schema checks (`OpenAutoMapper.Cli`)
 
 ---
 

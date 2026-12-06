@@ -37,7 +37,8 @@ with a fresh value (one row) and a stale value (no row, no exception), and `sp_d
 | net10.0 | osx-arm64 | 8.0.0 | PASS (10/10) |
 | net8.0 | osx-arm64 | 7.1.2 | PASS (10/10) |
 | net8.0 | osx-arm64 | 8.0.0 | **FAIL**: `PlatformNotSupportedException` at runtime (8.0.0 has no net8.0 build; the netstandard2.0 build is a stub) |
-| net11.0 | win-x64 | — | **Not run** (no Windows host); to be covered in CI |
+| net11.0 | win-x64 | 8.0.0 | **Published** in CI (OM6, AOT Validation job, every push), only SqlClient's own warnings; not run (no SQL Server on the Windows runner) |
+| net11.0 | linux-x64 (CI, native) | 8.0.0 | PASS: the SQL sample published with Native AOT and run against SQL Server 2022 on every push (OM6) |
 
 Findings:
 
@@ -149,5 +150,5 @@ bumping to 16.3.0. New dependencies (SqlClient, ScriptDom, Testcontainers) widen
 - Consumers must disable invariant globalization and, on net8, stay on SqlClient 7.1.x.
 - D2 is settled: the Sql generator ships with ScriptDom merged and internalized.
 - The Sql generator carries a ~7 MB parser (internalized or bundled).
-- Still to verify before 1.1: F1 on win-x64 (CI), natively on linux-x64 in CI (OM1b/OM6), and F2 under Visual
-  Studio.
+- Verified since (OM6): F1 natively on linux-x64 in CI (published and run against SQL Server) and on win-x64 and
+  osx-arm64 (published, only SqlClient's own warnings). Still open: running on win-x64, and F2 under Visual Studio.

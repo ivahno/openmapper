@@ -62,26 +62,30 @@ For a detailed walkthrough, see the [Getting Started guide](getting-started.md).
 | [Migration from AutoMapper](migration-from-automapper.md) | Step-by-step migration guide |
 | [AOT Guide](aot-guide.md) | Native AOT setup and constraints |
 | [Diagnostics](diagnostics.md) | Full catalog of OM-series diagnostic codes |
+| [SQL Mapping](sql.md) | Build-time SQL mapping without an ORM: `[Sql]` methods, schema checks |
+| [The oam Tool](cli.md) | Scaffolding table metadata and row types, schema checks, wiring checks |
 
 ## Architecture
 
 OpenAutoMapper is composed of five packages:
 
 ```
-OpenAutoMapper.Abstractions (netstandard2.0; net8.0; net9.0; net10.0)
+OpenAutoMapper.Abstractions (netstandard2.0; net8.0; net10.0; net11.0)
     Interfaces, attributes, base types. Zero NuGet dependencies.
         |
-OpenAutoMapper.Core (net8.0; net9.0; net10.0)
+OpenAutoMapper.Core (net8.0; net10.0; net11.0)
     Profile, MapperConfiguration, fluent API implementation.
         |
 OpenAutoMapper.Generator (netstandard2.0)
     Roslyn incremental source generator. Emits mapping code at compile time.
         |
-OpenAutoMapper (net8.0; net9.0; net10.0)
+OpenAutoMapper (net8.0; net10.0; net11.0)
     Meta-package: bundles Core + Generator (as analyzer).
         |
-OpenAutoMapper.DependencyInjection (net8.0; net9.0; net10.0)
+OpenAutoMapper.DependencyInjection (net8.0; net10.0; net11.0)
     AddAutoMapper() / AddOpenAutoMapper() extension methods.
 ```
 
 Install `OpenAutoMapper` to get everything except DI. Add `OpenAutoMapper.DependencyInjection` if you use `Microsoft.Extensions.DependencyInjection`.
+
+For SQL mapping without an ORM, `OpenAutoMapper.Sql.SqlServer` (with `OpenAutoMapper.Sql`), `OpenAutoMapper.Sql.Testing` and the `oam` tool (`OpenAutoMapper.Cli`) are separate packages; see [SQL Mapping](sql.md).

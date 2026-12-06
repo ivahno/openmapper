@@ -16,6 +16,16 @@ OpenAutoMapper uses Roslyn analyzer diagnostics to report mapping issues at comp
 | **Warning** | The mapping will be generated, but there may be a problem. |
 | **Info** | Informational message about the mapping. |
 
+## OM0001: Compiler too old for the source generators
+
+**Severity:** Error (a build error from the `OpenAutoMapper` and `OpenAutoMapper.Sql.SqlServer` packages, before compilation)
+
+The generators are built against the C# compiler of the .NET SDK 9.0.300 (Roslyn 4.14). An older compiler can't
+load them and only warns (CS9057), so without this check the build would succeed with no generated code: the mapper
+would throw "No mapper factory registered" at runtime and `[Sql]` methods would have no bodies.
+
+**Fix:** build with the .NET SDK 10.0.100 or later. If a `global.json` pins an older SDK, update it.
+
 ## OM1001: Source type unknown at compile time
 
 **Severity:** Error
@@ -275,6 +285,7 @@ CreateProjection<Product, ProductDto>()
 
 | Code | Severity | Description |
 |---|---|---|
+| OM0001 | Error | Compiler too old for the source generators (SDK before 9.0.300) |
 | OM1001 | Error | Source type unknown at compile time |
 | OM1002 | Error | Destination type unknown at compile time |
 | OM1003 | Error | Open generic mapping not supported |

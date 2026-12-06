@@ -8,6 +8,15 @@ nav_order: 2
 
 This guide walks you through installing OpenAutoMapper, creating your first mapping, organizing mappings with Profiles, and registering with dependency injection.
 
+## Requirements
+
+- **.NET SDK 10.0.100 or later** to build. The source generators run inside the C# compiler and need the compiler of
+  the .NET SDK 9.0.300 or later; an older SDK stops the build with error `OM0001` (its compiler can't load the
+  generators, so no mapping code would be generated). .NET 9 is out of support, so use SDK 10 or later; CI builds
+  consumers with SDK 10.0.100. In Visual Studio the compiler comes with Visual Studio: 2022 17.14 or later.
+- **Target frameworks**: net8.0, net10.0 or net11.0 (`OpenAutoMapper.Abstractions` also netstandard2.0). A project
+  targeting net8.0 builds with its default C# version (12).
+
 ## Installation
 
 ### Basic usage (console apps, libraries)
