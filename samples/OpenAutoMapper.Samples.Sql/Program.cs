@@ -28,7 +28,7 @@ Line($"Active items: {await session.CountItemsAsync(true, ct)}");
 Line($"Items in [2, 1, 99]: {Ids(await session.ItemsInAsync([2, 1, 99], ct))}");
 Line($"Items in []: {Ids(await session.ItemsInAsync([], ct))}");
 Line($"Items in 1..20000: {Ids(await session.ItemsInAsync(Enumerable.Range(1, 20_000), ct))}");
-Line($"Totals (procedure with a temp table): {string.Join(", ", (await session.ItemTotalsAsync(ct)).Select(t => string.Create(CultureInfo.InvariantCulture, $"{t.Sku} {t.Total}")))}");
+Line($"Totals (procedure with a temp table): {string.Join(", ", (await session.ItemTotalsAsync(ct)).OrderBy(t => t.Sku, StringComparer.Ordinal).Select(t => string.Create(CultureInfo.InvariantCulture, $"{t.Sku} {t.Total}")))}");
 
 var filter = "IsActive = 1";
 var command = session.CreateCommand($"SELECT Sku, ItemId FROM dbo.Item WHERE {filter} ORDER BY ItemId;");

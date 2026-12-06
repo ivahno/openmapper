@@ -8,15 +8,32 @@
 # its authentication-provider bootstrap and System.Configuration.ConfigurationManager (ADR 0001 F1); SQL
 # authentication works despite them. Those, and only those, are allowed: any other IL warning fails the publish.
 #
-# Usage: eng/sql-aot-sample.sh <rid>
+# Usage: eng/sql-aot-sample.sh <rid> [--publish-only]
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-RID="${1:?usage: eng/sql-aot-sample.sh <rid>}"
+RID="${1:?usage: eng/sql-aot-sample.sh <rid> [--publish-only]}"
+PUBLISH_ONLY="${2:-}"
 SAMPLE="$REPO_ROOT/samples/OpenAutoMapper.Samples.Sql"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
-: "${OAM_SAMPLE_CONNECTION:?set OAM_SAMPLE_CONNECTION}"
+if [ "$PUBLISH_ONLY" != "--publish-only" ]; then
+  : "${OAM_SAMPLE_CONNECTION:?set OAM_SAMPLE_CONNECTION}"
+fi
+
+# A warning is allowed only when it originates in SqlClient or ConfigurationManager: the member right after the
+# code, or the assembly an IL2104/IL3053 names. A warning in our code that merely mentions a SqlClient member fails.
+unexpected_warnings() {
+  grep -viE "^(warning|error) IL[0-9]{4}: (Assembly '(Microsoft\.Data\.SqlClient(\.[A-Za-z.]+)?|System\.Configuration\.ConfigurationManager)'|(Microsoft\.Data\.SqlClient|System\.Configuration\.ConfigurationManager)\.)" | grep -v '^$' || true
+}
+
+# The filter is checked on every run, on lines of both kinds.
+ALLOWED=$'warning IL2026: Microsoft.Data.SqlClient.SqlAuthenticationProviderRegistry.EnsureBootstrapped(): Using member \'x\'\nwarning IL2104: Assembly \'Microsoft.Data.SqlClient\' produced trim warnings.\nwarning IL3053: Assembly \'Microsoft.Data.SqlClient.Extensions.Abstractions\' produced AOT analysis warnings.\nwarning IL2104: Assembly \'System.Configuration.ConfigurationManager\' produced trim warnings.'
+FORBIDDEN=$'warning IL2026: OpenAutoMapper.Samples.Sql.Queries.X(): Using member \'Microsoft.Data.SqlClient.SqlCommand.Y\' which has RequiresUnreferencedCodeAttribute\nwarning IL2104: Assembly \'OpenAutoMapper.Sql\' produced trim warnings.'
+if [ -n "$(unexpected_warnings <<<"$ALLOWED")" ] || [ "$(unexpected_warnings <<<"$FORBIDDEN" | grep -c .)" != "2" ]; then
+  echo "FAIL: the warning filter's self-test failed"
+  exit 1
+fi
 
 echo "==> Publishing the SQL sample with Native AOT ($RID)"
 if ! dotnet publish "$SAMPLE" -c Release -r "$RID" -o "$WORK/out" -p:IlcTreatWarningsAsErrors=false >"$WORK/publish.log" 2>&1; then
@@ -26,13 +43,18 @@ if ! dotnet publish "$SAMPLE" -c Release -r "$RID" -o "$WORK/out" -p:IlcTreatWar
 fi
 
 WARNINGS="$(grep -oiE '(warning|error) IL[0-9]{4}.*' "$WORK/publish.log" | sed -E 's/ \[[^]]*\]$//' | sort -u || true)"
-UNEXPECTED="$(grep -viE 'Microsoft\.Data\.SqlClient|System\.Configuration\.ConfigurationManager' <<<"$WARNINGS" | grep -v '^$' || true)"
+UNEXPECTED="$(unexpected_warnings <<<"$WARNINGS")"
 if [ -n "$UNEXPECTED" ]; then
   echo "FAIL: trim/AOT warnings outside SqlClient's documented ones (ADR 0001 F1):"
   echo "$UNEXPECTED"
   exit 1
 fi
 echo "    OK: no trim/AOT warnings from OpenAutoMapper or the sample ($(grep -c . <<<"$WARNINGS" || true) known SqlClient ones)"
+
+if [ "$PUBLISH_ONLY" = "--publish-only" ]; then
+  echo "==> PASS: the SQL sample publishes with Native AOT ($RID)"
+  exit 0
+fi
 
 echo "==> Running the native sample"
 BINARY="$WORK/out/OpenAutoMapper.Samples.Sql"
