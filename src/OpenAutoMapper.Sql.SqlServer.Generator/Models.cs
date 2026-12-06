@@ -23,7 +23,8 @@ internal sealed record MethodModel(
     string CancellationParameter,
     EquatableArray<ParameterModel> Parameters,
     EquatableArray<DiagnosticInfo> ShapeErrors,
-    LocationInfo Location);
+    LocationInfo Location,
+    bool NullableEnabled);
 
 internal enum ReturnKind
 {

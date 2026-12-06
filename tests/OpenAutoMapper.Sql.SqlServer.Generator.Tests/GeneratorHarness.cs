@@ -15,7 +15,8 @@ internal sealed record GeneratorRun(
     ImmutableArray<Diagnostic> GeneratedCodeWarnings,
     string[] GeneratedSources,
     GeneratorDriver Driver,
-    CSharpCompilation Input);
+    CSharpCompilation Input,
+    Compilation Output);
 
 internal static class GeneratorHarness
 {
@@ -36,6 +37,7 @@ internal static class GeneratorHarness
         [assembly: SqlColumn("dbo", "Item", "RV", "rowversion", IsRowVersion = true)]
         [assembly: SqlColumn("dbo", "Warehouse", "WarehouseCode", "varchar(10)", IsKey = true)]
         [assembly: SqlColumn("dbo", "Warehouse", "Display Name", "nvarchar(100)", IsNullable = true)]
+        [assembly: SqlColumn("dbo", "Warehouse", "Region.Code", "char(3)")]
         [assembly: SqlColumn("dbo", "Shipment", "ShipmentNo", "varchar(16)", IsKey = true)]
         [assembly: SqlColumn("dbo", "Shipment", "ItemId", "int")]
         [assembly: SqlColumn("dbo", "Shipment", "Quantity", "int")]
@@ -59,9 +61,9 @@ internal static class GeneratorHarness
 
     public static GeneratorRun Run(params string[] sources) => Run(sources, extraReferences: []);
 
-    public static GeneratorRun Run(string[] sources, MetadataReference[] extraReferences)
+    public static GeneratorRun Run(string[] sources, MetadataReference[] extraReferences, NullableContextOptions nullable = NullableContextOptions.Enable)
     {
-        var compilation = CreateCompilation(sources, extraReferences);
+        var compilation = CreateCompilation(sources, extraReferences, nullable: nullable);
         GeneratorDriver driver = CSharpGeneratorDriver.Create(
             [new SqlServerGenerator().AsSourceGenerator()],
             driverOptions: new GeneratorDriverOptions(IncrementalGeneratorOutputKind.None, trackIncrementalGeneratorSteps: true));
@@ -70,15 +72,15 @@ internal static class GeneratorHarness
         var errors = all.Where(d => d.Severity == DiagnosticSeverity.Error).ToImmutableArray();
         var warnings = all.Where(d => d.Severity == DiagnosticSeverity.Warning && d.Location.SourceTree?.FilePath.EndsWith(".g.cs", StringComparison.Ordinal) == true).ToImmutableArray();
         var generated = driver.GetRunResult().GeneratedTrees.Select(t => t.ToString()).ToArray();
-        return new GeneratorRun(diagnostics, errors, warnings, generated, driver, compilation);
+        return new GeneratorRun(diagnostics, errors, warnings, generated, driver, compilation, output);
     }
 
-    public static CSharpCompilation CreateCompilation(string[] sources, MetadataReference[] extraReferences, string assemblyName = "Consumer") =>
+    public static CSharpCompilation CreateCompilation(string[] sources, MetadataReference[] extraReferences, string assemblyName = "Consumer", NullableContextOptions nullable = NullableContextOptions.Enable) =>
         CSharpCompilation.Create(
             assemblyName,
             sources.Select((s, i) => CSharpSyntaxTree.ParseText(s, new CSharpParseOptions(LanguageVersion.Latest), path: $"Source{i}.cs")),
             _references.Value.Concat(extraReferences),
-            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: nullable));
 
     public static IEnumerable<string> Ids(this GeneratorRun run) => run.GeneratorDiagnostics.Select(d => d.Id);
 }

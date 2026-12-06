@@ -125,7 +125,7 @@ public sealed class GeneratedCodeTests
     {
         var source = Generated("BySkuAsync");
 
-        source.Should().Contain("[assembly: global::OpenAutoMapper.Sql.SqlQueryAttribute(@\"Shop.Data.ItemQueries.BySkuAsync\", @\"SELECT ItemId, Sku, Name, Price, ShippedOn, IsActive FROM dbo.Item WHERE Sku = @sku;\", @\"@sku varchar(20)\", @\"ItemId int;Sku varchar(20);Name nvarchar(200);Price decimal(12,2);ShippedOn date;IsActive bit\")]");
+        source.Should().Contain("[assembly: global::OpenAutoMapper.Sql.SqlQueryAttribute(@\"Shop.Data.ItemQueries.BySkuAsync\", @\"SELECT ItemId, Sku, Name, Price, ShippedOn, IsActive FROM dbo.Item WHERE Sku = @sku;\", Returns = \"row\", ParameterNames = new string[] { @\"@sku\" }, ParameterTypes = new string[] { @\"varchar(20)\" }, ParameterIsTable = new bool[] { false }, ColumnNames = new string[] { @\"ItemId\", @\"Sku\", @\"Name\", @\"Price\", @\"ShippedOn\", @\"IsActive\" }, ColumnTypes = new string[] { @\"int\", @\"varchar(20)\", @\"nvarchar(200)\", @\"decimal(12,2)\", @\"date\", @\"bit\" }, ColumnTargets = new string[] { @\"Int32\", @\"String\", @\"String?\", @\"Decimal\", @\"DateOnly?\", @\"Boolean\" })]");
     }
 
     [Fact]

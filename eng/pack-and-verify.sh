@@ -94,6 +94,10 @@ if grep -qE 'id="(OpenAutoMapper\.Sql\.SqlServer\.Generator|Microsoft\.SqlServer
   echo "$SQL_NUSPEC"
   exit 1
 fi
+if ! grep -q "THIRD-PARTY-NOTICES.md" <<<"$SQL_LISTING"; then
+  echo "FAIL: $SQL_PKG lacks THIRD-PARTY-NOTICES.md (the merged generator redistributes ScriptDom)."
+  exit 1
+fi
 if ! grep -q 'id="OpenAutoMapper.Sql"' <<<"$SQL_NUSPEC"; then
   echo "FAIL: $SQL_PKG does not depend on OpenAutoMapper.Sql:"
   echo "$SQL_NUSPEC"

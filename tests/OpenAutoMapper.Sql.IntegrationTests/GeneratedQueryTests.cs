@@ -156,12 +156,79 @@ public sealed class GeneratedQueryTests(SqlServerFixture fixture)
     }
 
     [SqlFact]
+    public async Task LIKE_on_a_char_column_matches_a_short_pattern()
+    {
+        await using var connection = await fixture.OpenAsync();
+        var session = new SqlServerSession(connection);
+
+        (await session.SkusInRegionAsync("N%", _ct)).Should().Equal("SKU-0001");
+        (await session.SkusInRegionAsync("%O%", _ct)).Should().Equal("SKU-0001", "SKU-0002");
+
+        // Control: the column's own type, char(3), pads the pattern to "N% ", and the trailing blank must match.
+        var padded = session.CreateCommand("SELECT Sku FROM dbo.vw_ItemWithWarehouse WHERE [Region.Code] LIKE @pattern;");
+        padded.Parameters.Add(SqlServerParameters.Char("@pattern", "N%", 3));
+        (await SqlExecution.QueryListAsync(padded, r => r.GetString(0), _ct)).Should().BeEmpty();
+    }
+
+    [SqlFact]
+    public async Task An_inline_table_valued_parameter_joins()
+    {
+        await using var connection = await fixture.OpenAsync();
+        var session = new SqlServerSession(connection);
+
+        (await session.ItemsInAsync([2, 99], _ct)).Should().Equal(new IdSku(2, "SKU-0002"));
+    }
+
+    [SqlFact]
+    public async Task Date_time_offset_guid_and_time_parameters_round_trip()
+    {
+        await using var connection = await fixture.OpenAsync();
+        var session = new SqlServerSession(connection);
+
+        var sku = await session.SkuByTimesAsync(
+            new DateOnly(2026, 1, 3),
+            new DateTimeOffset(2026, 1, 2, 3, 4, 5, TimeSpan.FromHours(1)).AddTicks(1234567),
+            Guid.Parse("a3f1c8de-0000-4000-8000-000000000001"),
+            new TimeOnly(3, 4),
+            _ct);
+
+        sku.Should().Be("SKU-0001");
+    }
+
+    [SqlFact]
+    public async Task What_resets_ROWCOUNT_before_the_appended_SELECT()
+    {
+        // Why the generator accepts Task<int> only when DML runs last (OMSQL002 otherwise).
+        await using var connection = await fixture.OpenAsync();
+        await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync();
+        var session = new SqlServerSession(connection, transaction);
+        const string Update = "UPDATE dbo.Shipment SET Quantity = Quantity WHERE ShipmentNo = 'SHP-2026-000001';";
+
+        var plain = await SqlServerExecution.RowCountAsync(session.CreateCommand(Update), _ct);
+        var afterPrint = await SqlServerExecution.RowCountAsync(session.CreateCommand(Update + " PRINT 'x';"), _ct);
+        var afterTry = await SqlServerExecution.RowCountAsync(session.CreateCommand("BEGIN TRY " + Update + " END TRY BEGIN CATCH THROW; END CATCH"), _ct);
+
+        plain.Should().Be(1);
+        afterPrint.Should().Be(0);
+        afterTry.Should().Be(0);
+        await transaction.RollbackAsync();
+    }
+
+    [SqlFact]
     public async Task Every_generated_query_is_in_the_assembly_registry()
     {
         await Task.CompletedTask;
         var registry = typeof(Queries).Assembly.GetCustomAttributes(typeof(SqlQueryAttribute), false).Cast<SqlQueryAttribute>().ToList();
 
-        registry.Should().HaveCount(13);
-        registry.Should().Contain(q => q.Name == "OpenAutoMapper.Sql.IntegrationTests.Data.Queries.ItemBySkuAsync" && q.Parameters == "@sku varchar(20)");
+        registry.Should().HaveCount(16);
+        var bySku = registry.Single(q => q.Name == "OpenAutoMapper.Sql.IntegrationTests.Data.Queries.ItemBySkuAsync");
+        bySku.Returns.Should().Be("row");
+        bySku.ParameterNames.Should().Equal("@sku");
+        bySku.ParameterTypes.Should().Equal("varchar(20)");
+        bySku.ParameterIsTable.Should().Equal(false);
+        bySku.ColumnNames.Should().Equal("ItemId", "Sku", "Name", "Price", "Weight", "CreatedAt", "ShippedOn", "SyncedAt", "IsActive", "ExternalId", "RV");
+        bySku.ColumnTypes.Should().Equal("int", "varchar(20)", "nvarchar(200)", "decimal(12,2)", "decimal(9,3)", "datetime2(7)", "date", "datetimeoffset(7)", "bit", "uniqueidentifier", "rowversion");
+        bySku.ColumnTargets.Should().Equal("Int32", "String", "String?", "Decimal", "Decimal?", "DateTime", "DateOnly?", "DateTimeOffset?", "Boolean", "Guid?", "Bytes");
+        registry.Single(q => q.Name.EndsWith(".TouchWarehousesAsync", StringComparison.Ordinal)).Returns.Should().Be("rowcount");
     }
 }

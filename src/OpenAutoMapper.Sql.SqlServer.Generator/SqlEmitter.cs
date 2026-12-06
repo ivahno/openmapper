@@ -39,7 +39,7 @@ internal static class SqlEmitter
             // A generator bug must not take down every other method: report it, keep this one compiling.
             diagnostics.Clear();
             Report(SqlDiagnostics.GeneratorFailure, method.QueryName, exception.GetType().Name + ": " + exception.Message);
-            source = Render(method, true, new List<string>(), new List<string>(), new List<string>(), new List<string>(), null, method.ReturnKind);
+            source = Render(method, true, new List<string>(), new List<(string, string, bool)>(), new List<string>(), new List<(string, string, string)>(), null, method.ReturnKind);
         }
 
         foreach (var diagnostic in diagnostics)
@@ -64,14 +64,14 @@ internal static class SqlEmitter
         }
 
         var parameterCode = new List<string>();
-        var registryParameters = new List<string>();
+        var registryParameters = new List<(string Name, string Type, bool IsTable)>();
         if (bind.ParseError is null)
         {
             BindParameters(method, bind, Report, parameterCode, registryParameters);
         }
 
         var columns = new List<string>();
-        var registryColumns = new List<string>();
+        var registryColumns = new List<(string Name, string Type, string Target)>();
         string? reader = null;
         var mode = method.ReturnKind;
         if (bind.ParseError is null && mode is not ReturnKind.Execute and not ReturnKind.None)
@@ -87,7 +87,7 @@ internal static class SqlEmitter
         return Render(method, diagnostics.Count > 0, parameterCode, registryParameters, columns, registryColumns, reader, mode);
     }
 
-    private static void BindParameters(MethodModel method, BindResult bind, Action<DiagnosticDescriptor, string[]> report, List<string> code, List<string> registry)
+    private static void BindParameters(MethodModel method, BindResult bind, Action<DiagnosticDescriptor, string[]> report, List<string> code, List<(string Name, string Type, bool IsTable)> registry)
     {
         var declared = new HashSet<string>(method.Parameters.Items.Select(p => "@" + p.Name), StringComparer.OrdinalIgnoreCase);
         foreach (var sqlParameter in bind.Parameters)
@@ -131,7 +131,7 @@ internal static class SqlEmitter
                 }
 
                 code.Add($"__command.Parameters.Add(global::OpenAutoMapper.Sql.SqlServer.SqlServerParameters.Structured(\"{sqlName}\", \"{Escape(parameter.SqlParamStoreType)}\", {rows}));");
-                registry.Add($"{sqlName} table {parameter.SqlParamStoreType}");
+                registry.Add((sqlName, parameter.SqlParamStoreType, true));
                 continue;
             }
 
@@ -171,7 +171,7 @@ internal static class SqlEmitter
                     ? $"{valueName}.HasValue ? (object)({parameter.EnumUnderlying}){valueName}.Value : {DbNull}"
                     : $"({parameter.EnumUnderlying}){valueName}"
                 : parameter.IsNullable || parameter.Kind is ClrKind.String or ClrKind.Bytes
-                    ? $"(object?){valueName} ?? {DbNull}"
+                    ? $"({(method.NullableEnabled ? "object?" : "object")}){valueName} ?? {DbNull}"
                     : valueName;
 
             var settings = new StringBuilder();
@@ -202,11 +202,11 @@ internal static class SqlEmitter
             }
 
             code.Add($"__command.Parameters.Add(new {SqlParameter}(\"{sqlName}\", {SqlDbType}.{store.SqlDbType}) {{ {settings}Value = {value} }});");
-            registry.Add($"{sqlName} {storeText}");
+            registry.Add((sqlName, storeText, false));
         }
     }
 
-    private static string? BuildReader(MethodModel method, BindResult bind, Action<DiagnosticDescriptor, string[]> report, List<string> columns, List<string> registry, ref ReturnKind mode)
+    private static string? BuildReader(MethodModel method, BindResult bind, Action<DiagnosticDescriptor, string[]> report, List<string> columns, List<(string Name, string Type, string Target)> registry, ref ReturnKind mode)
     {
         var element = method.Element;
         if (element is null)
@@ -216,9 +216,16 @@ internal static class SqlEmitter
 
         if (bind.Shape == ResultShape.None)
         {
-            if (mode == ReturnKind.Scalar && element.ScalarKind == ClrKind.Int32 && !element.ScalarNullable && bind.IsDataModification)
+            var wantsCount = mode == ReturnKind.Scalar && element.ScalarKind == ClrKind.Int32 && !element.ScalarNullable;
+            if (wantsCount && bind.RowCountApplies)
             {
                 mode = ReturnKind.RowCount;
+                return null;
+            }
+
+            if (wantsCount && bind.HasDataModification)
+            {
+                report(SqlDiagnostics.InvalidMethod, new[] { method.QueryName, "Task<int> returns the row count of the statement that runs last, so the SQL must end with INSERT, UPDATE, DELETE or MERGE (in both branches of an IF/ELSE, outside TRY/CATCH and loops); PRINT, SET and COMMIT reset the count. Return Task, or move the rest to C#" });
                 return null;
             }
 
@@ -237,7 +244,11 @@ internal static class SqlEmitter
                 }
 
                 CheckColumn(method, bind.Columns[0], element.ScalarKind, element.TypeName, element.ScalarNullable, true, null, "result", report);
-                registry.Add($"{bind.Columns[0].Name} {bind.Columns[0].StoreType}".Trim());
+                registry.Add((bind.Columns[0].Name, bind.Columns[0].StoreType ?? "", Target(element.ScalarKind, element.ScalarNullable)));
+            }
+            else
+            {
+                registry.Add(("", "", Target(element.ScalarKind, element.ScalarNullable)));
             }
 
             // Scalars read the first column by position through the same typed reads as rows (a plain
@@ -274,7 +285,7 @@ internal static class SqlEmitter
                 CheckColumn(method, column, member.Kind, member.TypeName, member.IsNullable, member.NullableKnown, null, member.Name, report);
                 bindings.Add((member, columns.Count));
                 columns.Add(column.Name);
-                registry.Add($"{column.Name} {column.StoreType}");
+                registry.Add((column.Name, column.StoreType ?? "", Target(member.Kind, member.IsNullable)));
             }
 
             // With '*' or an unnamed expression the full column list isn't known; those are reported already.
@@ -301,7 +312,7 @@ internal static class SqlEmitter
 
                 bindings.Add((member, columns.Count));
                 columns.Add(member.Name);
-                registry.Add(member.Name + " ");
+                registry.Add((member.Name, "", Target(member.Kind, member.IsNullable)));
             }
         }
 
@@ -381,14 +392,35 @@ internal static class SqlEmitter
             : read;
     }
 
-    private static string Render(MethodModel method, bool stub, List<string> parameters, List<string> registryParameters, List<string> columns, List<string> registryColumns, string? reader, ReturnKind mode)
+    private static string Target(ClrKind kind, bool nullable) => kind + (nullable ? "?" : "");
+
+    private static string Render(MethodModel method, bool stub, List<string> parameters, List<(string Name, string Type, bool IsTable)> registryParameters, List<string> columns, List<(string Name, string Type, string Target)> registryColumns, string? reader, ReturnKind mode)
     {
         var sb = new StringBuilder();
         sb.AppendLine("// <auto-generated/>");
-        sb.AppendLine("#nullable enable");
+
+        // The consumer's nullable context: a #nullable enable file would make an oblivious
+        // Task<Row> declaration non-nullable and warn on the row-or-null implementation.
+        sb.AppendLine(method.NullableEnabled ? "#nullable enable" : "#nullable disable");
         if (!stub)
         {
-            sb.AppendLine($"[assembly: global::OpenAutoMapper.Sql.SqlQueryAttribute({Literal(method.QueryName)}, {Literal(method.Sql)}, {Literal(string.Join(";", registryParameters))}, {Literal(string.Join(";", registryColumns))})]");
+            var returns = mode switch
+            {
+                ReturnKind.FirstOrDefault => "row",
+                ReturnKind.List => "rows",
+                ReturnKind.Scalar => "scalar",
+                ReturnKind.RowCount => "rowcount",
+                _ => "none",
+            };
+            sb.Append("[assembly: global::OpenAutoMapper.Sql.SqlQueryAttribute(").Append(Literal(method.QueryName)).Append(", ").Append(Literal(method.Sql))
+                .Append(", Returns = \"").Append(returns).Append('"')
+                .Append(", ParameterNames = ").Append(StringArray(registryParameters.Select(p => p.Name)))
+                .Append(", ParameterTypes = ").Append(StringArray(registryParameters.Select(p => p.Type)))
+                .Append(", ParameterIsTable = new bool[] { ").Append(string.Join(", ", registryParameters.Select(p => p.IsTable ? "true" : "false"))).Append(" }")
+                .Append(", ColumnNames = ").Append(StringArray(registryColumns.Select(c => c.Name)))
+                .Append(", ColumnTypes = ").Append(StringArray(registryColumns.Select(c => c.Type)))
+                .Append(", ColumnTargets = ").Append(StringArray(registryColumns.Select(c => c.Target)))
+                .AppendLine(")]");
         }
 
         sb.AppendLine();
@@ -466,6 +498,8 @@ internal static class SqlEmitter
             "OMSQL002" => SqlDiagnostics.InvalidMethod,
             _ => SqlDiagnostics.InvalidMethod,
         };
+
+    private static string StringArray(IEnumerable<string> values) => "new string[] { " + string.Join(", ", values.Select(Literal)) + " }";
 
     private static string Literal(string value) => "@\"" + value.Replace("\"", "\"\"") + "\"";
 

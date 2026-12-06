@@ -46,6 +46,7 @@
   </Target>
 
   <ItemGroup>
+    <None Include="THIRD-PARTY-NOTICES.md" Pack="true" PackagePath="" />
     <None Include="$(_StagedSqlGeneratorPath)"
           Pack="true"
           PackagePath="analyzers/dotnet/cs"

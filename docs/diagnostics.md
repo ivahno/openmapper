@@ -291,12 +291,12 @@ CreateProjection<Product, ProductDto>()
 
 ## SQL diagnostics (OMSQL)
 
-Reported by the SQL Server generator in `OpenAutoMapper.Sql.SqlServer` on `[Sql]` methods. All are errors and point at the `[Sql]` attribute. A method with an error still gets a body (it throws `InvalidOperationException`), so the build shows the OMSQL error rather than a missing-implementation error.
+Reported by the SQL Server generator in `OpenAutoMapper.Sql.SqlServer` on `[Sql]` methods. All are errors and point at the `[Sql]` attribute. A method whose SQL has an error still gets a body (it throws `InvalidOperationException`), so the build shows the OMSQL error rather than a missing-implementation error. A declaration the generator can't implement at all (OMSQL002 about the method itself: not partial, generic, wrong parameters or return type) gets no body, so CS8795 appears next to it.
 
 | Code | Meaning | Usual fix |
 |---|---|---|
-| OMSQL001 | The SQL doesn't parse (T-SQL, SQL Server 2022 syntax). | Fix the SQL; the message gives the line and column. |
-| OMSQL002 | Unsupported method shape: not `partial`, a containing type that isn't partial or is generic, no `ISqlSession`/`SqlServerSession` first or `CancellationToken` last, `ref`/`out` parameters, an unsupported return type, or SQL that returns no rows behind a method that expects rows. | Declare `static partial Task<...> M(ISqlSession session, ..., CancellationToken ct)` in a partial type. |
+| OMSQL001 | The SQL doesn't parse (T-SQL, SQL Server 2022 syntax), or contains `GO` (a tool's batch separator, not T-SQL). | Fix the SQL; the message gives the line and column. Split batches into several methods. |
+| OMSQL002 | Unsupported method shape: not `partial`, a containing type that isn't partial or is generic, no `ISqlSession`/`SqlServerSession` first or `CancellationToken` last, `ref`/`out` parameters, an unsupported return type, SQL that returns no rows behind a method that expects rows, or `Task<int>` (a row count) on SQL whose last statement isn't an INSERT, UPDATE, DELETE or MERGE (`PRINT`, `SET`, `COMMIT` and the end of a `TRY` block reset `@@ROWCOUNT`). | Declare `static partial Task<...> M(ISqlSession session, ..., CancellationToken ct)` in a partial type; for a row count, end the SQL (each `IF`/`ELSE` branch) with the data modification. |
 | OMSQL003 | The SQL uses a parameter the method doesn't declare. | Add the method parameter (names match without `@`, case-insensitively). |
 | OMSQL004 | A method parameter isn't used by the SQL. | Remove it or use it. |
 | OMSQL005 | A parameter's SQL type can't be inferred (it isn't compared with or assigned to a column, e.g. inside a function call or a procedure argument). | Add `[SqlParam("varchar(20)")]` (or `IsTableType = true` with the table type name). |

@@ -72,6 +72,15 @@ public static partial class Queries
     [Sql("MERGE dbo.Shipment AS t USING (SELECT @no AS ShipmentNo) AS src ON t.ShipmentNo = src.ShipmentNo WHEN MATCHED THEN UPDATE SET Quantity = @quantity WHEN NOT MATCHED THEN INSERT (ShipmentNo, ItemId, Quantity) VALUES (@no, @itemId, @quantity) OUTPUT $action AS MergeAction, INSERTED.ShipmentNo;")]
     public static partial Task<MergeResult?> MergeShipmentAsync(this ISqlSession session, string no, int itemId, int quantity, CancellationToken cancellationToken);
 
+    [Sql("SELECT Sku FROM dbo.vw_ItemWithWarehouse WHERE [Region.Code] LIKE @pattern ORDER BY Sku;")]
+    public static partial Task<IReadOnlyList<string>> SkusInRegionAsync(this ISqlSession session, string pattern, CancellationToken cancellationToken);
+
+    [Sql("SELECT i.ItemId, i.Sku FROM dbo.Item AS i JOIN @ids AS x ON x.Value = i.ItemId ORDER BY i.ItemId;")]
+    public static partial Task<IReadOnlyList<IdSku>> ItemsInAsync(this ISqlSession session, [SqlParam("dbo.IntList", IsTableType = true)] IEnumerable<int> ids, CancellationToken cancellationToken);
+
+    [Sql("SELECT Sku FROM dbo.Item WHERE ShippedOn = @shipped AND SyncedAt = @synced AND ExternalId = @external AND CAST(LastCheck AS time(0)) = @checkedAt;")]
+    public static partial Task<string?> SkuByTimesAsync(this ISqlSession session, DateOnly shipped, DateTimeOffset synced, Guid external, [SqlParam("time(0)")] TimeOnly checkedAt, CancellationToken cancellationToken);
+
     [Sql("INSERT INTO dbo.Item (Sku, WarehouseCode, Price, CreatedAt, IsActive) VALUES (@sku, @warehouseCode, @price, @createdAt, @isActive);")]
     public static partial Task AddItemAsync(this SqlServerSession session, string sku, string warehouseCode, decimal price, DateTime createdAt, bool isActive, CancellationToken cancellationToken);
 }

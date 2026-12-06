@@ -75,8 +75,14 @@ internal sealed class BindResult
     /// <summary>The result uses '*', so its columns aren't all known.</summary>
     public bool HasStar { get; set; }
 
-    /// <summary>True when the batch modifies data and returns no rows (a row count applies).</summary>
-    public bool IsDataModification { get; set; }
+    /// <summary>The batch modifies data somewhere.</summary>
+    public bool HasDataModification { get; set; }
+
+    /// <summary>
+    /// The batch returns no rows and every statement that can run last modifies data, so @@ROWCOUNT
+    /// after it is that statement's count (PRINT, SET, COMMIT and the like reset it).
+    /// </summary>
+    public bool RowCountApplies { get; set; }
 }
 
 /// <summary>
@@ -106,9 +112,17 @@ internal static class SqlBinder
             return result;
         }
 
+        var batches = ((TSqlScript)fragment).Batches;
+        if (batches.Count > 1)
+        {
+            result.ParseError = "GO separates batches in tools such as sqlcmd; a command is one batch, so split the SQL into several methods";
+            return result;
+        }
+
         // Flatten control flow (IF/ELSE, BEGIN/END, TRY/CATCH, WHILE) into units bound one by one.
+        var topLevel = batches.SelectMany(b => b.Statements).ToList();
         var units = new List<TSqlFragment>();
-        foreach (var statement in ((TSqlScript)fragment).Batches.SelectMany(b => b.Statements))
+        foreach (var statement in topLevel)
         {
             Flatten(statement, units);
         }
@@ -133,7 +147,8 @@ internal static class SqlBinder
             ExecuteStatement => ResultShape.Unknown,
             _ => ResultShape.Known,
         };
-        result.IsDataModification = last is null && statements.Any(s => s is DataModificationStatement);
+        result.HasDataModification = statements.Any(s => s is DataModificationStatement);
+        result.RowCountApplies = last is null && topLevel.Count > 0 && EndsWithDataModification(topLevel[topLevel.Count - 1]);
 
         foreach (var unit in units)
         {
@@ -142,6 +157,19 @@ internal static class SqlBinder
 
         return result;
     }
+
+    /// <summary>Whether every statement that can run last is an INSERT, UPDATE, DELETE or MERGE.</summary>
+    private static bool EndsWithDataModification(TSqlStatement statement) =>
+        statement switch
+        {
+            DataModificationStatement => true,
+            IfStatement branch => branch.ElseStatement is not null
+                && EndsWithDataModification(branch.ThenStatement)
+                && EndsWithDataModification(branch.ElseStatement),
+            BeginEndBlockStatement block => block.StatementList.Statements.Count > 0
+                && EndsWithDataModification(block.StatementList.Statements[block.StatementList.Statements.Count - 1]),
+            _ => false, // TRY/CATCH, WHILE and everything else: the count isn't the DML's
+        };
 
     private static void Flatten(TSqlStatement statement, List<TSqlFragment> units)
     {
@@ -551,7 +579,9 @@ internal static class SqlBinder
 
         public override void ExplicitVisit(LikePredicate node)
         {
-            Bind(node.FirstExpression, node.SecondExpression);
+            // Trailing blanks in a LIKE pattern are significant: a char(n) parameter would pad "N%"
+            // to "N% " and match nothing, so a pattern takes the variable-length type.
+            Bind(node.FirstExpression, node.SecondExpression, variableLength: true);
             base.ExplicitVisit(node);
         }
 
@@ -595,16 +625,21 @@ internal static class SqlBinder
             base.ExplicitVisit(node);
         }
 
-        private void Bind(ScalarExpression? columnSide, ScalarExpression? valueSide)
+        private void Bind(ScalarExpression? columnSide, ScalarExpression? valueSide, bool variableLength = false)
         {
             if (Unwrap(columnSide) is ColumnReferenceExpression column
                 && Unwrap(valueSide) is VariableReference variable
                 && ResolveColumn(column, out var type, out _)
                 && type is not null)
             {
-                _context.AddBinding(variable.Name, type);
+                _context.AddBinding(variable.Name, variableLength ? VariableLength(type) : type);
             }
         }
+
+        private static string VariableLength(string type) =>
+            type.StartsWith("char", StringComparison.OrdinalIgnoreCase) ? "var" + type
+            : type.StartsWith("nchar", StringComparison.OrdinalIgnoreCase) ? "nvar" + type.Substring(1)
+            : type;
 
         private void BindToTarget(ColumnReferenceExpression? column, ScalarExpression? value)
         {
@@ -817,6 +852,14 @@ internal static class SqlBinder
                     if (named.SchemaObject.SchemaIdentifier is null && alias is null && Lookup(baseName) is { } existing)
                     {
                         return existing; // UPDATE i SET ... FROM dbo.Item AS i
+                    }
+
+                    // UPDATE dbo.Item SET ... FROM dbo.Item JOIN ...: the target is the FROM's dbo.Item.
+                    var schema = named.SchemaObject.SchemaIdentifier?.Value ?? _context.Metadata.DefaultSchema;
+                    if (alias is null && named.Alias is null && scope.Aliases.TryGetValue(baseName, out var same)
+                        && same.Source.IsKnown && Same(same.Source.Schema, schema) && Same(same.Source.Table, baseName))
+                    {
+                        return same;
                     }
 
                     var entry = new Entry(SourceOf(named), false);

@@ -205,7 +205,8 @@ public sealed class SqlServerGenerator : IIncrementalGenerator
                 cancellationName,
                 EquatableArray<ParameterModel>.From(parameterModels),
                 EquatableArray<DiagnosticInfo>.From(errors),
-                location);
+                location,
+                ctx.SemanticModel.GetNullableContext(ctx.TargetNode.SpanStart).AnnotationsEnabled());
         }
 
         private static bool IsGenerated(IMethodSymbol implementation) =>

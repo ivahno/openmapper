@@ -16,17 +16,18 @@ public sealed class SqlIgnoreAttribute : Attribute
 /// <summary>
 /// Registry entry the generator writes for every [Sql] method, as constant data, so tests
 /// (OpenAutoMapper.Sql.Testing) and tools (<c>oam sql verify</c>) can check each query against a
-/// database without running user code. Not meant to be written by hand.
+/// database without running user code. Not meant to be written by hand. The arrays of one group
+/// (parameters, columns) have the same length and are read by index.
 /// </summary>
 [AttributeUsage(AttributeTargets.Assembly, AllowMultiple = true)]
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1819:Properties should not return arrays",
+    Justification = "Attribute arguments can only be arrays; this is constant data written by the generator.")]
 public sealed class SqlQueryAttribute : Attribute
 {
-    public SqlQueryAttribute(string name, string sql, string parameters, string columns)
+    public SqlQueryAttribute(string name, string sql)
     {
         Name = name;
         Sql = sql;
-        Parameters = parameters;
-        Columns = columns;
     }
 
     /// <summary>Containing type and method, e.g. "Catalog.ItemQueries.FindBySkuAsync".</summary>
@@ -35,9 +36,27 @@ public sealed class SqlQueryAttribute : Attribute
     /// <summary>The SQL text.</summary>
     public string Sql { get; }
 
-    /// <summary>Parameters as "@name storeType" separated by ";" ("@ids table dbo.IntList" for table types).</summary>
-    public string Parameters { get; }
+    /// <summary>What the method reads: "row" (first row or null), "rows", "scalar", "rowcount" or "none".</summary>
+    public string Returns { get; set; } = "none";
 
-    /// <summary>Expected result columns as "name storeType?" separated by ";" (type empty when unknown at build time).</summary>
-    public string Columns { get; }
+    /// <summary>Parameter names as written in the SQL ("@sku").</summary>
+    public string[] ParameterNames { get; set; } = [];
+
+    /// <summary>Each parameter's SQL type ("varchar(20)"); for a table-valued parameter, its table type ("dbo.IntList").</summary>
+    public string[] ParameterTypes { get; set; } = [];
+
+    /// <summary>Whether each parameter is table-valued.</summary>
+    public bool[] ParameterIsTable { get; set; } = [];
+
+    /// <summary>The result columns the reader expects, by name ("" for a scalar, read by position).</summary>
+    public string[] ColumnNames { get; set; } = [];
+
+    /// <summary>Each column's SQL type when known at build time, else "" (procedures, expressions, unions).</summary>
+    public string[] ColumnTypes { get; set; } = [];
+
+    /// <summary>
+    /// What each column is read into: "Int32", "String", "DateOnly", "Enum", "Bytes" (byte[]) and so on,
+    /// with "?" when it accepts NULL.
+    /// </summary>
+    public string[] ColumnTargets { get; set; } = [];
 }
