@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `IMapper.Map<List<TDest>>(items)` (and `TDest[]`, `IEnumerable<TDest>`, `IList<TDest>`, `ICollection<TDest>`, `IReadOnlyList<TDest>`, `IReadOnlyCollection<TDest>`) maps a collection root when only the element map is configured; previously it threw `InvalidOperationException`. Elements go through the element map, null elements stay null, and the generated code stays reflection-free (Native AOT).
 - Target framework `net11.0`.
+- `[SourceMember("Name")]` (AutoMapper's annotation name) on destination members, equivalent to `[MapFrom]`, including dotted navigation paths; an unresolvable name is error OM1060.
 
 ### Fixed
 
