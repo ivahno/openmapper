@@ -1,6 +1,6 @@
 # ADR 0001 — `OpenAutoMapper.Sql`: build-time SQL mapping without an ORM
 
-- **Status:** Proposed (awaiting maintainer approval)
+- **Status:** Accepted (2026-12-06, maintainer approval; D2 provisional until the OM4 merge prototype)
 - **Date:** 2026-12-06
 - **Scope:** new packages `OpenAutoMapper.Sql`, `OpenAutoMapper.Sql.Testing`, `OpenAutoMapper.Cli` (`oam`)
 
