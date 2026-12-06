@@ -41,12 +41,14 @@ In every file that references AutoMapper, change the namespace:
 + using OpenAutoMapper;
 ```
 
-If you use attributes, the namespace is the same:
+If you use attributes, they live in the same `OpenAutoMapper` namespace:
 
 ```diff
 - using AutoMapper.Configuration.Annotations;
-+ using OpenAutoMapper.Attributes;
++ using OpenAutoMapper;
 ```
+
+`[AutoMap]`, `[Ignore]` and `[SourceMember]` keep their AutoMapper names; `[SourceMember("Nav.Prop")]` follows a navigation path (`[MapFrom]` is equivalent).
 
 ## Step 3: Build and Fix Diagnostics
 
