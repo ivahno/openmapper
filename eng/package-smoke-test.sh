@@ -2,68 +2,107 @@
 #
 # Packaged-consumer smoke test.
 #
-# Packs the real NuGet packages, installs them into a throwaway consumer project,
-# and asserts that the source generator is actually DELIVERED and RUNS — i.e. that
-# `dotnet add package OpenAutoMapper` produces working mapping code, and that
-# resolving IMapper through the DI package works.
+# Installs the real NuGet packages into throwaway consumer projects and asserts that the generators are actually
+# DELIVERED and RUN the way `dotnet add package` delivers them, and that the `oam` tool installs and works on a
+# consumer. The in-repo test projects reference the generators as projects, so they cannot catch packaging bugs
+# (1.0.0 shipped without its generator; the DI factory was never registered).
 #
-# This is the test that would have caught the 1.0.0 packaging bug (generator never
-# shipped to consumers) and the DI factory bug (MapperFactoryWithServiceCtor never
-# registered, so IMapper resolution threw). The in-repo test projects do NOT wire
-# the generator as an analyzer the way a real consumer does, so they cannot catch
-# these regressions.
+# Usage:
+#   eng/package-smoke-test.sh                build the solution, pack it (a unique prerelease version), consume it
+#   eng/package-smoke-test.sh --feed <dir>   consume packages packed earlier: CI's release dry run, or in release.yml
+#                                            the very packages it is about to push
+# Environment:
+#   SMOKE_SQL=1                 start a SQL Server container (docker) and run the database checks
+#   SMOKE_OLDEST_SDK=<version>  also build and run the consumers with exactly that SDK (the oldest supported)
+#   SMOKE_TOO_OLD_SDK=<version> also check that an SDK too old to load the generators stops the build (OM0001)
+#   SMOKE_FRAMEWORKS            the SQL consumer's target frameworks (default: net8.0;net10.0;net11.0)
 #
-# Usage: eng/package-smoke-test.sh
-# Requires: dotnet SDK on PATH. Network access to nuget.org (for the BCL packages).
+# Requires: dotnet SDK on PATH, network access to nuget.org; docker and openssl for SMOKE_SQL. Runs under bash 3.2
+# (macOS) and Git Bash (Windows).
 
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-WORK="$(mktemp -d)"
-FEED="$WORK/feed"
-CONSUMER="$WORK/consumer"
 CONFIG="${CONFIGURATION:-Release}"
-trap 'rm -rf "$WORK"' EXIT
+FRAMEWORKS="${SMOKE_FRAMEWORKS:-net8.0;net10.0;net11.0}"
+OLDEST_FRAMEWORKS="net8.0;net10.0"
+SQL_IMAGE="${SMOKE_SQL_IMAGE:-mcr.microsoft.com/mssql/server:2022-CU27-ubuntu-22.04}"
+GIVEN_FEED=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --feed) GIVEN_FEED="${2:?--feed needs a folder}"; shift 2 ;;
+    *) echo "usage: eng/package-smoke-test.sh [--feed <dir>]"; exit 2 ;;
+  esac
+done
 
-echo "==> Building solution, then packing to local feed: $FEED"
+WORK="$(mktemp -d)"
+SQL_CONTAINER=""
+cleanup() {
+  if [ -n "$SQL_CONTAINER" ]; then docker rm -f "$SQL_CONTAINER" >/dev/null 2>&1 || true; fi
+  rm -rf "$WORK"
+}
+trap cleanup EXIT
+
+fail() { echo "FAIL: $1"; if [ -n "${2:-}" ] && [ -f "$2" ]; then cat "$2"; fi; exit 1; }
+# A path written into a file must be a Windows path under Git Bash (arguments are converted, file contents aren't).
+native() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf '%s' "$1"; fi; }
+frameworks() { printf '%s' "$1" | tr ';' ' '; }
+
+# ---------------------------------------------------------------------------------------------------------------
+# The packages: packed here, or copied from --feed (only the .nupkg files: a release folder also holds symbols and
+# the SBOM).
+FEED="$WORK/feed"
 mkdir -p "$FEED"
-# Build once, then pack with --no-build through the same script release.yml uses
-# (eng/pack-and-verify.sh), which also asserts the analyzer is in the meta-package.
-if ! dotnet build "$REPO_ROOT/OpenAutoMapper.slnx" -c "$CONFIG" >/dev/null; then
-  echo "FAIL: solution build failed"
-  exit 1
-fi
-if ! CONFIGURATION="$CONFIG" "$REPO_ROOT/eng/pack-and-verify.sh" "$FEED"; then
-  echo "FAIL: pack-and-verify failed"
-  exit 1
+if [ -z "$GIVEN_FEED" ]; then
+  BASE="$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' "$REPO_ROOT/Directory.Build.props" | head -1)"
+  # A version no cache has seen: 1.0.2 itself is on nuget.org and in ~/.nuget/packages.
+  PACK_VERSION="$BASE-smoke.$(date +%s)"
+  echo "==> Building the solution as $PACK_VERSION and packing it"
+  dotnet build "$REPO_ROOT/OpenAutoMapper.slnx" -c "$CONFIG" -p:Version="$PACK_VERSION" >"$WORK/build.log" 2>&1 \
+    || fail "solution build failed" "$WORK/build.log"
+  CONFIGURATION="$CONFIG" PACK_VERSION="$PACK_VERSION" "$REPO_ROOT/eng/pack-and-verify.sh" "$WORK/packed" || fail "pack-and-verify failed"
+  cp "$WORK/packed"/*.nupkg "$FEED/"
+else
+  cp "$GIVEN_FEED"/*.nupkg "$FEED/" || fail "no packages in $GIVEN_FEED"
 fi
 
 PKG_VERSION="$(ls "$FEED"/OpenAutoMapper.[0-9]*.nupkg 2>/dev/null | head -1 | sed -E 's/.*OpenAutoMapper\.([0-9][^/]*)\.nupkg/\1/')"
-if [ -z "$PKG_VERSION" ]; then
-  echo "FAIL: OpenAutoMapper package was not produced in $FEED"
-  ls -la "$FEED" || true
-  exit 1
-fi
-echo "==> Packed version: $PKG_VERSION"
+[ -n "$PKG_VERSION" ] || fail "the OpenAutoMapper package is not in $FEED"
+echo "==> Consuming version $PKG_VERSION on $(uname -s), SDK $(dotnet --version)"
 
-echo "==> Creating consumer project: $CONSUMER"
-mkdir -p "$CONSUMER"
-cat > "$CONSUMER/nuget.config" <<EOF
+# Restores see only these packages: a cache of their own, and OpenAutoMapper* from the local feed only, so a
+# published package of the same version can't stand in for the one under test.
+export NUGET_PACKAGES="$(native "$WORK/nuget-packages")"
+cat > "$WORK/nuget.config" <<EOF
 <?xml version="1.0" encoding="utf-8"?>
 <configuration>
   <packageSources>
     <clear />
-    <add key="local" value="$FEED" />
+    <add key="local" value="$(native "$FEED")" />
     <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
   </packageSources>
+  <packageSourceMapping>
+    <packageSource key="local">
+      <package pattern="OpenAutoMapper" />
+      <package pattern="OpenAutoMapper.*" />
+    </packageSource>
+    <packageSource key="nuget.org">
+      <package pattern="*" />
+    </packageSource>
+  </packageSourceMapping>
 </configuration>
 EOF
 
-cat > "$CONSUMER/consumer.csproj" <<EOF
+# ---------------------------------------------------------------------------------------------------------------
+# Consumer 1: the mapper, direct and through DI (the 1.0.0 packaging and DI bugs).
+write_mapper_consumer() {
+  local dir="$1" tfm="${2:-net10.0}"
+  mkdir -p "$dir"
+  cat > "$dir/mapper-consumer.csproj" <<EOF
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <TargetFramework>net10.0</TargetFramework>
+    <TargetFramework>$tfm</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
@@ -76,8 +115,7 @@ cat > "$CONSUMER/consumer.csproj" <<EOF
   </ItemGroup>
 </Project>
 EOF
-
-cat > "$CONSUMER/Program.cs" <<'EOF'
+  cat > "$dir/Program.cs" <<'EOF'
 using OpenAutoMapper;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -99,7 +137,7 @@ public static class Program
             return 1;
         }
 
-        // 2) DI flow — resolving IMapper exercises CreateMapper(serviceCtor).
+        // 2) DI flow: resolving IMapper exercises CreateMapper(serviceCtor).
         var sp = new ServiceCollection()
             .AddAutoMapper(cfg => cfg.CreateMap<Order, OrderDto>(), typeof(Program).Assembly)
             .BuildServiceProvider();
@@ -116,52 +154,295 @@ public static class Program
     }
 }
 EOF
+}
 
-echo "==> Building and running consumer (generator must run as a real analyzer)"
-cd "$CONSUMER"
-if ! dotnet run -c "$CONFIG" 2>&1 | tee "$WORK/run.log"; then
-  echo "FAIL: consumer run failed — generator likely not delivered"
-  exit 1
-fi
+# Consumer 2: SQL. Both generators in one compilation, every target framework at its default C# version (12 on
+# net8.0) and with warnings as errors, so generated code that needs a newer compiler or warns fails here.
+write_sql_consumer() {
+  local dir="$1" tfms="$2"
+  mkdir -p "$dir/Data"
+  cat > "$dir/sql-consumer.csproj" <<EOF
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFrameworks>$tfms</TargetFrameworks>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <!-- Vulnerability advisories published later for a dependency must not fail an old commit's smoke. -->
+    <WarningsNotAsErrors>NU1901;NU1902;NU1903;NU1904</WarningsNotAsErrors>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="OpenAutoMapper" Version="$PKG_VERSION" />
+    <PackageReference Include="OpenAutoMapper.Sql.SqlServer" Version="$PKG_VERSION" />
+    <PackageReference Include="OpenAutoMapper.Sql.Testing" Version="$PKG_VERSION" />
+  </ItemGroup>
+</Project>
+EOF
+  # Hand-written as `oam sql scaffold` would write it; `oam sql scaffold --verify-types` checks it below.
+  cat > "$dir/Data/SqlMetadata.cs" <<'EOF'
+using OpenAutoMapper.Sql;
 
-if ! grep -q "SMOKE OK" "$WORK/run.log"; then
-  echo "FAIL: consumer did not print success marker"
-  exit 1
-fi
+[assembly: SqlMetadata]
+[assembly: SqlDefaultSchema("dbo")]
 
-# The oam tool must install from the package and start (its own dependencies, SqlClient included, load).
-echo "==> Installing the oam tool from the local feed and starting it"
+[assembly: SqlTable("dbo", "SmokeItem")]
+[assembly: SqlColumn("dbo", "SmokeItem", "SmokeItemId", "int", IsKey = true, IsIdentity = true)]
+[assembly: SqlColumn("dbo", "SmokeItem", "Sku", "varchar(20)")]
+[assembly: SqlColumn("dbo", "SmokeItem", "Name", "nvarchar(100)", IsNullable = true)]
+[assembly: SqlColumn("dbo", "SmokeItem", "Price", "decimal(10,2)")]
+[assembly: SqlColumn("dbo", "SmokeItem", "RV", "rowversion", IsRowVersion = true)]
+EOF
+  cat > "$dir/Queries.cs" <<'EOF'
+using OpenAutoMapper;
+using OpenAutoMapper.Sql;
+
+namespace Smoke;
+
+public sealed record SmokeItem(int SmokeItemId, string Sku, string? Name, decimal Price, byte[] RV);
+
+public sealed class SmokeItemDto
+{
+    public int SmokeItemId { get; set; }
+
+    public string Sku { get; set; } = "";
+
+    public decimal Price { get; set; }
+}
+
+public sealed class SmokeProfile : Profile
+{
+    public SmokeProfile() => CreateMap<SmokeItem, SmokeItemDto>();
+}
+
+public static partial class SmokeQueries
+{
+    [Sql("INSERT INTO dbo.SmokeItem (Sku, Name, Price) OUTPUT INSERTED.SmokeItemId VALUES (@sku, @name, @price);")]
+    public static partial Task<int> AddAsync(this ISqlSession session, string sku, string? name, decimal price, CancellationToken cancellationToken);
+
+    [Sql("SELECT SmokeItemId, Sku, Name, Price, RV FROM dbo.SmokeItem WHERE Sku = @sku;")]
+    public static partial Task<SmokeItem?> FindAsync(this ISqlSession session, string sku, CancellationToken cancellationToken);
+
+    [Sql("SELECT SmokeItemId, Sku, Name, Price, RV FROM dbo.SmokeItem ORDER BY SmokeItemId;")]
+    public static partial Task<IReadOnlyList<SmokeItem>> AllAsync(this ISqlSession session, CancellationToken cancellationToken);
+
+    [Sql("UPDATE dbo.SmokeItem SET Price = @price OUTPUT INSERTED.RV WHERE SmokeItemId = @id AND RV = @rv;")]
+    public static partial Task<byte[]?> SetPriceAsync(this ISqlSession session, decimal price, int id, byte[] rv, CancellationToken cancellationToken);
+
+    [Sql("DELETE FROM dbo.SmokeItem WHERE Sku = @sku;")]
+    public static partial Task<int> DeleteAsync(this ISqlSession session, string sku, CancellationToken cancellationToken);
+}
+EOF
+  cat > "$dir/Program.cs" <<'EOF'
+using Microsoft.Data.SqlClient;
+using OpenAutoMapper;
+using OpenAutoMapper.Sql.Schema;
+using OpenAutoMapper.Sql.SqlServer;
+using OpenAutoMapper.Sql.Testing;
+using Smoke;
+
+var framework = AppContext.TargetFrameworkName;
+var assembly = typeof(SmokeQueries).Assembly;
+var queries = QueryRegistry.Names(assembly).Count;
+var tables = MetadataRegistry.Names(assembly).Count;
+var mapper = new MapperConfiguration(cfg => cfg.AddProfile<SmokeProfile>()).CreateMapper();
+var dto = mapper.Map<SmokeItemDto>(new SmokeItem(7, "SKU-7", null, 1.50m, new byte[8]));
+if (queries != 5 || tables != 1 || dto.SmokeItemId != 7 || dto.Sku != "SKU-7" || dto.Price != 1.50m)
+{
+    Console.Error.WriteLine($"FAIL: {queries} queries and {tables} tables registered, mapped {dto.SmokeItemId} {dto.Sku} {dto.Price}");
+    return 1;
+}
+
+Console.WriteLine($"SQL SMOKE OK (built, {framework}): {queries} queries and {tables} table registered, mapper and SQL generators ran");
+if (args is not ["database"])
+{
+    return 0;
+}
+
+var ct = CancellationToken.None;
+await using var connection = new SqlConnection(Environment.GetEnvironmentVariable("OAM_SMOKE_CONNECTION") ?? throw new InvalidOperationException("Set OAM_SMOKE_CONNECTION."));
+await connection.OpenAsync(ct);
+var session = new SqlServerSession(connection);
+
+// One row per framework, so the runs don't collide; removed first in case an earlier run stopped half-way.
+var sku = $"SMOKE-NET{Environment.Version.Major}";
+await session.DeleteAsync(sku, ct);
+var id = await session.AddAsync(sku, "Smoke ✓", 9.99m, ct);
+var found = await session.FindAsync(sku, ct);
+var fresh = found is null ? null : await session.SetPriceAsync(10.50m, id, found.RV, ct);
+var stale = found is null ? null : await session.SetPriceAsync(11.00m, id, found.RV, ct);
+var listed = (await session.AllAsync(ct)).Any(i => i.SmokeItemId == id && i.Price == 10.50m);
+var deleted = await session.DeleteAsync(sku, ct);
+if (found is not { Name: "Smoke ✓", Price: 9.99m } || fresh is not { Length: 8 } || stale is not null || !listed || deleted != 1)
+{
+    Console.Error.WriteLine($"FAIL: found {found?.Name} {found?.Price}, fresh {fresh?.Length}, stale {stale?.Length}, listed {listed}, deleted {deleted}");
+    return 1;
+}
+
+// The schema checks of the packaged OpenAutoMapper.Sql.Testing, against the same database.
+var reports = await new SchemaVerifier(new SqlServerSchemaDescriber(session)).VerifyAsync(assembly, ct);
+foreach (var report in reports)
+{
+    report.ThrowIfFailed();
+}
+
+Console.WriteLine($"SQL SMOKE OK (database, {framework}): insert, read, compare-and-set, delete; {reports.Count} schema checks passed");
+return 0;
+EOF
+}
+
+MAPPER="$WORK/mapper"
+SQL="$WORK/sql"
+write_mapper_consumer "$MAPPER"
+write_sql_consumer "$SQL" "$FRAMEWORKS"
+
+echo "==> Mapper consumer: build and run"
+(cd "$MAPPER" && dotnet run -c "$CONFIG") >"$WORK/mapper-run.log" 2>&1 || fail "mapper consumer failed: generator likely not delivered" "$WORK/mapper-run.log"
+grep -q "SMOKE OK" "$WORK/mapper-run.log" || fail "mapper consumer did not print its success marker" "$WORK/mapper-run.log"
+echo "    OK: direct + DI mapping work from the packaged generator"
+
+echo "==> SQL consumer: each generator an analyzer exactly once, build and run ($FRAMEWORKS)"
+for tfm in $(frameworks "$FRAMEWORKS"); do
+  # -t:Build: without a target, -getItem reports after evaluation, before package analyzers are added.
+  (cd "$SQL" && dotnet build -c "$CONFIG" -f "$tfm" -t:Build -getItem:Analyzer) >"$WORK/analyzers-$tfm.json" 2>&1 \
+    || fail "SQL consumer build failed ($tfm)" "$WORK/analyzers-$tfm.json"
+  for generator in OpenAutoMapper.Generator OpenAutoMapper.Sql.SqlServer.Generator; do
+    count="$(grep -c "\"Filename\": \"$generator\"," "$WORK/analyzers-$tfm.json" || true)"
+    [ "$count" = "1" ] || fail "$generator.dll is an analyzer $count times for $tfm (expected exactly once)" "$WORK/analyzers-$tfm.json"
+  done
+  (cd "$SQL" && dotnet run -c "$CONFIG" -f "$tfm" --no-build) >"$WORK/sql-run-$tfm.log" 2>&1 || fail "SQL consumer run failed ($tfm)" "$WORK/sql-run-$tfm.log"
+  grep -q "SQL SMOKE OK (built" "$WORK/sql-run-$tfm.log" || fail "SQL consumer did not print its success marker ($tfm)" "$WORK/sql-run-$tfm.log"
+done
+echo "    OK: both generators once, generated SQL code compiles warning-free and runs on $FRAMEWORKS"
+
+# ---------------------------------------------------------------------------------------------------------------
+echo "==> The oam tool: install from the feed, start, check consumers"
 TOOLS="$WORK/tools"
-if ! dotnet tool install OpenAutoMapper.Cli --version "$PKG_VERSION" --tool-path "$TOOLS" --add-source "$FEED" >"$WORK/tool.log" 2>&1; then
-  echo "FAIL: dotnet tool install OpenAutoMapper.Cli failed"
-  cat "$WORK/tool.log"
-  exit 1
-fi
-if ! "$TOOLS/oam" sql --help >"$WORK/oam.log" 2>&1 || ! grep -q "scaffold" "$WORK/oam.log"; then
-  echo "FAIL: the installed oam tool did not start or lacks its commands"
-  cat "$WORK/oam.log"
-  exit 1
-fi
-if "$TOOLS/oam" sql scaffold --connection-env OAM_SMOKE_NOT_SET >"$WORK/oam-error.log" 2>&1 || ! grep -q "OAM_SMOKE_NOT_SET is not set" "$WORK/oam-error.log"; then
-  echo "FAIL: oam did not report a missing connection as expected"
-  cat "$WORK/oam-error.log"
-  exit 1
-fi
-# The real build path of `oam sql verify`: build the consumer, read it without loading it. It registers no
-# queries, so this stops before connecting (the variable only has to be set).
-if OAM_SMOKE_CONNECTION="Server=127.0.0.1,1;Password=not-used" "$TOOLS/oam" sql verify --project "$CONSUMER" --connection-env OAM_SMOKE_CONNECTION >"$WORK/oam-verify.log" 2>&1 \
-  || ! grep -q "register no queries" "$WORK/oam-verify.log"; then
-  echo "FAIL: oam sql verify did not build and read the consumer as expected"
-  cat "$WORK/oam-verify.log"
-  exit 1
-fi
-# oam doctor on a real package consumer: the mapper generator arrives from the package during the build.
-if ! "$TOOLS/oam" doctor --project "$CONSUMER" >"$WORK/oam-doctor.log" 2>&1 \
-  || ! grep -q "ok: OpenAutoMapper.Generator.dll is an analyzer once" "$WORK/oam-doctor.log"; then
-  echo "FAIL: oam doctor did not find the packaged generator exactly once"
-  cat "$WORK/oam-doctor.log"
-  exit 1
-fi
-echo "    OK: oam installs, starts, reports errors, reads a built project and checks its wiring"
+dotnet tool install OpenAutoMapper.Cli --version "$PKG_VERSION" --tool-path "$TOOLS" --configfile "$WORK/nuget.config" >"$WORK/tool.log" 2>&1 \
+  || fail "dotnet tool install OpenAutoMapper.Cli failed" "$WORK/tool.log"
+oam() { "$TOOLS/oam" "$@"; }
 
-echo "==> PASS: packaged-consumer smoke test succeeded"
+TOOL_VERSION="$(oam --version | tr -d '\r')"
+case "$TOOL_VERSION" in
+  "$PKG_VERSION" | "$PKG_VERSION+"*) ;;
+  *) fail "oam --version printed '$TOOL_VERSION'; the package is $PKG_VERSION (assemblies built without the package version?)" ;;
+esac
+oam sql --help >"$WORK/oam.log" 2>&1 && grep -q "scaffold" "$WORK/oam.log" || fail "oam did not start or lacks its commands" "$WORK/oam.log"
+if oam sql scaffold --connection-env OAM_SMOKE_NOT_SET >"$WORK/oam-error.log" 2>&1 || ! grep -q "OAM_SMOKE_NOT_SET is not set" "$WORK/oam-error.log"; then
+  fail "oam did not report a missing connection as expected" "$WORK/oam-error.log"
+fi
+
+# oam doctor on real package consumers: the generators arrive from the packages during the build.
+oam doctor --project "$MAPPER" >"$WORK/doctor-mapper.log" 2>&1 && grep -q "ok: OpenAutoMapper.Generator.dll is an analyzer once" "$WORK/doctor-mapper.log" \
+  || fail "oam doctor did not find the packaged mapper generator exactly once" "$WORK/doctor-mapper.log"
+for tfm in "" "net11.0"; do
+  args=(doctor --project "$SQL")
+  [ -z "$tfm" ] || args+=(--framework "$tfm")
+  oam "${args[@]}" >"$WORK/doctor-sql.log" 2>&1 || fail "oam doctor found problems in the SQL consumer ${tfm:-(first framework)}" "$WORK/doctor-sql.log"
+  for expected in "ok: OpenAutoMapper.Generator.dll is an analyzer once" "ok: OpenAutoMapper.Sql.SqlServer.Generator.dll is an analyzer once" \
+    "ok: the SQL generator carries its own T-SQL parser (merged)." "ok: OpenAutoMapper packages share version $PKG_VERSION." \
+    "ok: table metadata for 1 table(s) and view(s), none declared twice." "No problems found."; do
+    grep -qF "$expected" "$WORK/doctor-sql.log" || fail "oam doctor on the SQL consumer ${tfm:-(first framework)} lacks '$expected'" "$WORK/doctor-sql.log"
+  done
+done
+
+# oam sql verify's build path: build the consumer, read its registry without loading it. The mapper consumer
+# registers nothing, so verify stops before connecting.
+if env OAM_SMOKE_CONNECTION_UNUSED="Server=127.0.0.1,1;Password=not-used" "$TOOLS/oam" sql verify --project "$MAPPER" --connection-env OAM_SMOKE_CONNECTION_UNUSED >"$WORK/verify-mapper.log" 2>&1 \
+  || ! grep -q "register no queries" "$WORK/verify-mapper.log"; then
+  fail "oam sql verify did not build and read the mapper consumer as expected" "$WORK/verify-mapper.log"
+fi
+echo "    OK: oam $TOOL_VERSION installs, starts, reports errors, checks wiring, reads built projects"
+
+# ---------------------------------------------------------------------------------------------------------------
+sqlcmd() { SQLCMDPASSWORD="$SQL_PASSWORD" docker exec -e SQLCMDPASSWORD "$SQL_CONTAINER" /opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -b "$@"; }
+expect_exit() {
+  local expected="$1" log="$2"; shift 2
+  local code=0
+  "$@" >"$log" 2>&1 || code=$?
+  [ "$code" = "$expected" ] || fail "expected exit $expected, got $code: $*" "$log"
+}
+
+if [ "${SMOKE_SQL:-0}" = "1" ]; then
+  echo "==> Against SQL Server ($SQL_IMAGE)"
+  SQL_PASSWORD="Oam-$(openssl rand -hex 12)"
+  SQL_CONTAINER="oam-smoke-$$"
+  MSSQL_SA_PASSWORD="$SQL_PASSWORD" docker run -d --name "$SQL_CONTAINER" -e ACCEPT_EULA=Y -e MSSQL_SA_PASSWORD -p 127.0.0.1::1433 "$SQL_IMAGE" >/dev/null \
+    || fail "could not start the SQL Server container"
+  for _ in $(seq 1 60); do
+    if sqlcmd -l 2 -Q "SELECT 1" >/dev/null 2>&1; then break; fi
+    sleep 2
+  done
+  sqlcmd -Q "CREATE DATABASE OamSmoke;" >/dev/null || fail "SQL Server did not start, or the database could not be created"
+  sqlcmd -d OamSmoke -Q "CREATE TABLE dbo.SmokeItem (
+    SmokeItemId int IDENTITY(1,1) NOT NULL CONSTRAINT PK_SmokeItem PRIMARY KEY,
+    Sku varchar(20) NOT NULL CONSTRAINT UQ_SmokeItem_Sku UNIQUE,
+    Name nvarchar(100) NULL,
+    Price decimal(10,2) NOT NULL,
+    RV rowversion NOT NULL);" >/dev/null || fail "could not create the smoke table"
+  PORT="$(docker port "$SQL_CONTAINER" 1433/tcp | head -1 | sed 's/.*://')"
+  export OAM_SMOKE_CONNECTION="Server=127.0.0.1,$PORT;User Id=sa;Password=$SQL_PASSWORD;TrustServerCertificate=true;Initial Catalog=OamSmoke"
+
+  expect_exit 0 "$WORK/verify-types.log" oam sql scaffold --verify-types --output "$SQL/Data" --connection-env OAM_SMOKE_CONNECTION
+  for tfm in "net8.0" "net11.0"; do
+    expect_exit 0 "$WORK/verify-$tfm.log" oam sql verify --project "$SQL" --framework "$tfm" --connection-env OAM_SMOKE_CONNECTION
+    grep -q "6 checked: 6 passed, 0 failed, 0 not checked." "$WORK/verify-$tfm.log" || fail "oam sql verify ($tfm) did not check the 5 queries and the table" "$WORK/verify-$tfm.log"
+  done
+  for tfm in $(frameworks "$FRAMEWORKS"); do
+    (cd "$SQL" && dotnet run -c "$CONFIG" -f "$tfm" --no-build -- database) >"$WORK/sql-db-$tfm.log" 2>&1 || fail "SQL consumer failed against the database ($tfm)" "$WORK/sql-db-$tfm.log"
+    grep -q "SQL SMOKE OK (database" "$WORK/sql-db-$tfm.log" || fail "SQL consumer did not print its database marker ($tfm)" "$WORK/sql-db-$tfm.log"
+  done
+
+  # Drift: the column the metadata says is nvarchar becomes varchar. Both checks must now fail with exit 1.
+  sqlcmd -d OamSmoke -Q "ALTER TABLE dbo.SmokeItem ALTER COLUMN Name varchar(100) NULL;" >/dev/null || fail "could not alter the smoke table"
+  expect_exit 1 "$WORK/verify-drift.log" oam sql verify --project "$SQL" --no-build --connection-env OAM_SMOKE_CONNECTION
+  expect_exit 1 "$WORK/verify-types-drift.log" oam sql scaffold --verify-types --output "$SQL/Data" --connection-env OAM_SMOKE_CONNECTION
+  echo "    OK: scaffold --verify-types and verify pass, the consumer runs on $FRAMEWORKS, and a changed column fails both checks"
+else
+  # No database here: verify must still build and read the SQL consumer, then report it couldn't check (exit 2).
+  expect_exit 2 "$WORK/verify-sql.log" env OAM_SMOKE_UNREACHABLE="Server=127.0.0.1,1;User Id=sa;Password=not-used;Connect Timeout=3" \
+    "$TOOLS/oam" sql verify --project "$SQL" --connection-env OAM_SMOKE_UNREACHABLE
+  grep -q "Checking sql-consumer.dll: 5 queries, 1 table(s) and view(s)" "$WORK/verify-sql.log" || fail "oam sql verify did not read the SQL consumer" "$WORK/verify-sql.log"
+  echo "    OK: oam sql verify builds and reads the SQL consumer (no database on this lane)"
+fi
+
+# ---------------------------------------------------------------------------------------------------------------
+if [ -n "${SMOKE_OLDEST_SDK:-}" ]; then
+  echo "==> The oldest supported SDK, $SMOKE_OLDEST_SDK: build and run both consumers ($OLDEST_FRAMEWORKS)"
+  OLD="$WORK/oldest-sdk"
+  mkdir -p "$OLD"
+  printf '{ "sdk": { "version": "%s", "rollForward": "disable" } }\n' "$SMOKE_OLDEST_SDK" > "$OLD/global.json"
+  ACTUAL_SDK="$(cd "$OLD" && dotnet --version | tr -d '\r')"
+  [ "$ACTUAL_SDK" = "$SMOKE_OLDEST_SDK" ] || fail "the SDK in $OLD is $ACTUAL_SDK, not $SMOKE_OLDEST_SDK (is it installed?)"
+  write_mapper_consumer "$OLD/mapper"
+  write_sql_consumer "$OLD/sql" "$OLDEST_FRAMEWORKS"
+  (cd "$OLD/mapper" && dotnet run -c "$CONFIG") >"$WORK/old-mapper.log" 2>&1 || fail "mapper consumer failed on SDK $SMOKE_OLDEST_SDK" "$WORK/old-mapper.log"
+  grep -q "SMOKE OK" "$WORK/old-mapper.log" || fail "mapper consumer printed no success marker on SDK $SMOKE_OLDEST_SDK" "$WORK/old-mapper.log"
+  for tfm in $(frameworks "$OLDEST_FRAMEWORKS"); do
+    (cd "$OLD/sql" && dotnet run -c "$CONFIG" -f "$tfm") >"$WORK/old-sql-$tfm.log" 2>&1 || fail "SQL consumer failed on SDK $SMOKE_OLDEST_SDK ($tfm)" "$WORK/old-sql-$tfm.log"
+    grep -q "SQL SMOKE OK (built" "$WORK/old-sql-$tfm.log" || fail "SQL consumer printed no success marker on SDK $SMOKE_OLDEST_SDK ($tfm)" "$WORK/old-sql-$tfm.log"
+  done
+  echo "    OK: both consumers build warning-free and run with SDK $SMOKE_OLDEST_SDK"
+fi
+
+if [ -n "${SMOKE_TOO_OLD_SDK:-}" ]; then
+  # Its compiler can't load the generators and would only warn (CS9057), building without generated code; the
+  # packages' compiler check (eng/packaging/compiler-check.targets) must stop the build instead.
+  echo "==> An SDK too old for the generators, $SMOKE_TOO_OLD_SDK: the build must stop with OM0001"
+  OLDER="$WORK/too-old-sdk"
+  mkdir -p "$OLDER"
+  printf '{ "sdk": { "version": "%s", "rollForward": "disable" } }\n' "$SMOKE_TOO_OLD_SDK" > "$OLDER/global.json"
+  ACTUAL_SDK="$(cd "$OLDER" && dotnet --version | tr -d '\r')"
+  [ "$ACTUAL_SDK" = "$SMOKE_TOO_OLD_SDK" ] || fail "the SDK in $OLDER is $ACTUAL_SDK, not $SMOKE_TOO_OLD_SDK (is it installed?)"
+  write_mapper_consumer "$OLDER/mapper" net8.0
+  write_sql_consumer "$OLDER/sql" net8.0
+  for consumer in mapper sql; do
+    if (cd "$OLDER/$consumer" && dotnet build -c "$CONFIG") >"$WORK/too-old-$consumer.log" 2>&1; then
+      fail "the $consumer consumer built on SDK $SMOKE_TOO_OLD_SDK, which can't load the generators" "$WORK/too-old-$consumer.log"
+    fi
+    grep -q "error OM0001" "$WORK/too-old-$consumer.log" || fail "the $consumer consumer failed on SDK $SMOKE_TOO_OLD_SDK without OM0001" "$WORK/too-old-$consumer.log"
+  done
+  echo "    OK: SDK $SMOKE_TOO_OLD_SDK stops both consumers with OM0001 instead of building without generated code"
+fi
+
+echo "==> PASS: packaged-consumer smoke test succeeded ($PKG_VERSION)"

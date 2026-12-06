@@ -34,10 +34,12 @@ jobs:
         run: echo "VERSION=${GITHUB_REF#refs/tags/v}" >> "$GITHUB_ENV"
 
       - name: Restore
-        run: dotnet restore
+        run: dotnet restore -p:Version="$VERSION"
 
+      # The build gets the tag's version (pack runs with --no-build), so the assemblies carry it, not the one in
+      # Directory.Build.props; the smoke test checks it through `oam --version`.
       - name: Build
-        run: dotnet build --no-restore -c Release
+        run: dotnet build --no-restore -c Release -p:Version="$VERSION"
 
       - name: Test
         run: dotnet test --no-build -c Release
@@ -64,9 +66,75 @@ jobs:
           path: nupkg/
           if-no-files-found: error
 
+  # The packages about to be pushed, installed into real consumers on every OS (the CI smoke test, run on these
+  # very files).
+  smoke:
+    name: Packaged Consumer Smoke Test (${{ matrix.os }})
+    needs: test
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            sql: '1'
+            oldest-sdk: '10.0.100'
+            too-old-sdk: '9.0.200'
+          - os: windows-latest
+            sql: '0'
+            oldest-sdk: ''
+            too-old-sdk: ''
+          - os: macos-latest
+            sql: '0'
+            oldest-sdk: ''
+            too-old-sdk: ''
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: |
+            8.0.x
+            9.0.200
+            10.0.100
+            10.0.x
+            11.0.x
+
+      - name: Download tested packages
+        uses: actions/download-artifact@v8
+        with:
+          name: packages
+          path: feed/
+
+      - name: Install, build, run and check real consumers
+        shell: bash
+        env:
+          SMOKE_SQL: ${{ matrix.sql }}
+          SMOKE_OLDEST_SDK: ${{ matrix.oldest-sdk }}
+          SMOKE_TOO_OLD_SDK: ${{ matrix.too-old-sdk }}
+        run: ./eng/package-smoke-test.sh --feed feed
+
+  # The SQL sample end to end against SQL Server, published with Native AOT and run (as in CI).
+  sql-sample:
+    name: SQL AOT Sample (linux-x64, SQL Server)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: |
+            10.0.x
+            11.0.x
+
+      - name: Setup, scaffold again, check, publish with Native AOT and run
+        run: ./eng/sql-sample-ci.sh
+
   publish:
     name: Publish
-    needs: test
+    needs: [test, smoke, sql-sample]
     runs-on: ubuntu-latest
     # NuGet trusted publishing is bound to this workflow file and environment.
     environment: production

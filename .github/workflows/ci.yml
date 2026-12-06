@@ -70,25 +70,56 @@ jobs:
         run: python3 eng/coverage-gate.py TestResults 70
 
   package-smoke:
-    name: Packaged Consumer Smoke Test
-    runs-on: ubuntu-latest
+    # The packages the release dry run packed, installed into throwaway consumers the way `dotnet add package` and
+    # `dotnet tool install` deliver them, on every OS. Linux also runs the database checks (SQL Server in docker) and
+    # builds the consumers with the oldest supported SDK.
+    name: Packaged Consumer Smoke Test (${{ matrix.os }})
+    needs: release-dry-run
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            sql: '1'
+            oldest-sdk: '10.0.100'
+            too-old-sdk: '9.0.200'
+          - os: windows-latest
+            sql: '0'
+            oldest-sdk: ''
+            too-old-sdk: ''
+          - os: macos-latest
+            sql: '0'
+            oldest-sdk: ''
+            too-old-sdk: ''
     steps:
       - uses: actions/checkout@v7
 
       - name: Setup .NET
         uses: actions/setup-dotnet@v6
         with:
+          # On Linux: 10.0.100, the oldest supported SDK, builds the consumers (global.json, no roll-forward); 9.0.200's
+          # compiler can't load the generators and must stop with OM0001.
           dotnet-version: |
             8.0.x
+            9.0.200
+            10.0.100
             10.0.x
             11.0.x
 
-      # Packs the real packages, installs them into a throwaway consumer, and
-      # asserts the source generator is delivered and runs (direct + DI flows).
-      # This is the only check that exercises packaging the way a consumer does;
-      # the unit/integration projects do not wire the generator as an analyzer.
-      - name: Pack + install + run a real consumer
-        run: ./eng/package-smoke-test.sh
+      - name: Download the dry run's packages
+        uses: actions/download-artifact@v8
+        with:
+          name: dry-run-packages
+          path: feed/
+
+      - name: Install, build, run and check real consumers
+        shell: bash
+        env:
+          SMOKE_SQL: ${{ matrix.sql }}
+          SMOKE_OLDEST_SDK: ${{ matrix.oldest-sdk }}
+          SMOKE_TOO_OLD_SDK: ${{ matrix.too-old-sdk }}
+        run: ./eng/package-smoke-test.sh --feed feed
 
   sql-integration:
     name: SQL Integration (SQL Server container)
@@ -131,14 +162,27 @@ jobs:
             10.0.x
             11.0.x
 
-      - name: Build
-        run: dotnet build -c Release
-
-      # Same script release.yml runs; a dry-run version so nothing could be mistaken for a release.
-      - name: Pack and verify
+      # A dry-run version so nothing could be mistaken for a release. The build gets the same version as the
+      # packages (pack runs with --no-build), so the assemblies inside them carry it too.
+      - name: Dry-run version
         run: |
           BASE="$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' Directory.Build.props | head -1)"
-          PACK_VERSION="${BASE}-dryrun.${{ github.run_number }}" GENERATE_SBOM=1 ./eng/pack-and-verify.sh nupkg
+          echo "PACK_VERSION=${BASE}-dryrun.${{ github.run_number }}" >> "$GITHUB_ENV"
+
+      - name: Build
+        run: dotnet build -c Release -p:Version="$PACK_VERSION"
+
+      # Same script release.yml runs.
+      - name: Pack and verify
+        run: GENERATE_SBOM=1 ./eng/pack-and-verify.sh nupkg
+
+      # The smoke test on every OS consumes exactly these packages.
+      - name: Upload the packages
+        uses: actions/upload-artifact@v7
+        with:
+          name: dry-run-packages
+          path: nupkg/*.nupkg
+          if-no-files-found: error
 
   format-check:
     name: Format Check
@@ -197,7 +241,7 @@ jobs:
 
   sql-aot-sample:
     # OM6: the scaffold → build → check → run chain against a real SQL Server, and the sample published with
-    # Native AOT and run (the AOT job above only publishes).
+    # Native AOT and run (the AOT job above only publishes). release.yml runs the same script.
     name: SQL AOT Sample (linux-x64, SQL Server)
     runs-on: ubuntu-latest
     steps:
@@ -210,46 +254,8 @@ jobs:
             10.0.x
             11.0.x
 
-      - name: Start SQL Server
-        run: |
-          password="Oam-$(openssl rand -hex 12)"
-          echo "::add-mask::$password"
-          docker run -d --name sql -e ACCEPT_EULA=Y -e "MSSQL_SA_PASSWORD=$password" -p 1433:1433 mcr.microsoft.com/mssql/server:2022-CU27-ubuntu-22.04
-          echo "OAM_SA_PASSWORD=$password" >> "$GITHUB_ENV"
-          echo "OAM_SAMPLE_CONNECTION=Server=127.0.0.1,1433;User Id=sa;Password=$password;TrustServerCertificate=true;Initial Catalog=OamSample" >> "$GITHUB_ENV"
-
-      - name: Build the sample and the oam tool
-        run: |
-          dotnet build samples/OpenAutoMapper.Samples.Sql -c Release
-          dotnet build src/OpenAutoMapper.Cli -c Release -f net11.0
-
-      - name: Create the sample database (synthetic schema, fixture marker)
-        run: dotnet run --project samples/OpenAutoMapper.Samples.Sql -c Release --no-build -- setup
-
-      - name: Setup leaves a database that isn't a fixture alone
-        run: |
-          docker exec sql /opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P "$OAM_SA_PASSWORD" -Q "CREATE DATABASE NotAFixture"
-          if OAM_SAMPLE_CONNECTION="${OAM_SAMPLE_CONNECTION/OamSample/NotAFixture}" dotnet run --project samples/OpenAutoMapper.Samples.Sql -c Release --no-build -- setup; then
-            echo "FAIL: setup recreated a database without the fixture marker"; exit 1
-          fi
-          docker exec sql /opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P "$OAM_SA_PASSWORD" -h -1 -Q "SET NOCOUNT ON; SELECT CASE WHEN DB_ID('NotAFixture') IS NULL THEN 'gone' ELSE 'kept' END" | grep -q kept
-
-      - name: The tool writes exactly the sample's Data/ (scaffold and proc-template again)
-        run: |
-          oam() { dotnet src/OpenAutoMapper.Cli/bin/Release/net11.0/oam.dll "$@"; }
-          fresh="$(mktemp -d)"
-          oam sql scaffold --connection-env OAM_SAMPLE_CONNECTION --records --namespace OpenAutoMapper.Samples.Sql.Data --output "$fresh"
-          oam sql proc-template --connection-env OAM_SAMPLE_CONNECTION --procedure dbo.ItemTotalsWithTemp --run-on-fixture --records --namespace OpenAutoMapper.Samples.Sql.Data --output "$fresh"
-          diff -r "$fresh" samples/OpenAutoMapper.Samples.Sql/Data
-
-      - name: The scaffolded metadata matches the database (oam sql scaffold --verify-types)
-        run: dotnet src/OpenAutoMapper.Cli/bin/Release/net11.0/oam.dll sql scaffold --verify-types --output samples/OpenAutoMapper.Samples.Sql/Data --connection-env OAM_SAMPLE_CONNECTION
-
-      - name: The sample's queries match the database (oam sql verify, building it)
-        run: dotnet src/OpenAutoMapper.Cli/bin/Release/net11.0/oam.dll sql verify --project samples/OpenAutoMapper.Samples.Sql --configuration Release --fixture --connection-env OAM_SAMPLE_CONNECTION
-
-      - name: Publish with Native AOT, run, compare the output
-        run: ./eng/sql-aot-sample.sh linux-x64
+      - name: Setup, scaffold again, check, publish with Native AOT and run
+        run: ./eng/sql-sample-ci.sh
 
   security-scan:
     name: Security Scan
