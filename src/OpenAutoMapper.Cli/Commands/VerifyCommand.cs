@@ -132,7 +132,7 @@ internal static class VerifyCommand
 
             try
             {
-                using var json = JsonDocument.Parse(result.Output);
+                using var json = Dotnet.ParseJson(result.Output);
                 path = json.RootElement.GetProperty("Properties").GetProperty("TargetPath").GetString();
                 references = json.RootElement.TryGetProperty("Items", out var items) && items.TryGetProperty("ReferencePath", out var list)
                     ? list.EnumerateArray().Select(r => r.TryGetProperty("FullPath", out var full) ? full.GetString()! : r.GetProperty("Identity").GetString()!).ToList()

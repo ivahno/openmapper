@@ -138,7 +138,7 @@ internal static class DoctorCommand
 
     internal static (IReadOnlyList<string> Analyzers, string? AssetsFile) ParseBuild(string json)
     {
-        using var document = JsonDocument.Parse(json);
+        using var document = Dotnet.ParseJson(json);
         var root = document.RootElement;
         var analyzers = root.TryGetProperty("Items", out var items) && items.TryGetProperty("Analyzer", out var list)
             ? list.EnumerateArray().Select(a => a.TryGetProperty("FullPath", out var full) ? full.GetString()! : a.GetProperty("Identity").GetString()!).ToList()

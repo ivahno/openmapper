@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using OpenAutoMapper.Cli.Commands;
 
@@ -28,15 +29,16 @@ internal static class Dotnet
 
         // MSBuild prints JSON for several -getProperty switches, but the bare value for one.
         var requested = arguments.Where(a => a.StartsWith("-getProperty:", StringComparison.Ordinal)).Select(a => a.Substring("-getProperty:".Length)).ToList();
-        var text = result.Output.Trim();
-        if (requested.Count == 1 && !arguments.Any(a => a.StartsWith("-getItem:", StringComparison.Ordinal)) && !text.StartsWith('{'))
+        if (requested.Count == 1 && !arguments.Any(a => a.StartsWith("-getItem:", StringComparison.Ordinal)) && JsonStart(result.Output) < 0)
         {
-            return new Dictionary<string, string>(StringComparer.Ordinal) { [requested[0]] = text };
+            // The value is the last line: anything before it is the build's own output (warnings).
+            var lines = result.Output.Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0).ToList();
+            return new Dictionary<string, string>(StringComparer.Ordinal) { [requested[0]] = lines.Count == 0 ? "" : lines[^1] };
         }
 
         try
         {
-            using var json = JsonDocument.Parse(result.Output);
+            using var json = ParseJson(result.Output);
             var properties = json.RootElement.TryGetProperty("Properties", out var p) ? p : json.RootElement;
             return properties.EnumerateObject().ToDictionary(e => e.Name, e => e.Value.GetString() ?? "", StringComparer.Ordinal);
         }
@@ -44,6 +46,42 @@ internal static class Dotnet
         {
             throw new CliException($"Can't {what} {Path.GetFileName(project)}; MSBuild printed:\n{Tail(result.Output)}");
         }
+    }
+
+    /// <summary>
+    /// The JSON object MSBuild prints for -getProperty/-getItem. A build prints other lines around it (NuGet's audit
+    /// warnings from the implicit restore, for one), so this reads one JSON value starting at the first line that
+    /// opens an object and parses as one.
+    /// </summary>
+    public static JsonDocument ParseJson(string output)
+    {
+        for (var start = JsonStart(output); start >= 0; start = JsonStart(output, start + 1))
+        {
+            try
+            {
+                var reader = new Utf8JsonReader(Encoding.UTF8.GetBytes(output.Substring(start)));
+                return JsonDocument.ParseValue(ref reader);
+            }
+            catch (JsonException)
+            {
+                // A line that only looked like the start of the object; try the next one.
+            }
+        }
+
+        throw new JsonException("MSBuild printed no JSON object.");
+    }
+
+    private static int JsonStart(string output, int from = 0)
+    {
+        for (var index = from; index < output.Length; index = output.IndexOf('\n', index) is var next and >= 0 ? next + 1 : output.Length)
+        {
+            if (output[index] == '{')
+            {
+                return index;
+            }
+        }
+
+        return -1;
     }
 
     public static string Tail(string text)

@@ -112,6 +112,9 @@ write_mapper_consumer() {
     <!-- DI-only install must also deliver the generator transitively. -->
     <PackageReference Include="OpenAutoMapper.DependencyInjection" Version="$PKG_VERSION" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="10.0.0" />
+    <!-- Resolves to 8.0.2 with warning NU1603, so every restore prints a warning before the JSON oam doctor reads
+         (real projects do: NuGet audit warnings; OM8). -->
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="8.0.2-oam-smoke" />
   </ItemGroup>
 </Project>
 EOF
