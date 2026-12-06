@@ -231,6 +231,14 @@ internal static class SqlBinder
         if (last is DataModificationStatement dml && topLevel.Contains(dml))
         {
             result.RewrittenSql = RouteOutputThroughTable(sql, dml, result.Columns);
+            if (result.RewrittenSql is not null)
+            {
+                // The rows now come from the table variable: record its types (what SQL Server describes).
+                for (var i = 0; i < result.Columns.Count; i++)
+                {
+                    result.Columns[i] = result.Columns[i] with { StoreType = TableVariableType(result.Columns[i].StoreType!) };
+                }
+            }
         }
 
         return result;
@@ -261,11 +269,27 @@ internal static class SqlBinder
         return declare + sql.Substring(0, intoAt) + " INTO " + Table + sql.Substring(intoAt, end - intoAt) + select + sql.Substring(end);
     }
 
-    // A table variable can't hold a second rowversion column; the 8 bytes are what callers compare.
-    private static string TableVariableType(string storeType) =>
-        storeType.Equals("rowversion", StringComparison.OrdinalIgnoreCase) || storeType.Equals("timestamp", StringComparison.OrdinalIgnoreCase)
-            ? "binary(8)"
-            : storeType;
+    /// <summary>
+    /// The table variable's column type. rowversion becomes binary(8) (the 8 bytes callers compare).
+    /// char/varchar/text become Unicode: a table variable takes the database's default collation, so a
+    /// varchar column in another collation would lose its characters ('?') on the way through.
+    /// </summary>
+    private static string TableVariableType(string storeType)
+    {
+        if (!StoreType.TryParse(storeType, out var type))
+        {
+            return storeType;
+        }
+
+        return type.Name switch
+        {
+            "rowversion" or "timestamp" => "binary(8)",
+            "char" => type.Size is > 0 and <= 4000 ? $"nchar({type.Size})" : "nvarchar(max)",
+            "varchar" => type.Size is > 0 and <= 4000 ? $"nvarchar({type.Size})" : "nvarchar(max)",
+            "text" => "nvarchar(max)",
+            _ => storeType,
+        };
+    }
 
     /// <summary>Whether every statement that can run last is an INSERT, UPDATE, DELETE or MERGE.</summary>
     private static bool EndsWithDataModification(TSqlStatement statement) =>

@@ -75,6 +75,14 @@ GO
 CREATE TYPE dbo.IntList AS TABLE (Value int NOT NULL PRIMARY KEY);
 GO
 
+-- A varchar column whose collation is not the database default (code page 1251), identity key.
+CREATE TABLE dbo.Label
+(
+    LabelId int         IDENTITY(1, 1) NOT NULL CONSTRAINT PK_Label PRIMARY KEY,
+    Text    varchar(40) COLLATE Cyrillic_General_CI_AS NOT NULL
+);
+GO
+
 CREATE PROCEDURE dbo.ItemsByIds @ids dbo.IntList READONLY AS
 SELECT i.ItemId, i.Sku FROM dbo.Item AS i JOIN @ids AS x ON x.Value = i.ItemId;
 GO
@@ -108,4 +116,7 @@ INSERT dbo.Item (Sku, Name, Description, WarehouseCode, Price, Weight, CreatedAt
 GO
 
 INSERT dbo.Shipment (ShipmentNo, ItemId, Quantity) VALUES ('SHP-2026-000001', 1, 3);
+GO
+
+INSERT dbo.Label (Text) VALUES (N'Привет');
 GO

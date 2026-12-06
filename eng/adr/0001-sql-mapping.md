@@ -129,6 +129,16 @@ bumping to 16.3.0. New dependencies (SqlClient, ScriptDom, Testcontainers) widen
     `SELECT *` and unaliased expressions are errors.
   - The generator always emits a body (no CS8795) and a registry of every query as constant data for
     `OpenAutoMapper.Sql.Testing` and `oam sql verify`.
+  - *Amended in OM4 (2026-12-06):* non-literal SQL is OMSQL020; a body is emitted even with a shape error
+    (it throws), except where none can be written (a generic method, a type that isn't `partial`).
+    `[SqlReader]` methods take a caller-built `DbCommand` (SQL assembled at runtime) and map its rows by member
+    name, checked when they run; they have no registry entry. `OUTPUT` rows are routed through a table variable
+    (`DECLARE @__oam_output …; … OUTPUT … INTO @__oam_output …; SELECT … FROM @__oam_output;`) whenever every
+    output column's type is known, so `OUTPUT` works on tables with enabled triggers (a plain `OUTPUT` fails
+    there with error 334) without trigger metadata. This rewrites SQL the user wrote; the registry records the
+    SQL that is sent and the table variable's column types (`rowversion` → `binary(8)`, `char`/`varchar` →
+    `nchar`/`nvarchar` so a column in a non-default collation keeps its characters). An `OUTPUT` of an
+    expression with an unknown type is sent as written.
 - **D6 — Audit procedure.** A NuGet audit error in a non-shipping project (tests, benchmarks, samples) is fixed by
   a version bump in its own PR. In a shipping package's dependency, the bump ships in a patch release. A temporary
   `NuGetAuditSuppress` is allowed only with the advisory URL, a reason and a removal date in the PR; warnings are

@@ -149,6 +149,19 @@ public sealed class SqlServerGenerator : IIncrementalGenerator
 
             var sql = ctx.Attributes[0].ConstructorArguments.FirstOrDefault().Value as string ?? "";
 
+            // Both attributes on one method: the [Sql] pipeline reports it; the reader pipeline stays out,
+            // or both would add a source with the same name and fail the whole generator.
+            var hasBoth = method.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == (isReader ? SqlAttribute : SqlReaderAttribute));
+            if (isReader && hasBoth)
+            {
+                return null;
+            }
+
+            if (hasBoth)
+            {
+                Shape("[Sql] and [SqlReader] can't be combined; use [Sql] for SQL written in code and [SqlReader] for SQL built at runtime");
+            }
+
             // ADR 0001 D5: the SQL is a literal where it is declared (raw and verbatim literals count).
             var sqlIsLiteral = isReader
                 || ctx.Attributes[0].ApplicationSyntaxReference?.GetSyntax(cancellationToken) is AttributeSyntax { ArgumentList.Arguments.Count: 1 } attribute
@@ -223,7 +236,7 @@ public sealed class SqlServerGenerator : IIncrementalGenerator
             // its parameter modifiers ("this" of an extension method, "params"), but not default values.
             var modifiers = string.Join(" ", ((MethodDeclarationSyntax)ctx.TargetNode).Modifiers.Select(m => m.Text));
             var signature = $"{modifiers} {method.ReturnType.ToDisplayString(_typeFormat)} {Escape(method.Name)}("
-                + string.Join(", ", parameters.Select((p, i) => $"{(i == 0 && method.IsExtensionMethod ? "this " : "")}{(p.IsParams ? "params " : "")}{p.Type.ToDisplayString(_typeFormat)} {Escape(p.Name)}")) + ")";
+                + string.Join(", ", parameters.Select((p, i) => $"{(i == 0 && method.IsExtensionMethod ? "this " : "")}{RefKindText(p.RefKind)}{(p.IsParams ? "params " : "")}{p.Type.ToDisplayString(_typeFormat)} {Escape(p.Name)}")) + ")";
 
             var hint = $"{method.ContainingType.ToDisplayString().Replace('<', '_').Replace('>', '_')}.{method.Name}.{StableHash(signature):x8}.g.cs";
             var ns = method.ContainingNamespace.IsGlobalNamespace ? null : method.ContainingNamespace.ToDisplayString();
@@ -252,6 +265,17 @@ public sealed class SqlServerGenerator : IIncrementalGenerator
 
         private static bool IsGenerated(IMethodSymbol implementation) =>
             implementation.DeclaringSyntaxReferences.All(r => r.SyntaxTree.FilePath.EndsWith(".g.cs", StringComparison.Ordinal));
+
+        // A shape error still gets a (throwing) body, whose signature must match the declaration's.
+        private static string RefKindText(RefKind kind) =>
+            kind switch
+            {
+                RefKind.Ref => "ref ",
+                RefKind.Out => "out ",
+                RefKind.In => "in ",
+                RefKind.RefReadOnlyParameter => "ref readonly ",
+                _ => "",
+            };
 
         private static IEnumerable<INamedTypeSymbol> Containing(IMethodSymbol method)
         {

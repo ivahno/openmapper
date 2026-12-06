@@ -219,6 +219,54 @@ public sealed class GeneratedQueryTests(SqlServerFixture fixture)
     }
 
     [SqlFact]
+    public async Task OUTPUT_keeps_the_characters_of_a_column_in_another_collation()
+    {
+        await using var connection = await fixture.OpenAsync();
+        await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync();
+        var session = new SqlServerSession(connection, transaction);
+
+        (await session.TouchLabelAsync(1, _ct)).Should().Be("Привет");
+        await transaction.RollbackAsync();
+    }
+
+    [SqlFact]
+    public async Task Insert_returns_the_new_identity_through_OUTPUT()
+    {
+        await using var connection = await fixture.OpenAsync();
+        await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync();
+        var session = new SqlServerSession(connection, transaction);
+
+        var first = await session.AddLabelAsync("one", _ct);
+        var second = await session.AddLabelAsync("two", _ct);
+
+        first.Should().BeGreaterThan(1);
+        second.Should().Be(first + 1);
+        await transaction.RollbackAsync();
+    }
+
+    [SqlFact]
+    public async Task SQL_Server_describes_each_rewritten_batch_as_the_registry_records_it()
+    {
+        // What OM4b's schema check will rely on: describe the SQL that is sent, compare with the registry.
+        await using var connection = await fixture.OpenAsync();
+        var rewritten = typeof(Queries).Assembly.GetCustomAttributes(typeof(SqlQueryAttribute), false).Cast<SqlQueryAttribute>()
+            .Where(q => q.Sql.Contains("@__oam_output", StringComparison.Ordinal)).ToList();
+        rewritten.Should().HaveCountGreaterThan(3);
+
+        foreach (var query in rewritten)
+        {
+            await using var describe = connection.CreateCommand();
+            describe.CommandText = "EXEC sys.sp_describe_first_result_set @tsql = @sql, @params = @params;";
+            describe.Parameters.Add(SqlServerParameters.NVarChar("@sql", query.Sql, -1));
+            describe.Parameters.Add(SqlServerParameters.NVarChar("@params", string.Join(", ", query.ParameterNames.Select((n, i) => n + " " + query.ParameterTypes[i] + (query.ParameterIsTable[i] ? " READONLY" : ""))), -1));
+            var described = await SqlExecution.QueryListAsync(describe, r => (Name: r.GetString(r.GetOrdinal("name")), Type: r.GetString(r.GetOrdinal("system_type_name"))), _ct);
+
+            described.Select(d => d.Name).Should().Equal(query.ColumnNames, query.Name);
+            described.Select(d => d.Type.Replace(" ", "", StringComparison.Ordinal)).Should().Equal(query.ColumnTypes, query.Name);
+        }
+    }
+
+    [SqlFact]
     public async Task A_reader_maps_SQL_built_at_runtime_and_reports_a_missing_column()
     {
         await using var connection = await fixture.OpenAsync();
@@ -258,7 +306,7 @@ public sealed class GeneratedQueryTests(SqlServerFixture fixture)
         await Task.CompletedTask;
         var registry = typeof(Queries).Assembly.GetCustomAttributes(typeof(SqlQueryAttribute), false).Cast<SqlQueryAttribute>().ToList();
 
-        registry.Should().HaveCount(19, "every [Sql] method, and no [SqlReader]");
+        registry.Should().HaveCount(21, "every [Sql] method, and no [SqlReader]");
         var bySku = registry.Single(q => q.Name == "OpenAutoMapper.Sql.IntegrationTests.Data.Queries.ItemBySkuAsync");
         bySku.Returns.Should().Be("row");
         bySku.ParameterNames.Should().Equal("@sku");

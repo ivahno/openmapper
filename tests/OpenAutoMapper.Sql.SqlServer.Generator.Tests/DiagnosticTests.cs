@@ -33,6 +33,8 @@ public sealed class DiagnosticTests
     [InlineData("OMSQL020", """[Sql("SELECT ItemId " + "FROM dbo.Item;")] public static partial Task<IReadOnlyList<int>> M(ISqlSession s, CancellationToken ct);""")]
     [InlineData("OMSQL002", """[SqlReader] public static partial Task<IReadOnlyList<int>> M(ISqlSession s, CancellationToken ct);""")]
     [InlineData("OMSQL002", """[SqlReader] public static partial Task M(System.Data.Common.DbCommand command, CancellationToken ct);""")]
+    [InlineData("OMSQL002", """[Sql("SELECT ItemId FROM dbo.Item WHERE ItemId = @id;")] public static partial Task<IReadOnlyList<int>> M(ISqlSession s, out int id, CancellationToken ct);""")]
+    [InlineData("OMSQL002", """[Sql("SELECT ItemId FROM dbo.Item;")][SqlReader] public static partial Task<IReadOnlyList<int>> M(ISqlSession s, CancellationToken ct);""")]
     public void Raises(string id, string member)
     {
         var run = GeneratorHarness.Run(GeneratorHarness.Metadata, Wrap(member));

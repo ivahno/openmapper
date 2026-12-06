@@ -2,7 +2,7 @@
 #nullable enable
 [assembly: global::OpenAutoMapper.Sql.SqlQueryAttribute(@"Probe.Q.CompareAndSet", @"DECLARE @__oam_output TABLE ([RV] binary(8) NULL);
 UPDATE dbo.Shipment SET Quantity = @quantity OUTPUT INSERTED.RV INTO @__oam_output WHERE ShipmentNo = @no AND RV = @rv;
-SELECT [RV] FROM @__oam_output;", Returns = "scalar", ParameterNames = new string[] { @"@quantity", @"@no", @"@rv" }, ParameterTypes = new string[] { @"int", @"varchar(16)", @"rowversion" }, ParameterIsTable = new bool[] { false, false, false }, ColumnNames = new string[] { @"RV" }, ColumnTypes = new string[] { @"rowversion" }, ColumnTargets = new string[] { @"Bytes?" })]
+SELECT [RV] FROM @__oam_output;", Returns = "scalar", ParameterNames = new string[] { @"@quantity", @"@no", @"@rv" }, ParameterTypes = new string[] { @"int", @"varchar(16)", @"rowversion" }, ParameterIsTable = new bool[] { false, false, false }, ColumnNames = new string[] { @"RV" }, ColumnTypes = new string[] { @"binary(8)" }, ColumnTargets = new string[] { @"Bytes?" })]
 
 namespace Probe
 {

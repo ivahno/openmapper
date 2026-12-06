@@ -35,6 +35,9 @@ using OpenAutoMapper.Sql;
 [assembly: SqlColumn("dbo", "Shipment", "Quantity", "int")]
 [assembly: SqlColumn("dbo", "Shipment", "RV", "rowversion", IsRowVersion = true)]
 
+[assembly: SqlColumn("dbo", "Label", "LabelId", "int", IsKey = true, IsIdentity = true)]
+[assembly: SqlColumn("dbo", "Label", "Text", "varchar(40)")]
+
 [assembly: SqlColumn("dbo", "vw_ItemWithWarehouse", "ItemId", "int")]
 [assembly: SqlColumn("dbo", "vw_ItemWithWarehouse", "Sku", "varchar(20)")]
 [assembly: SqlColumn("dbo", "vw_ItemWithWarehouse", "Name", "nvarchar(200)", IsNullable = true)]

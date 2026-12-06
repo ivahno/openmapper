@@ -45,7 +45,7 @@ public sealed class CompletionTests
         cas.Should().Contain("OUTPUT INSERTED.RV INTO @__oam_output WHERE ShipmentNo = @no AND RV = @rv;");
         cas.Should().Contain("SELECT [RV] FROM @__oam_output;");
         var merge = Source(run, " Merge(");
-        merge.Should().Contain("DECLARE @__oam_output TABLE ([MergeAction] nvarchar(10) NULL, [ShipmentNo] varchar(16) NULL);");
+        merge.Should().Contain("DECLARE @__oam_output TABLE ([MergeAction] nvarchar(10) NULL, [ShipmentNo] nvarchar(16) NULL);", "varchar passes through as nvarchar, whatever its collation");
     }
 
     [Fact]
@@ -92,6 +92,29 @@ public sealed class CompletionTests
         run.Ids().Should().Equal("OMSQL002");
         run.CompilationErrors.Where(d => !d.Id.StartsWith("OMSQL", StringComparison.Ordinal)).Should().BeEmpty();
         run.GeneratedSources.Single().Should().Contain("throw new global::System.InvalidOperationException(");
+    }
+
+    [Fact]
+    public void Instance_methods_of_non_static_partial_classes_work()
+    {
+        var source = GeneratorHarness.Usings + """
+
+            namespace Probe;
+
+            public partial class ItemRepository
+            {
+                [Sql("SELECT Sku FROM dbo.Item WHERE ItemId = @id;")]
+                public partial Task<string?> SkuAsync(ISqlSession session, int id, CancellationToken ct);
+
+                [Sql("DELETE FROM dbo.Item WHERE ItemId = @id;")]
+                internal virtual partial Task DeleteAsync(ISqlSession session, int id, CancellationToken ct);
+            }
+            """;
+
+        var run = GeneratorHarness.Run(GeneratorHarness.Metadata, source);
+
+        Clean(run);
+        run.GeneratedSources.Should().Contain(s => s.Contains("internal virtual partial global::System.Threading.Tasks.Task DeleteAsync(", StringComparison.Ordinal));
     }
 
     [Fact]

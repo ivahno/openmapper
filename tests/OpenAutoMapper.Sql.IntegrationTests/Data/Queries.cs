@@ -92,6 +92,12 @@ public static partial class Queries
     [Sql("SELECT COUNT(*) FROM dbo.ItemAudit WHERE ItemId = @id;")]
     public static partial Task<int> AuditCountAsync(this ISqlSession session, int id, CancellationToken cancellationToken);
 
+    [Sql("UPDATE dbo.Label SET Text = Text OUTPUT INSERTED.Text WHERE LabelId = @id;")]
+    public static partial Task<string?> TouchLabelAsync(this ISqlSession session, int id, CancellationToken cancellationToken);
+
+    [Sql("INSERT INTO dbo.Label (Text) OUTPUT INSERTED.LabelId VALUES (@text);")]
+    public static partial Task<int> AddLabelAsync(this ISqlSession session, string text, CancellationToken cancellationToken);
+
     [SqlReader]
     public static partial Task<IReadOnlyList<IdSku>> ReadIdSkusAsync(System.Data.Common.DbCommand command, CancellationToken cancellationToken);
 
