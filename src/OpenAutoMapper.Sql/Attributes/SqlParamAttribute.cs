@@ -1,35 +1,29 @@
 #nullable enable
 
 using System;
-using System.Data;
 
 namespace OpenAutoMapper.Sql;
 
 /// <summary>
-/// Gives a method parameter its SQL type explicitly. Needed when the generator can't bind the
+/// Gives a method parameter its database type explicitly, as the database spells it
+/// ("varchar(20)", "decimal(9,2)", "timestamptz"). Needed when the generator can't bind the
 /// parameter to a column (CTEs, derived tables, function arguments); otherwise it overrides the
-/// column's type.
+/// column's type. The provider translates the text at build time.
 /// </summary>
 [AttributeUsage(AttributeTargets.Parameter, AllowMultiple = false)]
 public sealed class SqlParamAttribute : Attribute
 {
-    public SqlParamAttribute(SqlDbType type)
+    public SqlParamAttribute(string storeType)
     {
-        Type = type;
+        StoreType = storeType ?? throw new ArgumentNullException(nameof(storeType));
     }
 
-    /// <summary>The SQL type.</summary>
-    public SqlDbType Type { get; }
+    /// <summary>The database type name, with length/precision/scale where they apply.</summary>
+    public string StoreType { get; }
 
-    /// <summary>Length for character and binary types (-1 for max).</summary>
-    public int Size { get; set; }
-
-    /// <summary>Precision for decimal.</summary>
-    public byte Precision { get; set; }
-
-    /// <summary>Scale for decimal, datetime2, datetimeoffset and time.</summary>
-    public byte Scale { get; set; }
-
-    /// <summary>User-defined table type name for table-valued parameters (e.g. "dbo.IntList").</summary>
-    public string? TypeName { get; set; }
+    /// <summary>
+    /// True when <see cref="StoreType"/> names a user-defined table type (a SQL Server
+    /// table-valued parameter such as "dbo.IntList").
+    /// </summary>
+    public bool IsTableType { get; set; }
 }

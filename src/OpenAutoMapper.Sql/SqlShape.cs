@@ -2,7 +2,7 @@
 
 using System;
 using System.Collections.Generic;
-using Microsoft.Data.SqlClient;
+using System.Data.Common;
 
 namespace OpenAutoMapper.Sql;
 
@@ -12,7 +12,7 @@ namespace OpenAutoMapper.Sql;
 /// </summary>
 public static class SqlShape
 {
-    public static void Verify(SqlDataReader reader, IReadOnlyList<string> expectedColumns, string query)
+    public static void Verify(DbDataReader reader, IReadOnlyList<string> expectedColumns, string query)
     {
         ArgumentNullException.ThrowIfNull(reader);
         ArgumentNullException.ThrowIfNull(expectedColumns);

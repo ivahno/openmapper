@@ -1,32 +1,15 @@
 #nullable enable
 
 using System;
+using System.Data.Common;
 using Microsoft.Data.SqlClient;
 
-namespace OpenAutoMapper.Sql;
+namespace OpenAutoMapper.Sql.SqlServer;
 
-/// <summary>
-/// What generated [Sql] methods run against: an open connection and, optionally, the transaction
-/// the commands enlist in. Retries are the caller's job (wrap the whole unit of work, e.g. with
-/// Polly and <see cref="SqlTransientErrors.IsTransient"/>), never a single command inside a transaction.
-/// </summary>
-public interface ISqlSession
+/// <summary>An <see cref="ISqlSession"/> over Microsoft.Data.SqlClient.</summary>
+public sealed class SqlServerSession : ISqlSession
 {
-    SqlConnection Connection { get; }
-
-    SqlTransaction? Transaction { get; }
-
-    /// <summary>Command timeout in seconds applied to every command; null keeps SqlClient's default.</summary>
-    int? CommandTimeout { get; }
-
-    /// <summary>Creates a command bound to the connection and transaction.</summary>
-    SqlCommand CreateCommand(string sql);
-}
-
-/// <inheritdoc cref="ISqlSession" />
-public sealed class SqlSession : ISqlSession
-{
-    public SqlSession(SqlConnection connection, SqlTransaction? transaction = null, int? commandTimeout = null)
+    public SqlServerSession(SqlConnection connection, SqlTransaction? transaction = null, int? commandTimeout = null)
     {
         Connection = connection ?? throw new ArgumentNullException(nameof(connection));
         Transaction = transaction;
@@ -40,6 +23,10 @@ public sealed class SqlSession : ISqlSession
 
     public int? CommandTimeout { get; }
 
+    DbConnection ISqlSession.Connection => Connection;
+
+    DbTransaction? ISqlSession.Transaction => Transaction;
+
     public SqlCommand CreateCommand(string sql)
     {
         var command = Connection.CreateCommand();
@@ -52,6 +39,8 @@ public sealed class SqlSession : ISqlSession
 
         return command;
     }
+
+    DbCommand ISqlSession.CreateCommand(string sql) => CreateCommand(sql);
 }
 
 /// <summary>

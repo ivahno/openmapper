@@ -6,6 +6,7 @@
     <Project Path="src/OpenAutoMapper/OpenAutoMapper.csproj" />
     <Project Path="src/OpenAutoMapper.DependencyInjection/OpenAutoMapper.DependencyInjection.csproj" />
     <Project Path="src/OpenAutoMapper.Sql/OpenAutoMapper.Sql.csproj" />
+    <Project Path="src/OpenAutoMapper.Sql.SqlServer/OpenAutoMapper.Sql.SqlServer.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/OpenAutoMapper.Abstractions.Tests/OpenAutoMapper.Abstractions.Tests.csproj" />

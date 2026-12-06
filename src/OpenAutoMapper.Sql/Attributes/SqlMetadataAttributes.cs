@@ -1,12 +1,13 @@
 #nullable enable
 
 using System;
-using System.Data;
 
 namespace OpenAutoMapper.Sql;
 
 // Table-keyed database metadata, written as C# by `oam sql scaffold` (ADR 0001 D3). The generator
 // reads it at build time to type parameters and check result columns; it is never read at runtime.
+// Types are the database's own names ("varchar(20)", "datetime2(7)", "timestamptz"), so the same
+// attributes serve every provider (ADR 0002).
 
 /// <summary>Marks an assembly that carries SQL metadata, so referencing projects can find it cheaply.</summary>
 [AttributeUsage(AttributeTargets.Assembly, AllowMultiple = false)]
@@ -48,12 +49,12 @@ public sealed class SqlTableAttribute : Attribute
 [AttributeUsage(AttributeTargets.Assembly, AllowMultiple = true)]
 public sealed class SqlColumnAttribute : Attribute
 {
-    public SqlColumnAttribute(string schema, string table, string column, SqlDbType type)
+    public SqlColumnAttribute(string schema, string table, string column, string storeType)
     {
         Schema = schema ?? throw new ArgumentNullException(nameof(schema));
         Table = table ?? throw new ArgumentNullException(nameof(table));
         Column = column ?? throw new ArgumentNullException(nameof(column));
-        Type = type;
+        StoreType = storeType ?? throw new ArgumentNullException(nameof(storeType));
     }
 
     public string Schema { get; }
@@ -63,14 +64,8 @@ public sealed class SqlColumnAttribute : Attribute
     /// <summary>The column name as the database spells it (may contain spaces or dots).</summary>
     public string Column { get; }
 
-    public SqlDbType Type { get; }
-
-    /// <summary>Length for character and binary types (-1 for max).</summary>
-    public int Size { get; set; }
-
-    public byte Precision { get; set; }
-
-    public byte Scale { get; set; }
+    /// <summary>The database type name with length/precision/scale, e.g. "varchar(20)" or "decimal(9,2)".</summary>
+    public string StoreType { get; }
 
     public bool IsNullable { get; set; }
 
