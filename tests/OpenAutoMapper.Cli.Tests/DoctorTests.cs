@@ -59,9 +59,18 @@ public sealed class DoctorTests
     {
         var directory = Directory.CreateTempSubdirectory("oam-doctor-").FullName;
         File.WriteAllText(Path.Combine(directory, "App.csproj"), "<Project />");
+        IReadOnlyList<string>? build = null;
         var services = new CliServices
         {
-            RunProcess = (_, args, _, _) => Task.FromResult(new ProcessResult(0, args.Contains("msbuild") ? """{"Properties":{"TargetFramework":"net10.0","TargetFrameworks":""}}""" : "Build succeeded.\nnot json", "")),
+            RunProcess = (_, args, _, _) =>
+            {
+                if (!args.Contains("msbuild"))
+                {
+                    build = args;
+                }
+
+                return Task.FromResult(new ProcessResult(0, args.Contains("msbuild") ? """{"Properties":{"TargetFramework":"net10.0","TargetFrameworks":""}}""" : "Build succeeded.\nnot json", ""));
+            },
         };
 
         try
@@ -70,6 +79,7 @@ public sealed class DoctorTests
 
             exit.Should().Be(2);
             output.Should().Contain("the build printed something other than the analyzer list").And.Contain("not json");
+            build.Should().Contain("-t:Build", "without a named target -getItem reports evaluation items only, missing package analyzers");
         }
         finally
         {

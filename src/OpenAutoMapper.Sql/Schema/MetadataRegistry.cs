@@ -56,9 +56,6 @@ public static class MetadataRegistry
     /// </summary>
     public static bool HasMetadataMarker(string path) => AttributeFile.Read(path).Any(a => a.TypeName == "OpenAutoMapper.Sql.SqlMetadataAttribute");
 
-    /// <summary>The simple names of the assemblies the file references (where referenced metadata may live).</summary>
-    public static IReadOnlyList<string> ReferencedAssemblies(string path) => AttributeFile.References(path);
-
     internal static IReadOnlyList<TableMetadata> Read(IEnumerable<AttributeEntry> attributes) =>
         attributes
             .Where(a => a.TypeName == AttributeName && a.Positional.Count == 4)

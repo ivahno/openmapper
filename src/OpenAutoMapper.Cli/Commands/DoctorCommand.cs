@@ -28,7 +28,9 @@ internal static class DoctorCommand
         var project = Path.GetFullPath(Projects.File(options.Project));
         var directory = Path.GetDirectoryName(project)!;
         var framework = options.Framework ?? await Dotnet.FrameworkAsync(project, run, cancellationToken).ConfigureAwait(false);
-        var build = await run("dotnet", ["build", project, "-f", framework, "-nologo", "-nodeReuse:false", "-getItem:Analyzer", "-getProperty:ProjectAssetsFile"], directory, cancellationToken).ConfigureAwait(false);
+        // -t:Build is needed: without a named target, -getItem reports items after evaluation only, which misses the
+        // analyzers that packages and project references add during the build (the ones this checks).
+        var build = await run("dotnet", ["build", project, "-t:Build", "-f", framework, "-nologo", "-nodeReuse:false", "-getItem:Analyzer", "-getProperty:ProjectAssetsFile"], directory, cancellationToken).ConfigureAwait(false);
         if (build.ExitCode != 0)
         {
             error.WriteLine($"error: building {Path.GetFileName(project)} ({framework}) failed, so its analyzers can't be listed:");

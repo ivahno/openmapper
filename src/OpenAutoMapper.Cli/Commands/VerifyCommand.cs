@@ -1,3 +1,4 @@
+using System.Text.Json;
 using OpenAutoMapper.Cli.Infrastructure;
 using OpenAutoMapper.Sql.Schema;
 using OpenAutoMapper.Sql.SqlServer;
@@ -7,31 +8,49 @@ namespace OpenAutoMapper.Cli.Commands;
 
 internal sealed record VerifyOptions(string? Project, string? Framework, string Configuration, bool NoBuild, string? Assembly, bool Fixture, bool AllowInconclusive);
 
+/// <summary>The built assembly, and the assemblies it was compiled against when the build said (null: unknown).</summary>
+internal sealed record BuildOutput(string Path, IReadOnlyList<string>? References);
+
 /// <summary>A table's metadata and the assembly it came from (the project's own, or a referenced one).</summary>
 internal sealed record TableSource(TableMetadata Table, string Assembly);
 
 /// <summary>What a built assembly asks of the database.</summary>
-internal sealed record VerifyTarget(string AssemblyPath, IReadOnlyList<RegisteredQuery> Queries, IReadOnlyList<TableSource> Tables, IReadOnlyList<string> Duplicates);
+internal sealed record VerifyTarget(
+    string AssemblyPath,
+    IReadOnlyList<RegisteredQuery> Queries,
+    IReadOnlyList<TableSource> Tables,
+    IReadOnlyList<string> Duplicates,
+    IReadOnlyList<string> Notes);
 
 /// <summary>
-/// oam sql verify: reads what a built project asks of the database (the [SqlQuery] registry and the [SqlColumn]
-/// metadata, its own and that of referenced assemblies carrying [SqlMetadata]) from the DLL's metadata, without
-/// loading it, and checks it against the database (OpenAutoMapper.Sql.Testing). 0 match, 1 drift, 2 couldn't check.
+/// oam sql verify: reads what a built project asks of the database (the [SqlQuery] registries and the [SqlColumn]
+/// metadata of the assembly and of the assemblies it was compiled against) from the DLLs' metadata, without loading
+/// them, and checks it against the database (OpenAutoMapper.Sql.Testing). 0 match, 1 drift, 2 couldn't check.
 /// </summary>
 internal static class VerifyCommand
 {
     public static async Task<int> RunAsync(VerifyOptions options, Func<CancellationToken, Task<OpenedSession>> openSession, ProcessRunner run, TextWriter output, TextWriter error, CancellationToken cancellationToken)
     {
-        var path = await AssemblyPathAsync(options, run, cancellationToken).ConfigureAwait(false);
-        var target = Collect(path);
+        var build = await AssemblyPathAsync(options, run, cancellationToken).ConfigureAwait(false);
+        var target = Collect(build);
+        foreach (var note in target.Notes)
+        {
+            error.WriteLine(note);
+        }
+
         if (target.Queries.Count == 0 && target.Tables.Count == 0)
         {
-            error.WriteLine($"error: {Path.GetFileName(path)} registers no queries and declares no table metadata. Is the SQL generator wired (oam doctor)?");
+            error.WriteLine($"error: {Path.GetFileName(build.Path)} and the assemblies it was built with register no queries and declare no table metadata. Is the SQL generator wired (oam doctor)?");
             return 2;
         }
 
+        if (target.Tables.Count == 0)
+        {
+            error.WriteLine("warning: no table metadata ([assembly: SqlColumn] with [SqlMetadata]) was found, so the table check doesn't run; it is what covers parameter types and OUTPUT table variables.");
+        }
+
         var sources = target.Tables.Select(t => t.Assembly).Distinct(StringComparer.Ordinal).ToList();
-        output.WriteLine($"Checking {Path.GetFileName(path)}: {target.Queries.Count} quer{(target.Queries.Count == 1 ? "y" : "ies")}, {target.Tables.Count} table(s) and view(s){(sources.Count == 0 ? "" : " from " + string.Join(", ", sources))}.");
+        output.WriteLine($"Checking {Path.GetFileName(build.Path)}: {target.Queries.Count} quer{(target.Queries.Count == 1 ? "y" : "ies")}, {target.Tables.Count} table(s) and view(s){(sources.Count == 0 ? "" : " from " + string.Join(", ", sources))}.");
         foreach (var duplicate in target.Duplicates)
         {
             output.WriteLine("error: " + duplicate);
@@ -57,10 +76,17 @@ internal static class VerifyCommand
 
         var failed = reports.Count(r => r.Outcome == QueryOutcome.Failed);
         var inconclusive = reports.Count(r => r.Outcome == QueryOutcome.Inconclusive);
-        output.WriteLine($"{reports.Count} checked: {reports.Count - failed - inconclusive} passed, {failed} failed, {inconclusive} not checked.");
+        var passed = reports.Count - failed - inconclusive;
+        output.WriteLine($"{reports.Count} checked: {passed} passed, {failed} failed, {inconclusive} not checked.");
         if (failed > 0 || target.Duplicates.Count > 0)
         {
             return 1;
+        }
+
+        if (inconclusive > 0 && passed == 0)
+        {
+            output.WriteLine("Nothing could be checked (see above), which --allow-inconclusive doesn't accept.");
+            return 2;
         }
 
         if (inconclusive > 0 && !options.AllowInconclusive)
@@ -74,52 +100,102 @@ internal static class VerifyCommand
         return 0;
     }
 
-    /// <summary>The DLL to read: --assembly, or the project's TargetPath (built first unless --no-build).</summary>
-    internal static async Task<string> AssemblyPathAsync(VerifyOptions options, ProcessRunner run, CancellationToken cancellationToken)
+    /// <summary>
+    /// The DLL to read: --assembly, or the project's TargetPath (built first unless --no-build). A build also reports
+    /// ReferencePath, the exact assemblies the compiler (and so the generator) saw.
+    /// </summary>
+    internal static async Task<BuildOutput> AssemblyPathAsync(VerifyOptions options, ProcessRunner run, CancellationToken cancellationToken)
     {
         if (options.Assembly is not null)
         {
-            return File.Exists(options.Assembly) ? Path.GetFullPath(options.Assembly) : throw new CliException($"No assembly at {options.Assembly}.");
+            return File.Exists(options.Assembly) ? new BuildOutput(Path.GetFullPath(options.Assembly), null) : throw new CliException($"No assembly at {options.Assembly}.");
         }
 
         var project = Path.GetFullPath(Projects.File(options.Project ?? "."));
         var framework = options.Framework ?? await Dotnet.FrameworkAsync(project, run, cancellationToken).ConfigureAwait(false);
-        string[] arguments = options.NoBuild
-            ? ["msbuild", project, "-nologo", "-nodeReuse:false", $"-p:Configuration={options.Configuration}", $"-p:TargetFramework={framework}", "-getProperty:TargetPath", "-getProperty:TargetFramework"]
-            : ["build", project, "-c", options.Configuration, "-f", framework, "-nologo", "-nodeReuse:false", "-getProperty:TargetPath", "-getProperty:TargetFramework"];
-        var properties = await Dotnet.PropertiesAsync(run, arguments, project, options.NoBuild ? "find the output of" : "build", cancellationToken).ConfigureAwait(false);
-        var path = properties.GetValueOrDefault("TargetPath");
+        string? path;
+        IReadOnlyList<string>? references = null;
+        if (options.NoBuild)
+        {
+            var properties = await Dotnet.PropertiesAsync(run, ["msbuild", project, "-nologo", "-nodeReuse:false", $"-p:Configuration={options.Configuration}", $"-p:TargetFramework={framework}", "-getProperty:TargetPath", "-getProperty:TargetFramework"], project, "find the output of", cancellationToken).ConfigureAwait(false);
+            path = properties.GetValueOrDefault("TargetPath");
+        }
+        else
+        {
+            // -t:Build is needed: without a named target, -getProperty/-getItem report after evaluation and nothing is built
+            // (and ReferencePath, filled during the build, is empty).
+            var result = await run("dotnet", ["build", project, "-t:Build", "-c", options.Configuration, "-f", framework, "-nologo", "-nodeReuse:false", "-getProperty:TargetPath", "-getItem:ReferencePath"], Path.GetDirectoryName(project)!, cancellationToken).ConfigureAwait(false);
+            if (result.ExitCode != 0)
+            {
+                throw new CliException($"Can't build {Path.GetFileName(project)}:\n{Dotnet.Tail(result.Output + result.Error)}");
+            }
+
+            try
+            {
+                using var json = JsonDocument.Parse(result.Output);
+                path = json.RootElement.GetProperty("Properties").GetProperty("TargetPath").GetString();
+                references = json.RootElement.TryGetProperty("Items", out var items) && items.TryGetProperty("ReferencePath", out var list)
+                    ? list.EnumerateArray().Select(r => r.TryGetProperty("FullPath", out var full) ? full.GetString()! : r.GetProperty("Identity").GetString()!).ToList()
+                    : [];
+            }
+            catch (Exception exception) when (exception is JsonException or KeyNotFoundException or InvalidOperationException)
+            {
+                throw new CliException($"Can't read the build output of {Path.GetFileName(project)}; MSBuild printed:\n{Dotnet.Tail(result.Output)}");
+            }
+        }
+
         if (string.IsNullOrEmpty(path) || !File.Exists(path))
         {
             throw new CliException($"No built assembly at '{path}'{(options.NoBuild ? "; build the project first, or drop --no-build" : "")}.");
         }
 
-        return path;
+        return new BuildOutput(path, references);
     }
 
     /// <summary>
-    /// Reads the registry and the metadata: the assembly's own, and that of the assemblies beside it carrying
-    /// [SqlMetadata]. The folder, not the assembly's references: a project referenced only for its metadata has
-    /// no reference left in the built assembly (the compiler drops unused ones), yet the generator used it.
+    /// Reads the registries and the metadata: the assembly's own, and those of the assemblies it was built with (the
+    /// build's ReferencePath; without a build, every assembly beside it, as references alone miss a project used
+    /// only for its metadata: the compiler drops unused references). Metadata counts only from assemblies carrying
+    /// [SqlMetadata], as in the generator.
     /// </summary>
-    internal static VerifyTarget Collect(string path)
+    internal static VerifyTarget Collect(BuildOutput build)
     {
-        var name = Path.GetFileName(path);
-        var tables = MetadataRegistry.ReadFile(path).Select(t => new TableSource(t, name)).ToList();
-        var directory = Path.GetDirectoryName(path)!;
-        foreach (var candidate in Directory.EnumerateFiles(directory, "*.dll").Where(f => !string.Equals(Path.GetFullPath(f), Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase)).OrderBy(f => f, StringComparer.Ordinal))
+        var notes = new List<string>();
+        IEnumerable<string> candidates;
+        if (build.References is { } references)
         {
-            IReadOnlyList<TableMetadata> found;
+            candidates = references;
+        }
+        else
+        {
+            var directory = Path.GetDirectoryName(build.Path)!;
+            notes.Add($"note: without a build, every assembly in {directory} is read; with --project (and a build) only the ones the project was compiled against.");
+            candidates = Directory.EnumerateFiles(directory, "*.dll");
+        }
+
+        var queries = new List<RegisteredQuery>(QueryRegistry.ReadFile(build.Path));
+        var tables = MetadataRegistry.ReadFile(build.Path).Select(t => new TableSource(t, Path.GetFileName(build.Path))).ToList();
+        foreach (var candidate in candidates
+            .Where(f => !string.Equals(Path.GetFullPath(f), Path.GetFullPath(build.Path), StringComparison.OrdinalIgnoreCase))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(f => f, StringComparer.Ordinal))
+        {
             try
             {
-                found = MetadataRegistry.HasMetadataMarker(candidate) ? MetadataRegistry.ReadFile(candidate) : [];
+                queries.AddRange(QueryRegistry.ReadFile(candidate));
+                if (MetadataRegistry.HasMetadataMarker(candidate))
+                {
+                    tables.AddRange(MetadataRegistry.ReadFile(candidate).Select(t => new TableSource(t, Path.GetFileName(candidate))));
+                }
             }
             catch (BadImageFormatException)
             {
-                continue; // a native library
+                // a native library
             }
-
-            tables.AddRange(found.Select(t => new TableSource(t, Path.GetFileName(candidate))));
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                notes.Add($"warning: can't read {candidate}: {exception.Message}");
+            }
         }
 
         // The generator reads metadata from the project and every referenced assembly with [SqlMetadata]: a column
@@ -130,6 +206,6 @@ internal static class VerifyCommand
             .Where(g => g.Count() > 1)
             .Select(g => $"{g.Key} is declared {g.Count()} times ({string.Join(", ", g.Select(c => c.Assembly))}); keep it in one metadata file.")
             .ToList();
-        return new VerifyTarget(path, QueryRegistry.ReadFile(path), tables, duplicates);
+        return new VerifyTarget(build.Path, queries.OrderBy(q => q.Name, StringComparer.Ordinal).ToList(), tables, duplicates, notes);
     }
 }

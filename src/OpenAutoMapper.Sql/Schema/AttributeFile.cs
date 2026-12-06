@@ -76,15 +76,6 @@ internal static class AttributeFile
         return result;
     }
 
-    /// <summary>The simple names of the assemblies <paramref name="path"/> references.</summary>
-    public static IReadOnlyList<string> References(string path)
-    {
-        using var stream = File.OpenRead(path);
-        using var pe = new PEReader(stream);
-        var reader = pe.GetMetadataReader();
-        return reader.AssemblyReferences.Select(h => reader.GetString(reader.GetAssemblyReference(h).Name)).ToList();
-    }
-
     private static object? Unwrap(object? value) =>
         value is ImmutableArray<CustomAttributeTypedArgument<string>> items ? items.Select(i => Unwrap(i.Value)).ToList() : value;
 

@@ -84,6 +84,29 @@ public sealed class VerifyCliTests(SqlServerFixture fixture, ITestOutputHelper l
     }
 
     [SqlFact]
+    public async Task Allow_inconclusive_does_not_accept_a_run_where_nothing_could_be_checked()
+    {
+        await using var connection = await fixture.OpenAsync();
+        await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync();
+        var session = new SqlServerSession(connection, transaction);
+        await using (var nobody = session.CreateCommand("CREATE USER oam_nobody WITHOUT LOGIN; EXECUTE AS USER = 'oam_nobody';"))
+        {
+            await nobody.ExecuteNonQueryAsync();
+        }
+
+        var (exit, text) = await Oam(session, "sql", "verify", "--assembly", _self, "--allow-inconclusive");
+
+        await using (var revert = session.CreateCommand("REVERT;"))
+        {
+            await revert.ExecuteNonQueryAsync();
+        }
+
+        await transaction.RollbackAsync();
+        exit.Should().Be(2, text);
+        text.Should().Contain("0 passed").And.Contain("Nothing could be checked");
+    }
+
+    [SqlFact]
     public async Task An_assembly_built_for_another_runtime_is_checked_without_being_loaded()
     {
         // On net8.0 this reads the net11.0 build: a newer runtime than the tool's.

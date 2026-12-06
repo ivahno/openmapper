@@ -19,15 +19,26 @@ public sealed class VerifyCommandTests : IDisposable
 {
     private readonly string _directory = Directory.CreateTempSubdirectory("oam-verify-").FullName;
 
-    public void Dispose() => Directory.Delete(_directory, recursive: true);
+    public void Dispose()
+    {
+        try
+        {
+            Directory.Delete(_directory, recursive: true);
+        }
+        catch (IOException)
+        {
+            // Best effort: a file may still be held on Windows.
+        }
+    }
 
     [Fact]
     public void A_built_assembly_and_its_referenced_metadata_are_read_from_the_files()
     {
         var app = BuildModelsAndApp();
 
-        var target = VerifyCommand.Collect(app);
+        var target = VerifyCommand.Collect(new BuildOutput(app, null));
 
+        target.Notes.Should().ContainSingle().Which.Should().Contain("without a build, every assembly in");
         target.Queries.Select(q => q.Name).Should().Equal("Shop.App.Queries.CountAsync", "Shop.App.Queries.SkuAsync");
         var sku = target.Queries.Single(q => q.Name.EndsWith("SkuAsync", StringComparison.Ordinal));
         sku.Returns.Should().Be("scalar");
@@ -38,35 +49,111 @@ public sealed class VerifyCommandTests : IDisposable
     }
 
     [Fact]
+    public void Queries_in_a_referenced_project_are_read_for_the_host()
+    {
+        var data = Emit("Data", [], """
+            using System.Threading;
+            using System.Threading.Tasks;
+            using OpenAutoMapper.Sql;
+
+            [assembly: SqlMetadata]
+            [assembly: SqlColumn("dbo", "Item", "ItemId", "int", IsKey = true)]
+
+            namespace Shop.Data;
+
+            public static partial class Queries
+            {
+                [Sql("SELECT COUNT(*) FROM dbo.Item;")]
+                public static partial Task<int> CountAsync(ISqlSession session, CancellationToken ct);
+            }
+            """);
+        var web = Emit("Web", [MetadataReference.CreateFromFile(data)], "public static class Startup { public static object Use() => typeof(Shop.Data.Queries); }");
+
+        var target = VerifyCommand.Collect(new BuildOutput(web, [data]));
+
+        target.Queries.Select(q => q.Name).Should().Equal("Shop.Data.Queries.CountAsync");
+        target.Tables.Should().ContainSingle().Which.Assembly.Should().Be("Data.dll");
+        target.Notes.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void With_the_builds_references_an_unrelated_metadata_assembly_beside_it_is_not_read()
+    {
+        var app = BuildModelsAndApp();
+        Emit("Stale", [], """
+            using OpenAutoMapper.Sql;
+            [assembly: SqlMetadata]
+            [assembly: SqlColumn("dbo", "Item", "Sku", "varchar(99)")]
+            """);
+        var models = Path.Combine(_directory, "Models.dll");
+
+        var fromBuild = VerifyCommand.Collect(new BuildOutput(app, [models]));
+        var fromFolder = VerifyCommand.Collect(new BuildOutput(app, null));
+
+        fromBuild.Tables.Select(t => t.Assembly).Should().Equal("App.dll", "Models.dll");
+        fromFolder.Tables.Select(t => t.Assembly).Should().Equal("App.dll", "Models.dll", "Stale.dll");
+        fromFolder.Duplicates.Should().ContainSingle().Which.Should().Contain("3 times");
+    }
+
+    [Fact]
     public async Task An_assembly_without_a_registry_fails_before_connecting()
     {
-        var services = new CliServices { OpenSession = (_, _) => throw new InvalidOperationException("must not connect") };
+        var services = new CliServices
+        {
+            Environment = _ => "Server=nowhere;Password=dummy-secret",
+            OpenSession = (_, _) => throw new InvalidOperationException("must not connect"),
+        };
 
         var (exit, output) = await RedactionTests.Run(["sql", "verify", "--assembly", typeof(VerifyCommandTests).Assembly.Location, "--connection-env", "UNUSED"], services);
 
         exit.Should().Be(2);
-        output.Should().Contain("registers no queries and declares no table metadata").And.Contain("oam doctor").And.NotContain("must not connect");
+        output.Should().Contain("register no queries and declare no table metadata").And.Contain("oam doctor").And.NotContain("must not connect").And.NotContain("dummy-secret");
+    }
+
+    [Fact]
+    public async Task A_missing_connection_fails_before_building()
+    {
+        var services = new CliServices
+        {
+            Environment = _ => null,
+            RunProcess = (_, _, _, _) => throw new InvalidOperationException("must not build"),
+        };
+
+        var (exit, output) = await RedactionTests.Run(["sql", "verify", "--project", _directory, "--connection-env", "OAM_MISSING"], services);
+
+        exit.Should().Be(2);
+        output.Should().Contain("The environment variable OAM_MISSING is not set").And.NotContain("must not build");
     }
 
     [Theory]
-    [InlineData(false, "build", "-c", "Release", "-f", "net10.0")]
+    [InlineData(false, "build", "-t:Build", "-c", "Release", "-f", "net10.0", "-getItem:ReferencePath")]
     [InlineData(true, "msbuild", "-p:Configuration=Release", "-p:TargetFramework=net10.0")]
-    public async Task The_project_is_built_unless_told_not_to_and_its_TargetPath_is_read(bool noBuild, params string[] expected)
+    public async Task The_project_is_built_unless_told_not_to_and_its_TargetPath_and_references_are_read(bool noBuild, params string[] expected)
     {
         var app = BuildModelsAndApp();
+        var models = Path.Combine(_directory, "Models.dll");
         var project = Path.Combine(_directory, "App.csproj");
         File.WriteAllText(project, "<Project />");
         IReadOnlyList<string>? seen = null;
+        static string Json(string path) => path.Replace("\\", "\\\\", StringComparison.Ordinal);
         ProcessRunner run = (_, args, _, _) =>
         {
             seen = args;
-            return Task.FromResult(new ProcessResult(0, $$$"""{"Properties":{"TargetPath":"{{{app.Replace("\\", "\\\\", StringComparison.Ordinal)}}}"}}""", ""));
+            return Task.FromResult(new ProcessResult(0, $$$"""{"Properties":{"TargetPath":"{{{Json(app)}}}","TargetFramework":"net10.0"},"Items":{"ReferencePath":[{"Identity":"x","FullPath":"{{{Json(models)}}}"}]}}""", ""));
         };
 
-        var path = await VerifyCommand.AssemblyPathAsync(new VerifyOptions(_directory, "net10.0", "Release", noBuild, null, false, false), run, CancellationToken.None);
+        var output = await VerifyCommand.AssemblyPathAsync(new VerifyOptions(_directory, "net10.0", "Release", noBuild, null, false, false), run, CancellationToken.None);
 
-        path.Should().Be(app);
+        output.Path.Should().Be(app);
         seen.Should().ContainInOrder(expected).And.Contain("-getProperty:TargetPath").And.Contain(project);
+        if (noBuild)
+        {
+            output.References.Should().BeNull("without a build there is no ReferencePath; the folder is read");
+        }
+        else
+        {
+            output.References.Should().Equal(models);
+        }
     }
 
     [Fact]

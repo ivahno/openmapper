@@ -204,7 +204,10 @@ internal static class OamCli
         verify.SetAction((parse, cancellationToken) =>
         {
             var options = new VerifyOptions(parse.GetValue(project), parse.GetValue(verifyFramework), parse.GetValue(configuration)!, parse.GetValue(noBuild), parse.GetValue(assembly), parse.GetValue(fixture), parse.GetValue(allowInconclusive));
-            return VerifyCommand.RunAsync(options, ct => OpenAsync(parse, ct, projectIsTarget: true), services.RunProcess, output, error, cancellationToken);
+
+            // The connection is resolved before the build (a mistyped variable shouldn't cost one), opened after it.
+            var connect = Connector(parse, projectIsTarget: true);
+            return VerifyCommand.RunAsync(options, connect, services.RunProcess, output, error, cancellationToken);
         });
 
         var doctorProject = new Option<string>("--project") { Description = "The project to check (a .csproj or its directory).", DefaultValueFactory = _ => "." };
@@ -219,11 +222,13 @@ internal static class OamCli
             doctor,
         };
 
-        async Task<OpenedSession> OpenAsync(ParseResult parse, CancellationToken cancellationToken, bool projectIsTarget = false)
+        Task<OpenedSession> OpenAsync(ParseResult parse, CancellationToken cancellationToken) => Connector(parse, projectIsTarget: false)(cancellationToken);
+
+        Func<CancellationToken, Task<OpenedSession>> Connector(ParseResult parse, bool projectIsTarget)
         {
             if (services.Session is { } lent)
             {
-                return new OpenedSession(lent, null);
+                return _ => Task.FromResult(new OpenedSession(lent, null));
             }
 
             // For verify, --project is the project to check; it holds the connection only with --connection-name.
@@ -235,7 +240,7 @@ internal static class OamCli
                 error,
                 services.Environment,
                 services.UserSecretsRoot);
-            return await services.OpenSession(connectionString, cancellationToken).ConfigureAwait(false);
+            return cancellationToken => services.OpenSession(connectionString, cancellationToken);
         }
     }
 }

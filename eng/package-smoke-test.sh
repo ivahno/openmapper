@@ -147,6 +147,21 @@ if "$TOOLS/oam" sql scaffold --connection-env OAM_SMOKE_NOT_SET >"$WORK/oam-erro
   cat "$WORK/oam-error.log"
   exit 1
 fi
-echo "    OK: oam installs, starts and reports errors"
+# The real build path of `oam sql verify`: build the consumer, read it without loading it. It registers no
+# queries, so this stops before connecting (the variable only has to be set).
+if OAM_SMOKE_CONNECTION="Server=127.0.0.1,1;Password=not-used" "$TOOLS/oam" sql verify --project "$CONSUMER" --connection-env OAM_SMOKE_CONNECTION >"$WORK/oam-verify.log" 2>&1 \
+  || ! grep -q "register no queries" "$WORK/oam-verify.log"; then
+  echo "FAIL: oam sql verify did not build and read the consumer as expected"
+  cat "$WORK/oam-verify.log"
+  exit 1
+fi
+# oam doctor on a real package consumer: the mapper generator arrives from the package during the build.
+if ! "$TOOLS/oam" doctor --project "$CONSUMER" >"$WORK/oam-doctor.log" 2>&1 \
+  || ! grep -q "ok: OpenAutoMapper.Generator.dll is an analyzer once" "$WORK/oam-doctor.log"; then
+  echo "FAIL: oam doctor did not find the packaged generator exactly once"
+  cat "$WORK/oam-doctor.log"
+  exit 1
+fi
+echo "    OK: oam installs, starts, reports errors, reads a built project and checks its wiring"
 
 echo "==> PASS: packaged-consumer smoke test succeeded"
