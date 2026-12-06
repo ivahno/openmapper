@@ -100,6 +100,10 @@ var config = new MapperConfiguration(cfg =>
 var mapper = config.CreateMapper();
 var imapperDest = mapper.Map<Order, OrderDto>(basicSource);
 Assert(imapperDest.Id == 1, "IMapper: dispatch works");
+var imapperList = mapper.Map<List<OrderDto>>(new List<Order> { basicSource, basicSource });
+Assert(imapperList.Count == 2 && imapperList[1].Id == 1, "IMapper: collection root (List<T>) maps each element");
+var imapperArray = mapper.Map<OrderDto[]>(new[] { basicSource });
+Assert(imapperArray.Length == 1 && imapperArray[0].Id == 1, "IMapper: collection root (T[]) maps each element");
 
 // ---- Summary ----
 Console.WriteLine();

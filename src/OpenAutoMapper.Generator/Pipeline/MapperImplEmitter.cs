@@ -83,6 +83,10 @@ internal static class MapperImplEmitter
 
         // Map<TSource, TDest>(TSource source, string mappingName) -- named mapping dispatch
         EmitMapNamedGeneric(sb, sorted);
+        sb.AppendLine();
+
+        // Element-wise helper used when a collection is the root object
+        EmitMapAllHelper(sb);
 
         sb.CloseBrace();
 
@@ -211,6 +215,8 @@ internal static class MapperImplEmitter
             sb.Unindent();
         }
 
+        EmitCollectionRootBranches(sb, typePairs);
+
         sb.AppendLine();
         sb.AppendLine("throw new global::System.InvalidOperationException(");
         sb.Indent();
@@ -242,6 +248,8 @@ internal static class MapperImplEmitter
             sb.AppendLine($"return (TDestination)(object)src_{SanitizeName(pair.SourceName)}.{methodName}();");
             sb.Unindent();
         }
+
+        EmitCollectionRootBranches(sb, typePairs);
 
         sb.AppendLine();
         sb.AppendLine("throw new global::System.InvalidOperationException(");
@@ -682,6 +690,63 @@ internal static class MapperImplEmitter
             ? "null"
             : $"new global::System.Collections.Generic.Dictionary<{keyType}, {valType}>()";
         return $"{sourceAccess} is not null ? new global::System.Collections.Generic.Dictionary<{keyType}, {valType}>({sourceAccess}) : {nullFallback}";
+    }
+
+    /// <summary>
+    /// Collection-root dispatch: <c>Map&lt;List&lt;TDest&gt;&gt;(items)</c> (and arrays and the common collection
+    /// interfaces) when only the element map <c>TSource -&gt; TDest</c> is configured. Elements go through
+    /// <c>Map&lt;TDest&gt;</c>, so they map exactly as a single object would. The instantiations are known at
+    /// compile time, so this stays reflection-free (Native AOT safe).
+    /// </summary>
+    private static void EmitCollectionRootBranches(SourceStringBuilder sb, List<TypePairDescriptor> typePairs)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var pair in typePairs)
+        {
+            if (pair.MappingName is not null || !seen.Add(pair.SourceFullName + "->" + pair.DestFullName))
+                continue;
+
+            var src = pair.SourceFullName;
+            var dst = pair.DestFullName;
+            var items = "items_" + SanitizeName(pair.SourceName) + "_" + SanitizeName(GetSimpleName(dst));
+            const string Generic = "global::System.Collections.Generic.";
+
+            sb.AppendLine($"if (source is {Generic}IEnumerable<{src}> {items})");
+            sb.OpenBrace();
+            sb.AppendLine($"if (typeof(TDestination) == typeof({Generic}List<{dst}>)");
+            sb.Indent();
+            foreach (var iface in new[] { "IEnumerable", "IList", "ICollection", "IReadOnlyList", "IReadOnlyCollection" })
+            {
+                sb.AppendLine($"|| typeof(TDestination) == typeof({Generic}{iface}<{dst}>)");
+            }
+            sb.Unindent();
+            sb.AppendLine(")");
+            sb.Indent();
+            sb.AppendLine($"return (TDestination)(object)MapAll<{src}, {dst}>({items});");
+            sb.Unindent();
+            sb.AppendLine($"if (typeof(TDestination) == typeof({dst}[]))");
+            sb.Indent();
+            sb.AppendLine($"return (TDestination)(object)MapAll<{src}, {dst}>({items}).ToArray();");
+            sb.Unindent();
+            sb.CloseBrace();
+        }
+    }
+
+    private static void EmitMapAllHelper(SourceStringBuilder sb)
+    {
+        sb.AppendLine("private global::System.Collections.Generic.List<TDestElement> MapAll<TSourceElement, TDestElement>(global::System.Collections.Generic.IEnumerable<TSourceElement> items)");
+        sb.OpenBrace();
+        sb.AppendLine("var list = items is global::System.Collections.Generic.ICollection<TSourceElement> collection");
+        sb.Indent();
+        sb.AppendLine("? new global::System.Collections.Generic.List<TDestElement>(collection.Count)");
+        sb.AppendLine(": new global::System.Collections.Generic.List<TDestElement>();");
+        sb.Unindent();
+        sb.AppendLine("foreach (var item in items)");
+        sb.OpenBrace();
+        sb.AppendLine("list.Add(item is null ? default! : Map<TDestElement>(item));");
+        sb.CloseBrace();
+        sb.AppendLine("return list;");
+        sb.CloseBrace();
     }
 
     private static string SanitizeName(string name)

@@ -1,3 +1,4 @@
+using System.Linq;
 using FluentAssertions;
 using OpenAutoMapper.Generator.Tests.Helpers;
 using Xunit;
@@ -36,6 +37,27 @@ public class TestProfile : Profile { public TestProfile() { CreateMap<SourceA, D
         var (diagnostics, generatedSources) = TestHelper.RunGenerator(source);
         generatedSources.Should().Contain(s => s.Contains("MapToDestA"));
         generatedSources.Should().Contain(s => s.Contains("MapToDestB"));
+    }
+
+    [Fact]
+    public void MapperImpl_DispatchesCollectionRoots_ThroughElementMaps()
+    {
+        var source = @"
+using OpenAutoMapper;
+namespace TestApp;
+public class Source { public int Id { get; set; } }
+public class Dest { public int Id { get; set; } }
+public class TestProfile : Profile { public TestProfile() { CreateMap<Source, Dest>(); } }
+";
+        var (diagnostics, generatedSources) = TestHelper.RunGenerator(source);
+        var impl = generatedSources.Single(s => s.Contains("class OpenAutoMapperImpl"));
+
+        diagnostics.Should().BeEmpty();
+        impl.Should().Contain("source is global::System.Collections.Generic.IEnumerable<TestApp.Source>");
+        impl.Should().Contain("typeof(TDestination) == typeof(global::System.Collections.Generic.List<TestApp.Dest>)");
+        impl.Should().Contain("typeof(TDestination) == typeof(TestApp.Dest[])");
+        impl.Should().Contain("MapAll<TestApp.Source, TestApp.Dest>(");
+        impl.Should().Contain("private global::System.Collections.Generic.List<TDestElement> MapAll<TSourceElement, TDestElement>(");
     }
 
     [Fact]

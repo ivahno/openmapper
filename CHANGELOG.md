@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.0] - Unreleased
+
+### Added
+
+- `IMapper.Map<List<TDest>>(items)` (and `TDest[]`, `IEnumerable<TDest>`, `IList<TDest>`, `ICollection<TDest>`, `IReadOnlyList<TDest>`, `IReadOnlyCollection<TDest>`) maps a collection root when only the element map is configured; previously it threw `InvalidOperationException`. Elements go through the element map, null elements stay null, and the generated code stays reflection-free (Native AOT).
+- Target framework `net11.0`.
+
+### Removed
+
+- Target framework `net9.0` (out of support); .NET 9 consumers use the `net8.0` assets.
+
 ## [1.0.2] - 2026-09-26
 
 ### Security
