@@ -177,6 +177,11 @@ write_sql_consumer() {
     <PackageReference Include="OpenAutoMapper.Sql.SqlServer" Version="$PKG_VERSION" />
     <PackageReference Include="OpenAutoMapper.Sql.Testing" Version="$PKG_VERSION" />
   </ItemGroup>
+  <!-- A net8.0 app that pins Microsoft.Extensions 8.x (as many do) must restore without NU1605. -->
+  <ItemGroup Condition="'\$(TargetFramework)' == 'net8.0'">
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="8.0.2" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="8.0.2" />
+  </ItemGroup>
 </Project>
 EOF
   # Hand-written as `oam sql scaffold` would write it; `oam sql scaffold --verify-types` checks it below.

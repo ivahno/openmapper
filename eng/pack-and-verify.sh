@@ -102,6 +102,20 @@ for id in OpenAutoMapper.Abstractions OpenAutoMapper.Core OpenAutoMapper OpenAut
     exit 1
   fi
 done
+# A net8.0 consumer must be able to stay on the 8.0 line of Microsoft.Extensions and System packages: a higher
+# floor here is a NU1605 (package downgrade) restore error for any project that pins 8.x (found in OM8).
+for pkg in "$OUT"/*."$VERSION".nupkg; do
+  NUSPEC="$(unzip -p "$pkg" '*.nuspec')"
+  TOO_NEW="$(awk '/targetFramework="net8.0"/ { if ($0 ~ /\/>/) next; inside = 1; next } inside && /<\/group>/ { inside = 0 } inside { print }' <<<"$NUSPEC" \
+    | grep -oE 'id="(Microsoft\.Extensions\.[^"]*|System\.[^"]*)" version="[^"]*"' \
+    | awk -F'"' '{ version = $4; gsub(/[][()]/, "", version); split(version, part, "."); if (part[1] + 0 > 8) print $2 " " $4 }' || true)"
+  if [ -n "$TOO_NEW" ]; then
+    echo "FAIL: $(basename "$pkg") requires, on net8.0, versions a net8.0 app pinning 8.x can't satisfy:"
+    echo "$TOO_NEW"
+    exit 1
+  fi
+done
+
 # Both generator packages stop a build on a compiler too old to load their generator (OM0001), not silently.
 for id in OpenAutoMapper OpenAutoMapper.Sql.SqlServer; do
   LISTING="$(unzip -l "$OUT/$id.$VERSION.nupkg" | awk '{ print $4 }')"

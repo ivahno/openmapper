@@ -428,7 +428,7 @@ internal static class PropertyAnalyzer
                     if (leafType is not null)
                     {
                         var convKind = ConversionResolver.DetermineConversion(compilation, leafType, destProp.Type);
-                        var match = PropertyMatchFactory.CreatePropertyMatch(fluentConfig.SourceMemberName, leafType, destProp, convKind);
+                        var match = PropertyMatchFactory.CreatePropertyMatch(SourcePaths.MarkNullableSegments(sourceProperties, fluentConfig.SourceMemberName), leafType, destProp, convKind);
                         match = PropertyMatchFactory.WithMemberConfig(match, fluentConfig);
                         matches.Add(match);
                     }
@@ -493,7 +493,7 @@ internal static class PropertyAnalyzer
                     if (leafType is not null)
                     {
                         var convKind = ConversionResolver.DetermineConversion(compilation, leafType, destProp.Type);
-                        matches.Add(PropertyMatchFactory.CreatePropertyMatch(sourceMemberName, leafType, destProp, convKind));
+                        matches.Add(PropertyMatchFactory.CreatePropertyMatch(SourcePaths.MarkNullableSegments(sourceProperties, sourceMemberName), leafType, destProp, convKind));
                     }
                     else
                     {
@@ -531,7 +531,7 @@ internal static class PropertyAnalyzer
             {
                 var convKind = ConversionResolver.DetermineConversion(compilation, flattenMatch.Value.leafType, destProp.Type);
                 matches.Add(new PropertyMatchDescriptor(
-                    flattenMatch.Value.accessPath,
+                    SourcePaths.MarkNullableSegments(sourceProperties, flattenMatch.Value.accessPath),
                     TypeSymbolHelper.GetFullTypeName(flattenMatch.Value.leafType),
                     destProp.Name,
                     TypeSymbolHelper.GetFullTypeName(destProp.Type),

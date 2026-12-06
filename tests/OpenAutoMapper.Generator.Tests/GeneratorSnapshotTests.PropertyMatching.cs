@@ -53,7 +53,8 @@ public class TestProfile : Profile { public TestProfile() { CreateMap<Source, De
 ";
         var (diagnostics, generatedSources) = TestHelper.RunGenerator(source);
         generatedSources.Should().NotBeEmpty();
-        generatedSources.Should().Contain(s => s.Contains("Address.City"));
+        // The navigation is guarded: a null Address gives null, as in AutoMapper, instead of throwing.
+        generatedSources.Should().Contain(s => s.Contains("source.Address is not null ? source.Address!.City : default("));
     }
 
     [Fact]
