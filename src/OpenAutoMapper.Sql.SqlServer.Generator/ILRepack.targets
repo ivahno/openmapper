@@ -1,0 +1,28 @@
+<Project>
+  <!-- Merge ScriptDom into the generator with its types internalized (ADR 0001 D2). Writes
+       merged/OpenAutoMapper.Sql.SqlServer.Generator.dll next to the normal output, which stays
+       unmerged for in-process generator tests. Picked up by ILRepack.Lib.MSBuild.Task because this
+       file is named ILRepack.targets. -->
+  <PropertyGroup>
+    <MergedGeneratorPath>$(OutputPath)merged/$(TargetName)$(TargetExt)</MergedGeneratorPath>
+  </PropertyGroup>
+
+  <Target Name="MergeScriptDomIntoGenerator" AfterTargets="Build" Inputs="$(OutputPath)$(TargetName)$(TargetExt)" Outputs="$(MergedGeneratorPath)">
+    <ItemGroup>
+      <_MergeInput Include="$(OutputPath)$(TargetName)$(TargetExt)" />
+      <_MergeInput Include="$(PkgMicrosoft_SqlServer_TransactSql_ScriptDom)/lib/netstandard2.0/Microsoft.SqlServer.TransactSql.ScriptDom.dll" />
+      <_MergeLibraryPath Include="$(PkgMicrosoft_CodeAnalysis_CSharp)/lib/netstandard2.0" />
+      <_MergeLibraryPath Include="$(NuGetPackageRoot)microsoft.codeanalysis.common/$([System.IO.Path]::GetFileName('$(PkgMicrosoft_CodeAnalysis_CSharp)'))/lib/netstandard2.0" />
+      <_MergeLibraryPath Include="$(NuGetPackageRoot)netstandard.library/2.0.3/build/netstandard2.0/ref" />
+    </ItemGroup>
+    <MakeDir Directories="$(OutputPath)merged" />
+    <ILRepack
+        InputAssemblies="@(_MergeInput)"
+        OutputFile="$(MergedGeneratorPath)"
+        Internalize="true"
+        LibraryPath="@(_MergeLibraryPath)"
+        TargetKind="SameAsPrimaryAssembly"
+        DebugInfo="false"
+        Parallel="true" />
+  </Target>
+</Project>

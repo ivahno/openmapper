@@ -1,0 +1,952 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using Microsoft.CodeAnalysis;
+using Microsoft.SqlServer.TransactSql.ScriptDom;
+
+namespace OpenAutoMapper.Sql.SqlServer.Generator;
+
+internal enum ResultShape
+{
+    None,
+    Known,
+    Unknown,
+}
+
+internal sealed class ResultColumn
+{
+    public ResultColumn(string name, string? storeType, bool? nullable, string? unnamedExpression = null)
+    {
+        Name = name;
+        StoreType = storeType;
+        Nullable = nullable;
+        UnnamedExpression = unnamedExpression;
+    }
+
+    /// <summary>The column name; empty for an expression without an alias.</summary>
+    public string Name { get; }
+
+    /// <summary>The column's SQL type when known at build time (a table column, a table variable column or a CAST).</summary>
+    public string? StoreType { get; }
+
+    /// <summary>Whether the column can be null, when known.</summary>
+    public bool? Nullable { get; }
+
+    /// <summary>The SQL text of an expression without an alias (a scalar result may have one; a row may not).</summary>
+    public string? UnnamedExpression { get; }
+}
+
+internal sealed class BindError
+{
+    public BindError(DiagnosticDescriptor descriptor, params string[] arguments)
+    {
+        Descriptor = descriptor;
+        Arguments = arguments;
+    }
+
+    public DiagnosticDescriptor Descriptor { get; }
+
+    public string[] Arguments { get; }
+}
+
+internal sealed class BindResult
+{
+    public string? ParseError { get; set; }
+
+    public List<BindError> Errors { get; } = new();
+
+    /// <summary>Parameters in order of first use, as written ("@sku").</summary>
+    public List<string> Parameters { get; } = new();
+
+    /// <summary>Store type bound to each parameter (key: name with '@').</summary>
+    public Dictionary<string, string> Bindings { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Parameters compared with or assigned to columns of different types.</summary>
+    public Dictionary<string, List<string>> Conflicts { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Parameters used as a table (table-valued parameters).</summary>
+    public HashSet<string> TableParameters { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    public ResultShape Shape { get; set; }
+
+    public List<ResultColumn> Columns { get; } = new();
+
+    /// <summary>The result uses '*', so its columns aren't all known.</summary>
+    public bool HasStar { get; set; }
+
+    /// <summary>True when the batch modifies data and returns no rows (a row count applies).</summary>
+    public bool IsDataModification { get; set; }
+}
+
+/// <summary>
+/// Analyses a T-SQL batch against the table metadata: the parameters, the types they bind to (the
+/// columns they are compared with or assigned to), and the result columns of the final statement.
+/// Each query block has its own scope (correlated subqueries see the outer ones); SET and INSERT
+/// columns resolve against the modified table only. Columns of CTEs, derived tables, temp tables
+/// without CREATE TABLE, functions and procedures are unknown at build time, and are not reported.
+/// </summary>
+internal static class SqlBinder
+{
+    public static BindResult Bind(string sql, MetadataModel metadata)
+    {
+        var result = new BindResult();
+        var parser = new TSql160Parser(initialQuotedIdentifiers: true);
+        TSqlFragment fragment;
+        IList<ParseError> errors;
+        using (var reader = new StringReader(sql))
+        {
+            fragment = parser.Parse(reader, out errors);
+        }
+
+        if (errors.Count > 0)
+        {
+            var e = errors[0];
+            result.ParseError = $"{e.Message} (line {e.Line}, column {e.Column})";
+            return result;
+        }
+
+        // Flatten control flow (IF/ELSE, BEGIN/END, TRY/CATCH, WHILE) into units bound one by one.
+        var units = new List<TSqlFragment>();
+        foreach (var statement in ((TSqlScript)fragment).Batches.SelectMany(b => b.Statements))
+        {
+            Flatten(statement, units);
+        }
+
+        var statements = units.OfType<TSqlStatement>().ToList();
+        var context = new BindContext(metadata, sql, result);
+        foreach (var statement in statements)
+        {
+            context.CollectDeclarations(statement);
+        }
+
+        var producing = statements.Where(ProducesResultSet).ToList();
+        if (producing.Count > 1)
+        {
+            result.Errors.Add(new BindError(SqlDiagnostics.MultipleResultSets));
+        }
+
+        var last = producing.LastOrDefault();
+        result.Shape = last switch
+        {
+            null => ResultShape.None,
+            ExecuteStatement => ResultShape.Unknown,
+            _ => ResultShape.Known,
+        };
+        result.IsDataModification = last is null && statements.Any(s => s is DataModificationStatement);
+
+        foreach (var unit in units)
+        {
+            unit.Accept(new StatementBinder(context, unit, ReferenceEquals(unit, last)));
+        }
+
+        return result;
+    }
+
+    private static void Flatten(TSqlStatement statement, List<TSqlFragment> units)
+    {
+        switch (statement)
+        {
+            case IfStatement branch:
+                units.Add(branch.Predicate);
+                Flatten(branch.ThenStatement, units);
+                if (branch.ElseStatement is not null)
+                {
+                    Flatten(branch.ElseStatement, units);
+                }
+
+                break;
+            case WhileStatement loop:
+                units.Add(loop.Predicate);
+                Flatten(loop.Statement, units);
+                break;
+            case BeginEndBlockStatement block:
+                foreach (var inner in block.StatementList.Statements)
+                {
+                    Flatten(inner, units);
+                }
+
+                break;
+            case TryCatchStatement tryCatch:
+                foreach (var inner in tryCatch.TryStatements.Statements.Concat(tryCatch.CatchStatements.Statements))
+                {
+                    Flatten(inner, units);
+                }
+
+                break;
+            default:
+                units.Add(statement);
+                break;
+        }
+    }
+
+    private static bool ProducesResultSet(TSqlStatement statement) =>
+        statement switch
+        {
+            SelectStatement select => select.Into is null && FirstQuery(select.QueryExpression)?.SelectElements.Any(e => e is not SelectSetVariable) == true,
+            DataModificationStatement dml => OutputOf(dml) is not null,
+            ExecuteStatement => true,
+            _ => false,
+        };
+
+    private static OutputClause? OutputOf(TSqlStatement statement) =>
+        statement switch
+        {
+            InsertStatement insert => insert.InsertSpecification.OutputClause,
+            UpdateStatement update => update.UpdateSpecification.OutputClause,
+            DeleteStatement delete => delete.DeleteSpecification.OutputClause,
+            MergeStatement merge => merge.MergeSpecification.OutputClause,
+            _ => null,
+        };
+
+    internal static QuerySpecification? FirstQuery(QueryExpression? query) =>
+        query switch
+        {
+            QuerySpecification spec => spec,
+            QueryParenthesisExpression parens => FirstQuery(parens.QueryExpression),
+            BinaryQueryExpression binary => FirstQuery(binary.FirstQueryExpression),
+            _ => null,
+        };
+
+    private sealed class Source
+    {
+        public Source(string? schema, string? table, string? localTable)
+        {
+            Schema = schema;
+            Table = table;
+            LocalTable = localTable;
+        }
+
+        public static Source Unknown { get; } = new(null, null, null);
+
+        public string? Schema { get; }
+
+        public string? Table { get; }
+
+        /// <summary>A table variable or a temp table created in the batch.</summary>
+        public string? LocalTable { get; }
+
+        public bool IsKnown => Table is not null || LocalTable is not null;
+    }
+
+    private sealed class Entry
+    {
+        public Entry(Source source, bool nullable)
+        {
+            Source = source;
+            Nullable = nullable;
+        }
+
+        public Source Source { get; }
+
+        /// <summary>The outer side of an outer join (or OUTER APPLY): its columns can be null.</summary>
+        public bool Nullable { get; }
+    }
+
+    private sealed class Scope
+    {
+        public Dictionary<string, Entry> Aliases { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+        public List<Entry> Entries { get; } = new();
+    }
+
+    private sealed class BindContext
+    {
+        private readonly HashSet<string> _declared = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, List<(string Name, string Type, bool Nullable)>> _localTables = new(StringComparer.OrdinalIgnoreCase);
+        private readonly HashSet<string> _reported = new(StringComparer.OrdinalIgnoreCase);
+
+        public BindContext(MetadataModel metadata, string sql, BindResult result)
+        {
+            Metadata = metadata;
+            Sql = sql;
+            Result = result;
+        }
+
+        public MetadataModel Metadata { get; }
+
+        public string Sql { get; }
+
+        public BindResult Result { get; }
+
+        public bool IsLocalTable(string name) => _localTables.ContainsKey(name);
+
+        public void CollectDeclarations(TSqlStatement statement)
+        {
+            switch (statement)
+            {
+                case DeclareVariableStatement declare:
+                    foreach (var element in declare.Declarations)
+                    {
+                        _declared.Add(element.VariableName.Value);
+                    }
+
+                    break;
+                case DeclareTableVariableStatement table:
+                    _declared.Add(table.Body.VariableName.Value);
+                    _localTables[table.Body.VariableName.Value] = Columns(table.Body.Definition);
+                    break;
+                case CreateTableStatement create when create.Definition is not null && create.SchemaObjectName.BaseIdentifier.Value.StartsWith("#", StringComparison.Ordinal):
+                    _localTables[create.SchemaObjectName.BaseIdentifier.Value] = Columns(create.Definition);
+                    break;
+            }
+        }
+
+        private static List<(string, string, bool)> Columns(TableDefinition definition) =>
+            definition.ColumnDefinitions
+                .Select(c => (c.ColumnIdentifier.Value, TypeText(c.DataType) ?? "", c.Constraints.OfType<NullableConstraintDefinition>().FirstOrDefault()?.Nullable ?? true))
+                .ToList();
+
+        public bool TryGetColumn(Source source, string name, out string? type, out bool nullable)
+        {
+            type = null;
+            nullable = false;
+            if (source.LocalTable is not null)
+            {
+                if (_localTables.TryGetValue(source.LocalTable, out var columns))
+                {
+                    foreach (var c in columns)
+                    {
+                        if (Same(c.Name, name))
+                        {
+                            type = c.Type.Length == 0 ? null : c.Type;
+                            nullable = c.Nullable;
+                            return true;
+                        }
+                    }
+                }
+
+                return false;
+            }
+
+            foreach (var c in Metadata.Columns.Items)
+            {
+                if (Same(c.Schema, source.Schema) && Same(c.Table, source.Table) && Same(c.Column, name))
+                {
+                    type = c.StoreType;
+                    nullable = c.IsNullable;
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        public bool TableExists(string schema, string table) =>
+            Metadata.Columns.Items.Any(c => Same(c.Schema, schema) && Same(c.Table, table));
+
+        public void NoteVariable(string name)
+        {
+            if (!_declared.Contains(name) && !Result.Parameters.Contains(name, StringComparer.OrdinalIgnoreCase))
+            {
+                Result.Parameters.Add(name);
+            }
+        }
+
+        /// <summary>Records that a parameter meets a column of <paramref name="type"/>.</summary>
+        public void AddBinding(string variable, string type)
+        {
+            if (_declared.Contains(variable))
+            {
+                return;
+            }
+
+            if (!Result.Bindings.TryGetValue(variable, out var existing))
+            {
+                Result.Bindings[variable] = type;
+                return;
+            }
+
+            if (string.Equals(Normalize(existing), Normalize(type), StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            // Same string/binary type of different lengths: the longer one fits both.
+            if (StoreType.TryParse(existing, out var a) && StoreType.TryParse(type, out var b)
+                && a.Name == b.Name && a.Precision == b.Precision && a.Scale == b.Scale && (a.Size != 0 || b.Size != 0))
+            {
+                if (a.Size != -1 && (b.Size == -1 || b.Size > a.Size))
+                {
+                    Result.Bindings[variable] = type;
+                }
+
+                return;
+            }
+
+            if (!Result.Conflicts.TryGetValue(variable, out var list))
+            {
+                Result.Conflicts[variable] = list = new List<string> { existing };
+            }
+
+            if (!list.Contains(type, StringComparer.OrdinalIgnoreCase))
+            {
+                list.Add(type);
+            }
+        }
+
+        /// <summary>A type implied by syntax (TOP, OFFSET, CAST) is used only when no column gives one.</summary>
+        public void AddRule(string variable, string type)
+        {
+            if (!_declared.Contains(variable) && !Result.Bindings.ContainsKey(variable))
+            {
+                Result.Bindings[variable] = type;
+            }
+        }
+
+        public void Report(string key, DiagnosticDescriptor descriptor, params string[] arguments)
+        {
+            if (_reported.Add(descriptor.Id + ":" + key))
+            {
+                Result.Errors.Add(new BindError(descriptor, arguments));
+            }
+        }
+
+        public string Text(TSqlFragment fragment) =>
+            fragment.StartOffset >= 0 && fragment.StartOffset + fragment.FragmentLength <= Sql.Length
+                ? Sql.Substring(fragment.StartOffset, fragment.FragmentLength)
+                : fragment.GetType().Name;
+
+        private static string Normalize(string type) => type.Replace(" ", "");
+    }
+
+    /// <summary>Binds one statement (or an IF/WHILE predicate) with a scope per query block.</summary>
+    private sealed class StatementBinder : TSqlFragmentVisitor
+    {
+        private readonly BindContext _context;
+        private readonly bool _isResult;
+        private readonly QuerySpecification? _resultQuery;
+        private readonly OutputClause? _resultOutput;
+        private readonly bool _resultIsUnion;
+        private readonly HashSet<string> _ctes = new(StringComparer.OrdinalIgnoreCase);
+        private readonly List<Scope> _scopes = new();
+        private Entry? _target;
+
+        public StatementBinder(BindContext context, TSqlFragment unit, bool isResult)
+        {
+            _context = context;
+            _isResult = isResult;
+            if (unit is StatementWithCtesAndXmlNamespaces { WithCtesAndXmlNamespaces: { } with })
+            {
+                foreach (var cte in with.CommonTableExpressions)
+                {
+                    _ctes.Add(cte.ExpressionName.Value);
+                }
+            }
+
+            if (isResult && unit is SelectStatement select)
+            {
+                _resultQuery = FirstQuery(select.QueryExpression);
+                _resultIsUnion = select.QueryExpression is not QuerySpecification;
+            }
+            else if (isResult && unit is TSqlStatement statement)
+            {
+                _resultOutput = OutputOf(statement);
+            }
+        }
+
+        // ---- scopes -------------------------------------------------------------------------
+
+        public override void ExplicitVisit(QuerySpecification node)
+        {
+            var scope = Push();
+            RegisterFrom(scope, node.FromClause);
+            if (_isResult && ReferenceEquals(node, _resultQuery))
+            {
+                CollectResult(node.SelectElements, _resultIsUnion);
+            }
+
+            base.ExplicitVisit(node);
+            Pop();
+        }
+
+        public override void ExplicitVisit(UpdateSpecification node)
+        {
+            var scope = Push();
+            RegisterFrom(scope, node.FromClause);
+            _target = ResolveTarget(scope, node.Target, null);
+            foreach (var set in node.SetClauses.OfType<AssignmentSetClause>())
+            {
+                BindToTarget(set.Column, set.NewValue);
+            }
+
+            base.ExplicitVisit(node);
+            Pop();
+        }
+
+        public override void ExplicitVisit(DeleteSpecification node)
+        {
+            var scope = Push();
+            RegisterFrom(scope, node.FromClause);
+            _target = ResolveTarget(scope, node.Target, null);
+            base.ExplicitVisit(node);
+            Pop();
+        }
+
+        public override void ExplicitVisit(InsertSpecification node)
+        {
+            var scope = Push();
+            _target = ResolveTarget(scope, node.Target, null);
+            BindInsert(node.Columns, node.InsertSource);
+            base.ExplicitVisit(node);
+            Pop();
+        }
+
+        public override void ExplicitVisit(MergeSpecification node)
+        {
+            var scope = Push();
+            _target = ResolveTarget(scope, node.Target, node.TableAlias?.Value);
+            Register(scope, node.TableReference, false);
+            foreach (var action in node.ActionClauses)
+            {
+                switch (action.Action)
+                {
+                    case UpdateMergeAction update:
+                        foreach (var set in update.SetClauses.OfType<AssignmentSetClause>())
+                        {
+                            BindToTarget(set.Column, set.NewValue);
+                        }
+
+                        break;
+                    case InsertMergeAction insert:
+                        BindInsert(insert.Columns, insert.Source);
+                        break;
+                }
+            }
+
+            base.ExplicitVisit(node);
+            Pop();
+        }
+
+        public override void ExplicitVisit(OutputClause node)
+        {
+            if (_isResult && ReferenceEquals(node, _resultOutput))
+            {
+                CollectResult(node.SelectColumns, false);
+            }
+
+            base.ExplicitVisit(node);
+        }
+
+        // ---- parameters ---------------------------------------------------------------------
+
+        public override void ExplicitVisit(VariableReference node)
+        {
+            _context.NoteVariable(node.Name);
+            base.ExplicitVisit(node);
+        }
+
+        public override void ExplicitVisit(ExecuteParameter node)
+        {
+            // In "EXEC p @name = @value" only the value is ours; @name belongs to the procedure.
+            node.ParameterValue?.Accept(this);
+        }
+
+        public override void ExplicitVisit(BooleanComparisonExpression node)
+        {
+            Bind(node.FirstExpression, node.SecondExpression);
+            Bind(node.SecondExpression, node.FirstExpression);
+            base.ExplicitVisit(node);
+        }
+
+        public override void ExplicitVisit(LikePredicate node)
+        {
+            Bind(node.FirstExpression, node.SecondExpression);
+            base.ExplicitVisit(node);
+        }
+
+        public override void ExplicitVisit(BooleanTernaryExpression node)
+        {
+            Bind(node.FirstExpression, node.SecondExpression);
+            Bind(node.FirstExpression, node.ThirdExpression);
+            base.ExplicitVisit(node);
+        }
+
+        public override void ExplicitVisit(InPredicate node)
+        {
+            foreach (var value in node.Values)
+            {
+                Bind(node.Expression, value);
+            }
+
+            base.ExplicitVisit(node);
+        }
+
+        public override void ExplicitVisit(TopRowFilter node)
+        {
+            Rule(node.Expression, "int");
+            base.ExplicitVisit(node);
+        }
+
+        public override void ExplicitVisit(OffsetClause node)
+        {
+            Rule(node.OffsetExpression, "int");
+            Rule(node.FetchExpression, "int");
+            base.ExplicitVisit(node);
+        }
+
+        public override void ExplicitVisit(CastCall node)
+        {
+            if (TypeText(node.DataType) is { } type)
+            {
+                Rule(node.Parameter, type);
+            }
+
+            base.ExplicitVisit(node);
+        }
+
+        private void Bind(ScalarExpression? columnSide, ScalarExpression? valueSide)
+        {
+            if (Unwrap(columnSide) is ColumnReferenceExpression column
+                && Unwrap(valueSide) is VariableReference variable
+                && ResolveColumn(column, out var type, out _)
+                && type is not null)
+            {
+                _context.AddBinding(variable.Name, type);
+            }
+        }
+
+        private void BindToTarget(ColumnReferenceExpression? column, ScalarExpression? value)
+        {
+            if (column is null || _target is null || !_target.Source.IsKnown || LastIdentifier(column) is not { } name)
+            {
+                return;
+            }
+
+            if (!_context.TryGetColumn(_target.Source, name, out var type, out _))
+            {
+                _context.Report("column:" + name, SqlDiagnostics.UnknownObject, $"{_target.Source.Table ?? _target.Source.LocalTable}.{name}", "column");
+            }
+            else if (type is not null && Unwrap(value) is VariableReference variable)
+            {
+                _context.AddBinding(variable.Name, type);
+            }
+        }
+
+        private void BindInsert(IList<ColumnReferenceExpression> columns, InsertSource? source)
+        {
+            switch (source)
+            {
+                case ValuesInsertSource values:
+                    foreach (var row in values.RowValues)
+                    {
+                        for (var i = 0; i < row.ColumnValues.Count && i < columns.Count; i++)
+                        {
+                            BindToTarget(columns[i], row.ColumnValues[i]);
+                        }
+                    }
+
+                    break;
+                case SelectInsertSource select when FirstQuery(select.Select) is { } query:
+                    for (var i = 0; i < query.SelectElements.Count && i < columns.Count; i++)
+                    {
+                        if (query.SelectElements[i] is SelectScalarExpression scalar)
+                        {
+                            BindToTarget(columns[i], scalar.Expression);
+                        }
+                    }
+
+                    break;
+            }
+        }
+
+        private void Rule(ScalarExpression? expression, string type)
+        {
+            if (Unwrap(expression) is VariableReference variable)
+            {
+                _context.AddRule(variable.Name, type);
+            }
+        }
+
+        // ---- result columns -----------------------------------------------------------------
+
+        private void CollectResult(IList<SelectElement> elements, bool isUnion)
+        {
+            var result = _context.Result;
+            foreach (var element in elements)
+            {
+                switch (element)
+                {
+                    case SelectStarExpression:
+                        result.HasStar = true;
+                        result.Errors.Add(new BindError(SqlDiagnostics.SelectStar));
+                        break;
+                    case SelectScalarExpression scalar:
+                        var expression = Unwrap(scalar.Expression);
+                        var name = scalar.ColumnName?.Value ?? (expression is ColumnReferenceExpression c ? LastIdentifier(c) : null);
+                        string? type = null;
+                        bool? nullable = null;
+                        if (!isUnion)
+                        {
+                            switch (expression)
+                            {
+                                case ColumnReferenceExpression column when ResolveColumn(column, out var t, out var n):
+                                    type = t;
+                                    nullable = n;
+                                    break;
+                                case CastCall cast:
+                                    type = TypeText(cast.DataType);
+                                    break;
+                                case ConvertCall convert:
+                                    type = TypeText(convert.DataType);
+                                    break;
+                            }
+                        }
+
+                        result.Columns.Add(new ResultColumn(name ?? "", type, nullable, name is null ? _context.Text(scalar.Expression) : null));
+                        break;
+                }
+            }
+        }
+
+        // ---- name resolution ----------------------------------------------------------------
+
+        private Scope Push()
+        {
+            var scope = new Scope();
+            _scopes.Add(scope);
+            return scope;
+        }
+
+        private void Pop() => _scopes.RemoveAt(_scopes.Count - 1);
+
+        private void RegisterFrom(Scope scope, FromClause? from)
+        {
+            if (from is not null)
+            {
+                foreach (var reference in from.TableReferences)
+                {
+                    Register(scope, reference, false);
+                }
+            }
+        }
+
+        private void Register(Scope scope, TableReference reference, bool nullable)
+        {
+            switch (reference)
+            {
+                case QualifiedJoin join:
+                    Register(scope, join.FirstTableReference, nullable || join.QualifiedJoinType is QualifiedJoinType.RightOuter or QualifiedJoinType.FullOuter);
+                    Register(scope, join.SecondTableReference, nullable || join.QualifiedJoinType is QualifiedJoinType.LeftOuter or QualifiedJoinType.FullOuter);
+                    break;
+                case UnqualifiedJoin join:
+                    Register(scope, join.FirstTableReference, nullable);
+                    Register(scope, join.SecondTableReference, nullable || join.UnqualifiedJoinType == UnqualifiedJoinType.OuterApply);
+                    break;
+                case JoinParenthesisTableReference parens:
+                    Register(scope, parens.Join, nullable);
+                    break;
+                case NamedTableReference named:
+                    var baseName = named.SchemaObject.BaseIdentifier.Value;
+                    var entry = new Entry(SourceOf(named), nullable);
+                    Add(scope, named.Alias?.Value ?? baseName, entry);
+                    if (named.Alias is not null)
+                    {
+                        scope.Aliases[baseName] = entry;
+                    }
+
+                    break;
+                case VariableTableReference variable:
+                    var variableName = variable.Variable.Name;
+                    Source source;
+                    if (_context.IsLocalTable(variableName))
+                    {
+                        source = new Source(null, null, variableName);
+                    }
+                    else
+                    {
+                        _context.Result.TableParameters.Add(variableName);
+                        source = Source.Unknown;
+                    }
+
+                    Add(scope, variable.Alias?.Value ?? variableName, new Entry(source, nullable));
+                    break;
+                case TableReferenceWithAlias aliased:
+                    Add(scope, aliased.Alias?.Value ?? "", new Entry(Source.Unknown, nullable));
+                    break;
+                default:
+                    scope.Entries.Add(new Entry(Source.Unknown, nullable));
+                    break;
+            }
+        }
+
+        private Source SourceOf(NamedTableReference named)
+        {
+            var baseName = named.SchemaObject.BaseIdentifier.Value;
+            if (named.SchemaObject.SchemaIdentifier is null && _ctes.Contains(baseName))
+            {
+                return Source.Unknown;
+            }
+
+            if (baseName.StartsWith("#", StringComparison.Ordinal))
+            {
+                return _context.IsLocalTable(baseName) ? new Source(null, null, baseName) : Source.Unknown;
+            }
+
+            if (named.SchemaObject.ServerIdentifier is not null || named.SchemaObject.DatabaseIdentifier is not null)
+            {
+                return Source.Unknown; // another database: not in this metadata
+            }
+
+            var schema = named.SchemaObject.SchemaIdentifier?.Value ?? _context.Metadata.DefaultSchema;
+            if (_context.TableExists(schema, baseName))
+            {
+                return new Source(schema, baseName, null);
+            }
+
+            _context.Report($"{schema}.{baseName}", SqlDiagnostics.UnknownObject, $"{schema}.{baseName}", "table or view");
+            return Source.Unknown;
+        }
+
+        private static void Add(Scope scope, string alias, Entry entry)
+        {
+            if (alias.Length > 0)
+            {
+                scope.Aliases[alias] = entry;
+            }
+
+            scope.Entries.Add(entry);
+        }
+
+        private Entry? ResolveTarget(Scope scope, TableReference target, string? alias)
+        {
+            switch (target)
+            {
+                case NamedTableReference named:
+                    var baseName = named.SchemaObject.BaseIdentifier.Value;
+                    if (named.SchemaObject.SchemaIdentifier is null && alias is null && Lookup(baseName) is { } existing)
+                    {
+                        return existing; // UPDATE i SET ... FROM dbo.Item AS i
+                    }
+
+                    var entry = new Entry(SourceOf(named), false);
+                    Add(scope, alias ?? named.Alias?.Value ?? baseName, entry);
+                    scope.Aliases[baseName] = entry;
+                    return entry;
+                case VariableTableReference:
+                    Register(scope, target, false);
+                    return scope.Entries[scope.Entries.Count - 1];
+                default:
+                    return null;
+            }
+        }
+
+        private Entry? Lookup(string alias)
+        {
+            for (var i = _scopes.Count - 1; i >= 0; i--)
+            {
+                if (_scopes[i].Aliases.TryGetValue(alias, out var entry))
+                {
+                    return entry;
+                }
+            }
+
+            return null;
+        }
+
+        private bool ResolveColumn(ColumnReferenceExpression column, out string? type, out bool? nullable)
+        {
+            type = null;
+            nullable = null;
+            if (column.ColumnType != ColumnType.Regular || column.MultiPartIdentifier is null)
+            {
+                return false;
+            }
+
+            var identifiers = column.MultiPartIdentifier.Identifiers;
+            var name = identifiers[identifiers.Count - 1].Value;
+            Entry? entry;
+            if (identifiers.Count >= 2)
+            {
+                var qualifier = identifiers[identifiers.Count - 2].Value;
+                entry = (Same(qualifier, "inserted") || Same(qualifier, "deleted")) && _target is not null ? _target : Lookup(qualifier);
+                if (entry is null)
+                {
+                    _context.Report("alias:" + qualifier, SqlDiagnostics.UnknownObject, qualifier, "alias or table");
+                    return false;
+                }
+            }
+            else if (!TryResolveUnqualified(name, out entry) || entry is null)
+            {
+                return false;
+            }
+
+            if (!entry.Source.IsKnown)
+            {
+                return false;
+            }
+
+            if (!_context.TryGetColumn(entry.Source, name, out type, out var columnNullable))
+            {
+                _context.Report("column:" + name, SqlDiagnostics.UnknownObject, $"{entry.Source.Table ?? entry.Source.LocalTable}.{name}", "column");
+                return false;
+            }
+
+            nullable = columnNullable || entry.Nullable;
+            return true;
+        }
+
+        /// <summary>Innermost scope first; a scope with an unknown source may hold the column, so stop there.</summary>
+        private bool TryResolveUnqualified(string name, out Entry? entry)
+        {
+            entry = null;
+            for (var i = _scopes.Count - 1; i >= 0; i--)
+            {
+                var scope = _scopes[i];
+                var matches = scope.Entries.Where(e => e.Source.IsKnown && _context.TryGetColumn(e.Source, name, out _, out _)).ToList();
+                if (matches.Select(m => m.Source).Distinct().Count() > 1)
+                {
+                    _context.Report("ambiguous:" + name, SqlDiagnostics.AmbiguousColumn, name);
+                    return false;
+                }
+
+                if (matches.Count > 0)
+                {
+                    entry = matches[0];
+                    return true;
+                }
+
+                if (scope.Entries.Any(e => !e.Source.IsKnown))
+                {
+                    return false;
+                }
+            }
+
+            if (_scopes.Any(s => s.Entries.Count > 0))
+            {
+                _context.Report("column:" + name, SqlDiagnostics.UnknownObject, name, "column");
+            }
+
+            return false;
+        }
+    }
+
+    private static ScalarExpression? Unwrap(ScalarExpression? expression)
+    {
+        while (expression is ParenthesisExpression parens)
+        {
+            expression = parens.Expression;
+        }
+
+        return expression;
+    }
+
+    private static string? LastIdentifier(ColumnReferenceExpression column)
+    {
+        var identifiers = column.MultiPartIdentifier?.Identifiers;
+        return identifiers is { Count: > 0 } ? identifiers[identifiers.Count - 1].Value : null;
+    }
+
+    internal static string? TypeText(DataTypeReference? type)
+    {
+        if (type is SqlDataTypeReference sql)
+        {
+            var name = sql.SqlDataTypeOption.ToString().ToLowerInvariant();
+            return sql.Parameters.Count == 0 ? name : name + "(" + string.Join(",", sql.Parameters.Select(p => p.Value)) + ")";
+        }
+
+        return type?.Name?.BaseIdentifier?.Value;
+    }
+
+    private static bool Same(string? a, string? b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+}

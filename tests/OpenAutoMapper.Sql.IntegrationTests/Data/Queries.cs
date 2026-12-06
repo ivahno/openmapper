@@ -1,0 +1,77 @@
+using System;
+using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
+using OpenAutoMapper.Sql.SqlServer;
+
+namespace OpenAutoMapper.Sql.IntegrationTests.Data;
+
+public sealed class ItemRow
+{
+    public int ItemId { get; set; }
+    public string Sku { get; set; } = "";
+    public string? Name { get; set; }
+    public decimal Price { get; set; }
+    public decimal? Weight { get; set; }
+    public DateTime CreatedAt { get; set; }
+    public DateOnly? ShippedOn { get; set; }
+    public DateTimeOffset? SyncedAt { get; set; }
+    public bool IsActive { get; set; }
+    public Guid? ExternalId { get; set; }
+    public byte[] RV { get; set; } = [];
+}
+
+public sealed record ItemInWarehouse(int ItemId, string Sku, string? WarehouseName);
+
+public sealed record ItemPlace(string Sku, string? WarehouseName, string RegionCode);
+
+public sealed record IdSku(int ItemId, string Sku);
+
+public sealed class MergeResult
+{
+    public string MergeAction { get; set; } = "";
+    public string ShipmentNo { get; set; } = "";
+}
+
+/// <summary>[Sql] methods whose bodies the merged SQL Server generator writes.</summary>
+public static partial class Queries
+{
+    [Sql("SELECT ItemId, Sku, Name, Price, Weight, CreatedAt, ShippedOn, SyncedAt, IsActive, ExternalId, RV FROM dbo.Item WHERE Sku = @sku;")]
+    public static partial Task<ItemRow?> ItemBySkuAsync(this ISqlSession session, string sku, CancellationToken cancellationToken);
+
+    [Sql("SELECT i.ItemId, i.Sku, w.[Display Name] AS WarehouseName FROM dbo.Item AS i LEFT JOIN dbo.Warehouse AS w ON w.WarehouseCode = i.WarehouseCode ORDER BY i.ItemId OFFSET @skip ROWS FETCH NEXT @take ROWS ONLY;")]
+    public static partial Task<IReadOnlyList<ItemInWarehouse>> ItemPageAsync(this ISqlSession session, int skip, int take, CancellationToken cancellationToken);
+
+    [Sql("SELECT Sku, [Warehouse Name] AS WarehouseName, [Region.Code] AS RegionCode FROM dbo.vw_ItemWithWarehouse WHERE Sku = @sku;")]
+    public static partial Task<ItemPlace?> ItemPlaceAsync(this ISqlSession session, string sku, CancellationToken cancellationToken);
+
+    [Sql("SELECT COUNT(*) FROM dbo.Item WHERE IsActive = @active;")]
+    public static partial Task<int> CountItemsAsync(this ISqlSession session, bool active, CancellationToken cancellationToken);
+
+    [Sql("SELECT ShippedOn FROM dbo.Item WHERE ItemId = @id;")]
+    public static partial Task<DateOnly?> ShippedOnAsync(this ISqlSession session, int id, CancellationToken cancellationToken);
+
+    [Sql("SELECT Sku FROM dbo.Item WHERE CreatedAt >= @since ORDER BY Sku;")]
+    public static partial Task<IReadOnlyList<string>> SkusSinceAsync(this ISqlSession session, DateTime since, CancellationToken cancellationToken);
+
+    [Sql("SET NOCOUNT ON; UPDATE dbo.Warehouse SET [Display Name] = [Display Name] WHERE WarehouseCode LIKE @prefix;")]
+    public static partial Task<int> TouchWarehousesAsync(this ISqlSession session, string prefix, CancellationToken cancellationToken);
+
+    [Sql("UPDATE dbo.Shipment SET Quantity = @quantity OUTPUT INSERTED.RV WHERE ShipmentNo = @no AND RV = @rv;")]
+    public static partial Task<byte[]?> SetQuantityAsync(this ISqlSession session, string no, int quantity, byte[] rv, CancellationToken cancellationToken);
+
+    [Sql("SELECT RV FROM dbo.Shipment WHERE ShipmentNo = @no;")]
+    public static partial Task<byte[]?> ShipmentVersionAsync(this ISqlSession session, string no, CancellationToken cancellationToken);
+
+    [Sql("EXEC dbo.ItemsByIds @ids;")]
+    public static partial Task<IReadOnlyList<IdSku>> ItemsByIdsAsync(this ISqlSession session, [SqlParam("dbo.IntList", IsTableType = true)] IEnumerable<int> ids, CancellationToken cancellationToken);
+
+    [Sql("IF EXISTS (SELECT 1 FROM dbo.Shipment WHERE ShipmentNo = @no) UPDATE dbo.Shipment SET Quantity = @quantity WHERE ShipmentNo = @no; ELSE INSERT INTO dbo.Shipment (ShipmentNo, ItemId, Quantity) VALUES (@no, @itemId, @quantity);")]
+    public static partial Task<int> UpsertShipmentAsync(this ISqlSession session, string no, int itemId, int quantity, CancellationToken cancellationToken);
+
+    [Sql("MERGE dbo.Shipment AS t USING (SELECT @no AS ShipmentNo) AS src ON t.ShipmentNo = src.ShipmentNo WHEN MATCHED THEN UPDATE SET Quantity = @quantity WHEN NOT MATCHED THEN INSERT (ShipmentNo, ItemId, Quantity) VALUES (@no, @itemId, @quantity) OUTPUT $action AS MergeAction, INSERTED.ShipmentNo;")]
+    public static partial Task<MergeResult?> MergeShipmentAsync(this ISqlSession session, string no, int itemId, int quantity, CancellationToken cancellationToken);
+
+    [Sql("INSERT INTO dbo.Item (Sku, WarehouseCode, Price, CreatedAt, IsActive) VALUES (@sku, @warehouseCode, @price, @createdAt, @isActive);")]
+    public static partial Task AddItemAsync(this SqlServerSession session, string sku, string warehouseCode, decimal price, DateTime createdAt, bool isActive, CancellationToken cancellationToken);
+}

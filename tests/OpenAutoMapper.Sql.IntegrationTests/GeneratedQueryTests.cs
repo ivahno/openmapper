@@ -1,0 +1,167 @@
+using System;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using FluentAssertions;
+using Microsoft.Data.SqlClient;
+using OpenAutoMapper.Sql.IntegrationTests.Data;
+using OpenAutoMapper.Sql.IntegrationTests.Fixture;
+using OpenAutoMapper.Sql.SqlServer;
+using Xunit;
+
+namespace OpenAutoMapper.Sql.IntegrationTests;
+
+/// <summary>Methods written by the merged SQL Server generator, against a real SQL Server (OM4).</summary>
+[Collection(SqlServerGroup.Name)]
+[Trait("Category", "SqlIntegration")]
+public sealed class GeneratedQueryTests(SqlServerFixture fixture)
+{
+    private static readonly CancellationToken _ct = CancellationToken.None;
+
+    [SqlFact]
+    public async Task A_row_maps_every_column_type_and_null()
+    {
+        await using var connection = await fixture.OpenAsync();
+        var session = new SqlServerSession(connection);
+
+        var kettle = await session.ItemBySkuAsync("SKU-0001", _ct);
+        var bare = await session.ItemBySkuAsync("SKU-0002", _ct);
+        var missing = await session.ItemBySkuAsync("SKU-9999", _ct);
+
+        kettle.Should().NotBeNull();
+        kettle!.Name.Should().Be("Kettle");
+        kettle.Price.Should().Be(24.50m);
+        kettle.Weight.Should().Be(1.250m);
+        kettle.CreatedAt.Should().Be(new DateTime(2026, 1, 2, 3, 4, 5).AddTicks(1234567));
+        kettle.ShippedOn.Should().Be(new DateOnly(2026, 1, 3));
+        kettle.SyncedAt.Should().Be(new DateTimeOffset(2026, 1, 2, 3, 4, 5, TimeSpan.FromHours(1)).AddTicks(1234567));
+        kettle.IsActive.Should().BeTrue();
+        kettle.ExternalId.Should().Be(Guid.Parse("a3f1c8de-0000-4000-8000-000000000001"));
+        kettle.RV.Should().HaveCount(8);
+        bare!.Name.Should().BeNull();
+        bare.Weight.Should().BeNull();
+        bare.ShippedOn.Should().BeNull();
+        missing.Should().BeNull();
+    }
+
+    [SqlFact]
+    public async Task Lists_page_through_an_outer_join_and_views_with_spaced_and_dotted_names()
+    {
+        await using var connection = await fixture.OpenAsync();
+        var session = new SqlServerSession(connection);
+
+        var page = await session.ItemPageAsync(0, 10, _ct);
+        var second = await session.ItemPageAsync(1, 1, _ct);
+        var place = await session.ItemPlaceAsync("SKU-0002", _ct);
+
+        page.Select(p => p.Sku).Should().Equal("SKU-0001", "SKU-0002");
+        page[0].WarehouseName.Should().Be("North hub");
+        second.Should().ContainSingle().Which.Sku.Should().Be("SKU-0002");
+        place.Should().Be(new ItemPlace("SKU-0002", "Süd – Lager", "SOU"));
+    }
+
+    [SqlFact]
+    public async Task Scalars_lists_of_scalars_and_row_counts()
+    {
+        await using var connection = await fixture.OpenAsync();
+        await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync();
+        var session = new SqlServerSession(connection, transaction);
+
+        (await session.CountItemsAsync(true, _ct)).Should().Be(1);
+        (await session.ShippedOnAsync(1, _ct)).Should().Be(new DateOnly(2026, 1, 3));
+        (await session.ShippedOnAsync(2, _ct)).Should().BeNull();
+        (await session.SkusSinceAsync(new DateTime(2026, 2, 1), _ct)).Should().Equal("SKU-0002");
+        (await session.TouchWarehousesAsync("WH-%", _ct)).Should().Be(2, "the row count survives SET NOCOUNT ON");
+
+        await transaction.RollbackAsync();
+    }
+
+    [SqlFact]
+    public async Task Compare_and_set_through_OUTPUT_returns_the_new_version_or_null()
+    {
+        await using var connection = await fixture.OpenAsync();
+        await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync();
+        var session = new SqlServerSession(connection, transaction);
+
+        var current = await session.ShipmentVersionAsync("SHP-2026-000001", _ct);
+        var fresh = await session.SetQuantityAsync("SHP-2026-000001", 5, current!, _ct);
+        var stale = await session.SetQuantityAsync("SHP-2026-000001", 6, current!, _ct);
+
+        fresh.Should().NotBeNull().And.HaveCount(8).And.NotEqual(current);
+        stale.Should().BeNull();
+        await transaction.RollbackAsync();
+    }
+
+    [SqlFact]
+    public async Task A_procedure_with_a_table_valued_parameter_maps_by_column_name()
+    {
+        await using var connection = await fixture.OpenAsync();
+        var session = new SqlServerSession(connection);
+
+        var some = await session.ItemsByIdsAsync([2, 1, 99], _ct);
+        var none = await session.ItemsByIdsAsync([], _ct);
+
+        some.OrderBy(r => r.ItemId).Should().Equal(new IdSku(1, "SKU-0001"), new IdSku(2, "SKU-0002"));
+        none.Should().BeEmpty();
+    }
+
+    [SqlFact]
+    public async Task Upsert_with_IF_ELSE_reports_the_rows_of_the_branch_that_ran()
+    {
+        await using var connection = await fixture.OpenAsync();
+        await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync();
+        var session = new SqlServerSession(connection, transaction);
+
+        var updated = await session.UpsertShipmentAsync("SHP-2026-000001", 1, 7, _ct);
+        var inserted = await session.UpsertShipmentAsync("SHP-2026-000002", 1, 2, _ct);
+
+        updated.Should().Be(1);
+        inserted.Should().Be(1);
+        await transaction.RollbackAsync();
+    }
+
+    [SqlFact]
+    public async Task Merge_outputs_its_action()
+    {
+        await using var connection = await fixture.OpenAsync();
+        await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync();
+        var session = new SqlServerSession(connection, transaction);
+
+        var update = await session.MergeShipmentAsync("SHP-2026-000001", 1, 4, _ct);
+        var insert = await session.MergeShipmentAsync("SHP-2026-000003", 2, 1, _ct);
+
+        update!.MergeAction.Should().Be("UPDATE");
+        insert!.MergeAction.Should().Be("INSERT");
+        insert.ShipmentNo.Should().Be("SHP-2026-000003");
+        await transaction.RollbackAsync();
+    }
+
+    [SqlFact]
+    public async Task An_over_long_value_neither_matches_its_truncated_prefix_nor_inserts_truncated()
+    {
+        await using var connection = await fixture.OpenAsync();
+        await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync();
+        var session = new SqlServerSession(connection, transaction);
+        const string Twenty = "SKU-TWENTY-CHARS-001";
+        await session.AddItemAsync(Twenty, "WH-NORTH", 1m, new DateTime(2026, 3, 1), true, _ct);
+
+        var exact = await session.ItemBySkuAsync(Twenty, _ct);
+        var longer = await session.ItemBySkuAsync(Twenty + "-EXTRA", _ct);
+        var insert = async () => await session.AddItemAsync(Twenty + "-EXTRA", "WH-NORTH", 1m, new DateTime(2026, 3, 1), true, _ct);
+
+        exact.Should().NotBeNull();
+        longer.Should().BeNull("SqlClient would send only the first 20 characters if the size were fixed at 20");
+        (await insert.Should().ThrowAsync<SqlException>()).Which.Number.Should().BeOneOf(2628, 8152);
+        await transaction.RollbackAsync();
+    }
+
+    [SqlFact]
+    public async Task Every_generated_query_is_in_the_assembly_registry()
+    {
+        await Task.CompletedTask;
+        var registry = typeof(Queries).Assembly.GetCustomAttributes(typeof(SqlQueryAttribute), false).Cast<SqlQueryAttribute>().ToList();
+
+        registry.Should().HaveCount(13);
+        registry.Should().Contain(q => q.Name == "OpenAutoMapper.Sql.IntegrationTests.Data.Queries.ItemBySkuAsync" && q.Parameters == "@sku varchar(20)");
+    }
+}

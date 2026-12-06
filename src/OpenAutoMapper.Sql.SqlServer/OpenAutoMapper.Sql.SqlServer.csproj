@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!-- SQL Server provider for OpenAutoMapper.Sql (ADR 0002): Microsoft.Data.SqlClient session, typed
-       parameters, table-valued parameters, row counts and transient-error rules. The build-time
-       generator for SQL Server (with the T-SQL parser merged in) is added to this package in OM4. -->
+       parameters, table-valued parameters, row counts and transient-error rules, plus the build-time
+       generator for [Sql] methods (with the T-SQL parser merged in, ADR 0001 D2). -->
   <PropertyGroup>
     <TargetFrameworks>net8.0;net10.0;net11.0</TargetFrameworks>
     <IsPackable>true</IsPackable>
@@ -16,5 +16,39 @@
     <ProjectReference Include="../OpenAutoMapper.Sql/OpenAutoMapper.Sql.csproj" />
     <!-- 7.1.x on net8.0, 8.x on net10.0/net11.0 (ADR 0001 D1; see Directory.Packages.props). -->
     <PackageReference Include="Microsoft.Data.SqlClient" />
+    <!-- Build order only: the generator is shipped (merged) as an analyzer of this package, below. It
+         is not an analyzer of this project, which has no [Sql] methods. -->
+    <ProjectReference Include="../OpenAutoMapper.Sql.SqlServer.Generator/OpenAutoMapper.Sql.SqlServer.Generator.csproj"
+                      ReferenceOutputAssembly="false"
+                      PrivateAssets="all" />
+  </ItemGroup>
+
+  <!--
+    Ship the generator in this package, as OpenAutoMapper does with its own: stage it into this
+    project's obj/ during this project's build, then pack a static item from that copy (the release
+    pipeline packs with no-build, and a cross-project bin/ path races under multi-TFM pack).
+    The staged file is the ILRepack output (merged/), which has ScriptDom internalized: the plain
+    generator assembly would load ScriptDom from the analyzer folder, where another analyzer's copy
+    of a different version may win (ADR 0001 D2).
+  -->
+  <PropertyGroup>
+    <_SqlGeneratorAssemblyPath>$(MSBuildThisFileDirectory)../OpenAutoMapper.Sql.SqlServer.Generator/bin/$(Configuration)/netstandard2.0/merged/OpenAutoMapper.Sql.SqlServer.Generator.dll</_SqlGeneratorAssemblyPath>
+    <_StagedSqlGeneratorDir>$(BaseIntermediateOutputPath)gen-analyzer</_StagedSqlGeneratorDir>
+    <_StagedSqlGeneratorPath>$(_StagedSqlGeneratorDir)/OpenAutoMapper.Sql.SqlServer.Generator.dll</_StagedSqlGeneratorPath>
+  </PropertyGroup>
+
+  <Target Name="StageSqlGeneratorAnalyzer" AfterTargets="Build">
+    <Error Condition="!Exists('$(_SqlGeneratorAssemblyPath)')"
+           Text="The merged SQL generator was not found at '$(_SqlGeneratorAssemblyPath)'; cannot bundle it into the package." />
+    <Copy SourceFiles="$(_SqlGeneratorAssemblyPath)"
+          DestinationFolder="$(_StagedSqlGeneratorDir)"
+          SkipUnchangedFiles="true" />
+  </Target>
+
+  <ItemGroup>
+    <None Include="$(_StagedSqlGeneratorPath)"
+          Pack="true"
+          PackagePath="analyzers/dotnet/cs"
+          Visible="false" />
   </ItemGroup>
 </Project>

@@ -31,7 +31,9 @@ for proj in \
   OpenAutoMapper.Abstractions \
   OpenAutoMapper.Core \
   OpenAutoMapper \
-  OpenAutoMapper.DependencyInjection; do
+  OpenAutoMapper.DependencyInjection \
+  OpenAutoMapper.Sql \
+  OpenAutoMapper.Sql.SqlServer; do
   echo "==> Packing $proj"
   if ! PACK_LOG="$(dotnet pack "$REPO_ROOT/src/$proj/$proj.csproj" "${PACK_OPTS[@]}" 2>&1)"; then
     echo "FAIL: dotnet pack failed for $proj"
@@ -50,7 +52,7 @@ VERSION="${PACK_VERSION:-$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' "$REPO_
 META_PKG="$OUT/OpenAutoMapper.$VERSION.nupkg"
 
 echo "==> Verifying packages ($VERSION)"
-for id in OpenAutoMapper.Abstractions OpenAutoMapper.Core OpenAutoMapper OpenAutoMapper.DependencyInjection; do
+for id in OpenAutoMapper.Abstractions OpenAutoMapper.Core OpenAutoMapper OpenAutoMapper.DependencyInjection OpenAutoMapper.Sql OpenAutoMapper.Sql.SqlServer; do
   if [ ! -f "$OUT/$id.$VERSION.nupkg" ]; then
     echo "FAIL: $id.$VERSION.nupkg was not produced in $OUT"
     ls -la "$OUT"
@@ -69,6 +71,35 @@ if ! grep -q "analyzers/dotnet/cs/OpenAutoMapper.Generator.dll" <<<"$META_LISTIN
   exit 1
 fi
 echo "    OK: source generator is bundled in OpenAutoMapper.$VERSION.nupkg"
+
+# The SQL Server package must carry the merged SQL generator (ScriptDom internalized, ADR 0001 D2)
+# and must not depend on the generator project or on ScriptDom.
+SQL_PKG="$OUT/OpenAutoMapper.Sql.SqlServer.$VERSION.nupkg"
+SQL_LISTING="$(unzip -l "$SQL_PKG")"
+SQL_ANALYZER="analyzers/dotnet/cs/OpenAutoMapper.Sql.SqlServer.Generator.dll"
+if ! grep -q "$SQL_ANALYZER" <<<"$SQL_LISTING"; then
+  echo "FAIL: $SQL_PKG does not contain $SQL_ANALYZER."
+  echo "$SQL_LISTING"
+  exit 1
+fi
+# The plain generator is ~100 KB; merged with ScriptDom it is several MB.
+SQL_ANALYZER_SIZE="$(awk -v f="$SQL_ANALYZER" '$4 == f { print $1 }' <<<"$SQL_LISTING")"
+if [ "${SQL_ANALYZER_SIZE:-0}" -lt 2000000 ]; then
+  echo "FAIL: $SQL_ANALYZER is ${SQL_ANALYZER_SIZE:-0} bytes; expected the ILRepack output with ScriptDom merged in."
+  exit 1
+fi
+SQL_NUSPEC="$(unzip -p "$SQL_PKG" OpenAutoMapper.Sql.SqlServer.nuspec)"
+if grep -qE 'id="(OpenAutoMapper\.Sql\.SqlServer\.Generator|Microsoft\.SqlServer\.TransactSql\.ScriptDom)"' <<<"$SQL_NUSPEC"; then
+  echo "FAIL: $SQL_PKG depends on the generator project or on ScriptDom:"
+  echo "$SQL_NUSPEC"
+  exit 1
+fi
+if ! grep -q 'id="OpenAutoMapper.Sql"' <<<"$SQL_NUSPEC"; then
+  echo "FAIL: $SQL_PKG does not depend on OpenAutoMapper.Sql:"
+  echo "$SQL_NUSPEC"
+  exit 1
+fi
+echo "    OK: merged SQL generator ($SQL_ANALYZER_SIZE bytes) is bundled in OpenAutoMapper.Sql.SqlServer.$VERSION.nupkg"
 
 if [ "${GENERATE_SBOM:-0}" = "1" ]; then
   echo "==> Generating SBOM"

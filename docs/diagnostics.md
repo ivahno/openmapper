@@ -289,6 +289,32 @@ CreateProjection<Product, ProductDto>()
 | OM1051 | Warning | ForCtorParam parameter not found |
 | OM1060 | Error | MapFrom source path not found |
 
+## SQL diagnostics (OMSQL)
+
+Reported by the SQL Server generator in `OpenAutoMapper.Sql.SqlServer` on `[Sql]` methods. All are errors and point at the `[Sql]` attribute. A method with an error still gets a body (it throws `InvalidOperationException`), so the build shows the OMSQL error rather than a missing-implementation error.
+
+| Code | Meaning | Usual fix |
+|---|---|---|
+| OMSQL001 | The SQL doesn't parse (T-SQL, SQL Server 2022 syntax). | Fix the SQL; the message gives the line and column. |
+| OMSQL002 | Unsupported method shape: not `partial`, a containing type that isn't partial or is generic, no `ISqlSession`/`SqlServerSession` first or `CancellationToken` last, `ref`/`out` parameters, an unsupported return type, or SQL that returns no rows behind a method that expects rows. | Declare `static partial Task<...> M(ISqlSession session, ..., CancellationToken ct)` in a partial type. |
+| OMSQL003 | The SQL uses a parameter the method doesn't declare. | Add the method parameter (names match without `@`, case-insensitively). |
+| OMSQL004 | A method parameter isn't used by the SQL. | Remove it or use it. |
+| OMSQL005 | A parameter's SQL type can't be inferred (it isn't compared with or assigned to a column, e.g. inside a function call or a procedure argument). | Add `[SqlParam("varchar(20)")]` (or `IsTableType = true` with the table type name). |
+| OMSQL006 | Unknown table, view, alias or column (not in the metadata). | Fix the name, or regenerate the metadata. |
+| OMSQL007 | An unqualified column exists in more than one table of the query. | Qualify it with the table alias. |
+| OMSQL008 | `SELECT *`. | List the columns. |
+| OMSQL009 | A result expression has no name. | Add `AS Name`. |
+| OMSQL010 | A result column has no member in the result type. | Add the member, or drop the column. |
+| OMSQL011 | A member of the result type has no result column. | Select it, or mark the member `[SqlIgnore]`. |
+| OMSQL012 | A column (or parameter) type doesn't fit the member (or method parameter), or a nullable column maps to a non-nullable member. | Change the member type or the SQL (`CAST`, `ISNULL`). |
+| OMSQL013 | A method returning one row (or a reference-type scalar) isn't nullable, but returns null when no row matches. | Declare `Task<T?>`. |
+| OMSQL014 | The SQL returns more than one result set. | Split it into several methods. |
+| OMSQL015 | Unsupported parameter type (e.g. a table-valued parameter of strings). | Use a supported type, or `IEnumerable<SqlDataRecord>`. |
+| OMSQL016 | Unknown SQL Server type name in metadata or `[SqlParam]`. | Fix the type name. |
+| OMSQL017 | A parameter meets columns of different types. | Choose one with `[SqlParam("...")]`. |
+| OMSQL018 | The generator failed on this method (a generator bug). | Please report it with the SQL. |
+| OMSQL019 | Two result columns have the same name. | Give each a distinct alias. |
+
 ## Suppressing Diagnostics
 
 If you need to suppress a diagnostic (not recommended in most cases), you can use the standard C# `#pragma` directive:

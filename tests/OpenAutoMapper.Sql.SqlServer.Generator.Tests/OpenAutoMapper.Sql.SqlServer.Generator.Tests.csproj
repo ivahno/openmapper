@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Runs the SQL Server generator in-process (unmerged; ScriptDom referenced normally) and compiles
+       its output against the real OpenAutoMapper.Sql/.SqlServer and SqlClient assemblies. -->
+  <PropertyGroup>
+    <TargetFrameworks>net8.0;net10.0;net11.0</TargetFrameworks>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+    <PackageReference Include="coverlet.collector" />
+    <PackageReference Include="FluentAssertions" />
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
+    <PackageReference Include="Microsoft.SqlServer.TransactSql.ScriptDom" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../src/OpenAutoMapper.Sql.SqlServer.Generator/OpenAutoMapper.Sql.SqlServer.Generator.csproj"
+                      OutputItemType="None"
+                      ReferenceOutputAssembly="true" />
+    <ProjectReference Include="../../src/OpenAutoMapper.Sql.SqlServer/OpenAutoMapper.Sql.SqlServer.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <AssemblyMetadata Include="MergedGenerator"
+                      Value="$(MSBuildThisFileDirectory)../../src/OpenAutoMapper.Sql.SqlServer.Generator/bin/$(Configuration)/netstandard2.0/merged/OpenAutoMapper.Sql.SqlServer.Generator.dll" />
+  </ItemGroup>
+</Project>

@@ -68,6 +68,22 @@ public class SqlServerParametersTests
         SqlServerParameters.Structured("@ids", "dbo.IntList", SqlServerTvp.Ints([])).Value.Should().BeNull();
     }
 
+    [Fact]
+    public void An_over_long_value_widens_the_size_instead_of_being_truncated()
+    {
+        var longer = new string('x', 25);
+
+        SqlServerParameters.VarChar("@s", "short", 20).Size.Should().Be(20);
+        SqlServerParameters.VarChar("@s", null, 20).Size.Should().Be(20);
+        SqlServerParameters.VarChar("@s", longer, 20).Size.Should().Be(-1);
+        SqlServerParameters.NVarChar("@s", longer, 20).Size.Should().Be(-1);
+        SqlServerParameters.Char("@s", longer, 20).Size.Should().Be(8000);
+        SqlServerParameters.NChar("@s", longer, 20).Size.Should().Be(4000);
+        SqlServerParameters.VarBinary("@b", new byte[9], 8).Size.Should().Be(-1);
+        SqlServerParameters.FromStoreType("@s", "varchar(20)", longer).Size.Should().Be(-1);
+        SqlServerParameters.SizeFor(longer, 25, -1).Should().Be(25);
+    }
+
     private static void Check(SqlParameter p, SqlDbType type, int size, object value)
     {
         p.SqlDbType.Should().Be(type);

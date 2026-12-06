@@ -81,6 +81,17 @@ public static class SqlServerParameters
     }
 
     /// <summary>
+    /// The size to give a string parameter declared as <paramref name="size"/>. SqlClient silently
+    /// truncates a longer value, so that a 25-character value would match a varchar(20) key on its first
+    /// 20 characters; a longer value gets <paramref name="widened"/> instead (-1 for max), so it fails to
+    /// match or fails to insert. Only over-long values pay the extra plan.
+    /// </summary>
+    public static int SizeFor(string? value, int size, int widened) => value is not null && value.Length > size ? widened : size;
+
+    /// <summary>The binary counterpart of <see cref="SizeFor(string?, int, int)"/>.</summary>
+    public static int SizeFor(byte[]? value, int size, int widened) => value is not null && value.Length > size ? widened : size;
+
+    /// <summary>
     /// A parameter typed from a SQL Server type name ("varchar(20)", "decimal(9,2)", "datetime2(3)"),
     /// for SQL built at runtime from metadata. Generated code calls the typed factories directly.
     /// </summary>
@@ -104,7 +115,22 @@ public static class SqlServerParameters
     private static SqlParameter Create(string name, SqlDbType type, object? value, int size = 0)
     {
         var parameter = new SqlParameter(name, type) { Value = value ?? DBNull.Value };
-        if (size != 0)
+        if (size > 0)
+        {
+            var widened = type switch
+            {
+                SqlDbType.Char or SqlDbType.Binary => 8000,
+                SqlDbType.NChar => 4000,
+                _ => -1,
+            };
+            parameter.Size = value switch
+            {
+                string text => SizeFor(text, size, widened),
+                byte[] bytes => SizeFor(bytes, size, widened),
+                _ => size,
+            };
+        }
+        else if (size != 0)
         {
             parameter.Size = size;
         }

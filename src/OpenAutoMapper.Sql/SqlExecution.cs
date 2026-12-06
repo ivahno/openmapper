@@ -42,6 +42,52 @@ public static class SqlExecution
         }
     }
 
+    /// <summary>
+    /// The first row, or default when there is none, read by a generated reader that receives the
+    /// positions of <paramref name="columns"/> (resolved once, see <see cref="SqlShape.ResolveOrdinals"/>).
+    /// </summary>
+    public static async Task<T?> QueryFirstOrDefaultAsync<T>(DbCommand command, IReadOnlyList<string> columns, string query, Func<DbDataReader, int[], T> read, CancellationToken cancellationToken)
+    {
+        using (command)
+        {
+            using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                return default;
+            }
+
+            var ordinals = SqlShape.ResolveOrdinals(reader, columns, query);
+            return read(reader, ordinals);
+        }
+    }
+
+    /// <summary>All rows, read by a generated reader that receives the column positions (resolved once).</summary>
+    public static async Task<IReadOnlyList<T>> QueryListAsync<T>(DbCommand command, IReadOnlyList<string> columns, string query, Func<DbDataReader, int[], T> read, CancellationToken cancellationToken)
+    {
+        using (command)
+        {
+            using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            var rows = new List<T>();
+            int[]? ordinals = null;
+            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                ordinals ??= SqlShape.ResolveOrdinals(reader, columns, query);
+                rows.Add(read(reader, ordinals));
+            }
+
+            return rows;
+        }
+    }
+
+    /// <summary>Runs the command for its effect only.</summary>
+    public static async Task ExecuteAsync(DbCommand command, CancellationToken cancellationToken)
+    {
+        using (command)
+        {
+            await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }
+    }
+
     /// <summary>The first column of the first row; default for no row or DBNull.</summary>
     public static async Task<T?> ScalarAsync<T>(DbCommand command, CancellationToken cancellationToken)
     {
