@@ -209,10 +209,12 @@ internal static class MapperImplEmitter
                 continue;
 
             var methodName = MappingCodeEmitter.GetMapMethodName(pair);
+            sb.OpenBrace(); // own scope: one source type can map to several destinations
             sb.AppendLine($"if (source is {pair.SourceFullName} src_{SanitizeName(pair.SourceName)} && typeof(TDestination) == typeof({pair.DestFullName}))");
             sb.Indent();
             sb.AppendLine($"return (TDestination)(object)src_{SanitizeName(pair.SourceName)}.{methodName}();");
             sb.Unindent();
+            sb.CloseBrace();
         }
 
         EmitCollectionRootBranches(sb, typePairs);
@@ -243,10 +245,12 @@ internal static class MapperImplEmitter
                 continue;
 
             var methodName = MappingCodeEmitter.GetMapMethodName(pair);
+            sb.OpenBrace(); // own scope: one source type can map to several destinations
             sb.AppendLine($"if (source is {pair.SourceFullName} src_{SanitizeName(pair.SourceName)} && typeof(TDestination) == typeof({pair.DestFullName}))");
             sb.Indent();
             sb.AppendLine($"return (TDestination)(object)src_{SanitizeName(pair.SourceName)}.{methodName}();");
             sb.Unindent();
+            sb.CloseBrace();
         }
 
         EmitCollectionRootBranches(sb, typePairs);
@@ -279,6 +283,7 @@ internal static class MapperImplEmitter
         {
             if (pair.MappingName is not null)
                 continue;
+            sb.OpenBrace(); // own scope: one source type can map to several destinations
             sb.AppendLine($"if (source is {pair.SourceFullName} src_{SanitizeName(pair.SourceName)} && destination is {pair.DestFullName} dest_{SanitizeName(pair.DestName)})");
             sb.OpenBrace();
 
@@ -298,6 +303,7 @@ internal static class MapperImplEmitter
             }
 
             sb.AppendLine($"return (TDestination)(object){dstVar};");
+            sb.CloseBrace();
             sb.CloseBrace();
         }
 
@@ -327,10 +333,12 @@ internal static class MapperImplEmitter
                 continue;
 
             var methodName = MappingCodeEmitter.GetMapMethodName(pair);
+            sb.OpenBrace(); // own scope: one source type can map to several destinations
             sb.AppendLine($"if (source is {pair.SourceFullName} src_{SanitizeName(pair.SourceName)} && destinationType == typeof({pair.DestFullName}))");
             sb.Indent();
             sb.AppendLine($"return src_{SanitizeName(pair.SourceName)}.{methodName}();");
             sb.Unindent();
+            sb.CloseBrace();
         }
 
         sb.AppendLine();
@@ -361,6 +369,7 @@ internal static class MapperImplEmitter
         {
             if (pair.MappingName is not null)
                 continue;
+            sb.OpenBrace(); // own scope: one source type can map to several destinations
             sb.AppendLine($"if (source is {pair.SourceFullName} src_{SanitizeName(pair.SourceName)} && destination is {pair.DestFullName} dest_{SanitizeName(pair.DestName)})");
             sb.OpenBrace();
 
@@ -380,6 +389,7 @@ internal static class MapperImplEmitter
             }
 
             sb.AppendLine($"return {dstVar};");
+            sb.CloseBrace();
             sb.CloseBrace();
         }
 
@@ -411,10 +421,12 @@ internal static class MapperImplEmitter
             hasNamedMappings = true;
 
             var methodName = MappingCodeEmitter.GetMapMethodName(pair);
+            sb.OpenBrace(); // own scope: one source type can map to several destinations
             sb.AppendLine($"if (source is {pair.SourceFullName} src_{SanitizeName(pair.SourceName)}_{SanitizeName(pair.MappingName)} && typeof(TDestination) == typeof({pair.DestFullName}) && string.Equals(mappingName, \"{pair.MappingName}\", global::System.StringComparison.Ordinal))");
             sb.Indent();
             sb.AppendLine($"return (TDestination)(object)src_{SanitizeName(pair.SourceName)}_{SanitizeName(pair.MappingName)}.{methodName}();");
             sb.Unindent();
+            sb.CloseBrace();
         }
 
         if (!hasNamedMappings)
@@ -708,9 +720,10 @@ internal static class MapperImplEmitter
 
             var src = pair.SourceFullName;
             var dst = pair.DestFullName;
-            var items = "items_" + SanitizeName(pair.SourceName) + "_" + SanitizeName(GetSimpleName(dst));
+            var items = "items_" + SanitizeName(pair.SourceName);
             const string Generic = "global::System.Collections.Generic.";
 
+            sb.OpenBrace(); // own scope for the pattern variable
             sb.AppendLine($"if (source is {Generic}IEnumerable<{src}> {items})");
             sb.OpenBrace();
             sb.AppendLine($"if (typeof(TDestination) == typeof({Generic}List<{dst}>)");
@@ -728,6 +741,7 @@ internal static class MapperImplEmitter
             sb.Indent();
             sb.AppendLine($"return (TDestination)(object)MapAll<{src}, {dst}>({items}).ToArray();");
             sb.Unindent();
+            sb.CloseBrace();
             sb.CloseBrace();
         }
     }
