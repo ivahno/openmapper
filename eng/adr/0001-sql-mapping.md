@@ -33,6 +33,7 @@ with a fresh value (one row) and a stale value (no row, no exception), and `sp_d
 | net11.0 | osx-arm64 (native) | 8.0.0 | PASS (10/10) |
 | net11.0 | linux-arm64 (native, in container) | 8.0.0 | PASS (10/10) |
 | net11.0 | linux-x64 (amd64 container under emulation) | 8.0.0 | PASS (10/10) |
+| net10.0 | osx-arm64 | 8.0.0 | PASS (10/10) |
 | net8.0 | osx-arm64 | 7.1.2 | PASS (10/10) |
 | net8.0 | osx-arm64 | 8.0.0 | **FAIL**: `PlatformNotSupportedException` at runtime (8.0.0 has no net8.0 build; the netstandard2.0 build is a stub) |
 | net11.0 | win-x64 | — | **Not run** (no Windows host); to be covered in CI |
@@ -54,10 +55,10 @@ A netstandard2.0 incremental generator bundling `Microsoft.SqlServer.TransactSql
 - `TSql160Parser` parsed `[Sql]` literals in `dotnet build`; a syntax error became a build error at the attribute.
 - Parameters bound to columns through aliases and a `JOIN` (`@code → varchar(20)`, `@name → nvarchar(50)`,
   `@since → datetime2(7)`); a parameter compared with an unknown column became a build error.
-- **No isolation between analyzers.** With a second analyzer bundling ScriptDom 161.9142.1 (assembly version
-  16.1.0.0) in the same consumer, both analyzers ran against 18.0.0.0, also in a fresh compiler process
-  (`UseSharedCompilation=false`). The .NET compiler host unifies same-named analyzer dependencies to the highest
-  version.
+- **No isolation between analyzers: the highest version wins.** Two analyzers in one consumer, one bundling
+  ScriptDom 180.154.0 (assembly version 18.0.0.0) and the other 161.9142.1 (16.1.0.0), each reported the version
+  it actually loaded, in a fresh compiler process (`UseSharedCompilation=false`). In both arrangements (either
+  analyzer bundling the newer build) both got 18.0.0.0. A generator compiled against 16.1 ran correctly on 18.0.
 - **Not verified:** Visual Studio's .NET Framework analyzer host.
 
 ### F3 — Metadata as C#, keyed by table
@@ -91,13 +92,18 @@ bumping to 16.3.0. New dependencies (SqlClient, ScriptDom, Testcontainers) widen
 
 - **D1 — SqlClient by target framework.** `OpenAutoMapper.Sql` references `Microsoft.Data.SqlClient` 7.1.x for
   `net8.0` and 8.0.x for `net10.0`/`net11.0` (conditional package references). Docs state the net8 ceiling (a net8
-  app that takes SqlClient 8.x fails at runtime). An analyzer diagnostic reports `InvariantGlobalization=true` in a
-  project that uses `OpenAutoMapper.Sql` (read through `CompilerVisibleProperty`).
-- **D2 — ScriptDom packaging: internalize.** Merge ScriptDom into the Sql generator assembly with its types
-  internalized (e.g. ILRepack at build time), so no same-named DLL meets another analyzer's copy (F2). Fallback if
-  merging proves brittle: ship ScriptDom as a separate DLL, compile against the oldest supported ScriptDom API,
-  and test against the newest. The release and smoke guards assert the generator package's analyzer contents
-  either way. Visual Studio's host is checked manually before 1.1.
+  app that takes SqlClient 8.x fails at runtime). Invariant globalization is detected at runtime: the
+  session throws a clear exception on first use when invariant mode is on, which needs no build files in the
+  package. An optional build-time diagnostic would need a `buildTransitive` props file declaring
+  `CompilerVisibleProperty`; that is the maintainer's call (it is MSBuild wiring, not validation input).
+- **D2 — ScriptDom packaging (provisional).** Measured baseline: ScriptDom as a separate DLL next to the
+  generator works and is unified upward with other analyzers' copies (F2). Recommended, but **not yet
+  prototyped**: merge ScriptDom into the Sql generator assembly with its types internalized (e.g. ILRepack), so no
+  same-named DLL meets another analyzer's copy in either direction. OM4 prototypes the merge first (parse,
+  diagnostics and incrementality tests must still pass) and keeps the baseline if the merge proves brittle; with
+  the baseline, the generator compiles against the oldest supported ScriptDom API and is tested against the
+  newest. Release and smoke guards assert the generator package's analyzer contents either way. Visual Studio's
+  host is checked manually before 1.1.
 - **D3 — Metadata shape.** Assembly-level attributes in a generated C# file per table: `[assembly: SqlTable(schema,
   name)]`, `[assembly: SqlColumn(...)]` for every column (store type, length, unicode, precision/scale, nullability,
   key, identity, rowversion, original name), and `[assembly: SqlMetadata]`. `oam sql scaffold` writes them, either
@@ -125,6 +131,7 @@ bumping to 16.3.0. New dependencies (SqlClient, ScriptDom, Testcontainers) widen
 ## Consequences
 
 - Consumers must disable invariant globalization and, on net8, stay on SqlClient 7.1.x.
+- D2 stays provisional until the OM4 merge prototype passes.
 - The Sql generator carries a ~7 MB parser (internalized or bundled).
 - Still to verify before 1.1: F1 on win-x64 (CI), natively on linux-x64 in CI (OM1b/OM6), and F2 under Visual
   Studio.
