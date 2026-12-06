@@ -31,6 +31,8 @@ public sealed record PricedItem(int ItemId, decimal Price, string? Description);
 
 public sealed record SkuTotal(string Sku, decimal Total);
 
+public sealed record DoubledShipment(string ShipmentNo, int Doubled);
+
 public sealed class MergeResult
 {
     public string MergeAction { get; set; } = "";
@@ -104,6 +106,18 @@ public static partial class Queries
 
     [Sql("SELECT ItemId, Price, Description FROM dbo.Item WHERE Description = @description;")]
     public static partial Task<IReadOnlyList<PricedItem>> ItemsByDescriptionAsync(this ISqlSession session, string? description, CancellationToken cancellationToken);
+
+    // The parameter is used twice: SQL Server can't infer its type, so only the metadata check covers it.
+    [Sql("SELECT ItemId, Price, Description FROM dbo.Item WHERE (@description IS NULL OR Description = @description);")]
+    public static partial Task<IReadOnlyList<PricedItem>> ItemsByOptionalDescriptionAsync(this ISqlSession session, string? description, CancellationToken cancellationToken);
+
+    // A CAST has a known type but not a known nullability.
+    [Sql("SELECT ShipmentNo, CAST(Quantity * 2 AS int) AS Doubled FROM dbo.Shipment;")]
+    public static partial Task<IReadOnlyList<DoubledShipment>> DoubledShipmentsAsync(this ISqlSession session, CancellationToken cancellationToken);
+
+    // A list of scalars from a procedure: read by position.
+    [Sql("EXEC dbo.ItemsByIds @ids;")]
+    public static partial Task<IReadOnlyList<int>> ItemIdsByIdsAsync(this ISqlSession session, [SqlParam("dbo.IntList", IsTableType = true)] IEnumerable<int> ids, CancellationToken cancellationToken);
 
     // Uses a temp table: SQL Server can't describe it without running it.
     [Sql("EXEC dbo.ItemTotalsWithTemp;")]

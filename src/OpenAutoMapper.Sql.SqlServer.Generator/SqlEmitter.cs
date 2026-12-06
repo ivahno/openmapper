@@ -29,7 +29,7 @@ internal static class SqlEmitter
             // ADR 0001 D5: always a body, so the build shows OMSQL002 and not CS8795 as well. It throws.
             if (method.CanStub)
             {
-                context.AddSource(method.HintName, Render(method, true, method.Sql, new List<string>(), new List<(string, string, bool)>(), new List<string>(), new List<(string, string, string)>(), null, method.ReturnKind));
+                context.AddSource(method.HintName, Render(method, true, method.Sql, new List<string>(), new List<(string, string, bool, bool)>(), new List<string>(), new List<(string, string, string, string)>(), null, method.ReturnKind));
             }
 
             return;
@@ -50,7 +50,7 @@ internal static class SqlEmitter
             // A generator bug must not take down every other method: report it, keep this one compiling.
             diagnostics.Clear();
             Report(SqlDiagnostics.GeneratorFailure, method.QueryName, exception.GetType().Name + ": " + exception.Message);
-            source = Render(method, true, method.Sql, new List<string>(), new List<(string, string, bool)>(), new List<string>(), new List<(string, string, string)>(), null, method.ReturnKind);
+            source = Render(method, true, method.Sql, new List<string>(), new List<(string, string, bool, bool)>(), new List<string>(), new List<(string, string, string, string)>(), null, method.ReturnKind);
         }
 
         foreach (var diagnostic in diagnostics)
@@ -79,14 +79,14 @@ internal static class SqlEmitter
         }
 
         var parameterCode = new List<string>();
-        var registryParameters = new List<(string Name, string Type, bool IsTable)>();
+        var registryParameters = new List<(string Name, string Type, bool IsTable, bool IsExplicit)>();
         if (bind.ParseError is null)
         {
             BindParameters(method, bind, Report, parameterCode, registryParameters);
         }
 
         var columns = new List<string>();
-        var registryColumns = new List<(string Name, string Type, string Target)>();
+        var registryColumns = new List<(string Name, string Type, string Target, string Nullability)>();
         string? reader = null;
         var mode = method.ReturnKind;
         if (bind.ParseError is null && mode is not ReturnKind.Execute and not ReturnKind.None)
@@ -102,7 +102,7 @@ internal static class SqlEmitter
         return Render(method, diagnostics.Count > 0, bind.RewrittenSql ?? method.Sql, parameterCode, registryParameters, columns, registryColumns, reader, mode);
     }
 
-    private static void BindParameters(MethodModel method, BoundSql bind, Action<DiagnosticDescriptor, string[]> report, List<string> code, List<(string Name, string Type, bool IsTable)> registry)
+    private static void BindParameters(MethodModel method, BoundSql bind, Action<DiagnosticDescriptor, string[]> report, List<string> code, List<(string Name, string Type, bool IsTable, bool IsExplicit)> registry)
     {
         var declared = new HashSet<string>(method.Parameters.Items.Select(p => "@" + p.Name), StringComparer.OrdinalIgnoreCase);
         foreach (var sqlParameter in bind.Parameters)
@@ -146,7 +146,7 @@ internal static class SqlEmitter
                 }
 
                 code.Add($"__command.Parameters.Add(global::OpenAutoMapper.Sql.SqlServer.SqlServerParameters.Structured(\"{sqlName}\", \"{Escape(parameter.SqlParamStoreType)}\", {rows}));");
-                registry.Add((sqlName, parameter.SqlParamStoreType, true));
+                registry.Add((sqlName, parameter.SqlParamStoreType, true, true));
                 continue;
             }
 
@@ -217,11 +217,11 @@ internal static class SqlEmitter
             }
 
             code.Add($"__command.Parameters.Add(new {SqlParameter}(\"{sqlName}\", {SqlDbType}.{store.SqlDbType}) {{ {settings}Value = {value} }});");
-            registry.Add((sqlName, storeText, false));
+            registry.Add((sqlName, storeText, false, parameter.SqlParamStoreType is not null));
         }
     }
 
-    private static string? BuildReader(MethodModel method, BoundSql bind, Action<DiagnosticDescriptor, string[]> report, List<string> columns, List<(string Name, string Type, string Target)> registry, ref ReturnKind mode)
+    private static string? BuildReader(MethodModel method, BoundSql bind, Action<DiagnosticDescriptor, string[]> report, List<string> columns, List<(string Name, string Type, string Target, string Nullability)> registry, ref ReturnKind mode)
     {
         var element = method.Element;
         if (element is null)
@@ -259,11 +259,11 @@ internal static class SqlEmitter
                 }
 
                 CheckColumn(method, bind.Columns[0], element.ScalarKind, element.TypeName, element.ScalarNullable, true, null, "result", report);
-                registry.Add((bind.Columns[0].Name, bind.Columns[0].StoreType ?? "", Target(element.ScalarKind, element.ScalarNullable)));
+                registry.Add((bind.Columns[0].Name, bind.Columns[0].StoreType ?? "", Target(element.ScalarKind, element.ScalarNullable), Nullability(bind.Columns[0].Nullable)));
             }
             else
             {
-                registry.Add(("", "", Target(element.ScalarKind, element.ScalarNullable)));
+                registry.Add(("", "", Target(element.ScalarKind, element.ScalarNullable), ""));
             }
 
             // Scalars read the first column by position through the same typed reads as rows (a plain
@@ -300,7 +300,7 @@ internal static class SqlEmitter
                 CheckColumn(method, column, member.Kind, member.TypeName, member.IsNullable, member.NullableKnown, null, member.Name, report);
                 bindings.Add((member, columns.Count));
                 columns.Add(column.Name);
-                registry.Add((column.Name, column.StoreType ?? "", Target(member.Kind, member.IsNullable)));
+                registry.Add((column.Name, column.StoreType ?? "", Target(member.Kind, member.IsNullable), Nullability(column.Nullable)));
             }
 
             // With '*' or an unnamed expression the full column list isn't known; those are reported already.
@@ -327,7 +327,7 @@ internal static class SqlEmitter
 
                 bindings.Add((member, columns.Count));
                 columns.Add(member.Name);
-                registry.Add((member.Name, "", Target(member.Kind, member.IsNullable)));
+                registry.Add((member.Name, "", Target(member.Kind, member.IsNullable), ""));
             }
         }
 
@@ -410,9 +410,16 @@ internal static class SqlEmitter
     // '\n' on every OS, so generated code (and its snapshots) is the same everywhere.
     private static void Line(StringBuilder sb, string text) => sb.Append(text).Append('\n');
 
+    private static string Nullability(bool? nullable) => nullable switch
+    {
+        true => "null",
+        false => "not null",
+        _ => "",
+    };
+
     private static string Target(ClrKind kind, bool nullable) => kind + (nullable ? "?" : "");
 
-    private static string Render(MethodModel method, bool stub, string sql, List<string> parameters, List<(string Name, string Type, bool IsTable)> registryParameters, List<string> columns, List<(string Name, string Type, string Target)> registryColumns, string? reader, ReturnKind mode)
+    private static string Render(MethodModel method, bool stub, string sql, List<string> parameters, List<(string Name, string Type, bool IsTable, bool IsExplicit)> registryParameters, List<string> columns, List<(string Name, string Type, string Target, string Nullability)> registryColumns, string? reader, ReturnKind mode)
     {
         var sb = new StringBuilder();
         Line(sb, "// <auto-generated/>");
@@ -435,9 +442,11 @@ internal static class SqlEmitter
                 .Append(", ParameterNames = ").Append(StringArray(registryParameters.Select(p => p.Name)))
                 .Append(", ParameterTypes = ").Append(StringArray(registryParameters.Select(p => p.Type)))
                 .Append(", ParameterIsTable = new bool[] { ").Append(string.Join(", ", registryParameters.Select(p => p.IsTable ? "true" : "false"))).Append(" }")
+                .Append(", ParameterIsExplicit = new bool[] { ").Append(string.Join(", ", registryParameters.Select(p => p.IsExplicit ? "true" : "false"))).Append(" }")
                 .Append(", ColumnNames = ").Append(StringArray(registryColumns.Select(c => c.Name)))
                 .Append(", ColumnTypes = ").Append(StringArray(registryColumns.Select(c => c.Type)))
                 .Append(", ColumnTargets = ").Append(StringArray(registryColumns.Select(c => c.Target)))
+                .Append(", ColumnNullability = ").Append(StringArray(registryColumns.Select(c => c.Nullability)))
                 .Append(")]\n");
         }
 

@@ -125,7 +125,7 @@ public sealed class GeneratedCodeTests
     {
         var source = Generated("BySkuAsync");
 
-        source.Should().Contain("[assembly: global::OpenAutoMapper.Sql.SqlQueryAttribute(@\"Shop.Data.ItemQueries.BySkuAsync\", @\"SELECT ItemId, Sku, Name, Price, ShippedOn, IsActive FROM dbo.Item WHERE Sku = @sku;\", Returns = \"row\", ParameterNames = new string[] { @\"@sku\" }, ParameterTypes = new string[] { @\"varchar(20)\" }, ParameterIsTable = new bool[] { false }, ColumnNames = new string[] { @\"ItemId\", @\"Sku\", @\"Name\", @\"Price\", @\"ShippedOn\", @\"IsActive\" }, ColumnTypes = new string[] { @\"int\", @\"varchar(20)\", @\"nvarchar(200)\", @\"decimal(12,2)\", @\"date\", @\"bit\" }, ColumnTargets = new string[] { @\"Int32\", @\"String\", @\"String?\", @\"Decimal\", @\"DateOnly?\", @\"Boolean\" })]");
+        source.Should().Contain("[assembly: global::OpenAutoMapper.Sql.SqlQueryAttribute(@\"Shop.Data.ItemQueries.BySkuAsync\", @\"SELECT ItemId, Sku, Name, Price, ShippedOn, IsActive FROM dbo.Item WHERE Sku = @sku;\", Returns = \"row\", ParameterNames = new string[] { @\"@sku\" }, ParameterTypes = new string[] { @\"varchar(20)\" }, ParameterIsTable = new bool[] { false }, ParameterIsExplicit = new bool[] { false }, ColumnNames = new string[] { @\"ItemId\", @\"Sku\", @\"Name\", @\"Price\", @\"ShippedOn\", @\"IsActive\" }, ColumnTypes = new string[] { @\"int\", @\"varchar(20)\", @\"nvarchar(200)\", @\"decimal(12,2)\", @\"date\", @\"bit\" }, ColumnTargets = new string[] { @\"Int32\", @\"String\", @\"String?\", @\"Decimal\", @\"DateOnly?\", @\"Boolean\" }, ColumnNullability = new string[] { @\"not null\", @\"not null\", @\"null\", @\"not null\", @\"null\", @\"not null\" })]");
     }
 
     [Fact]

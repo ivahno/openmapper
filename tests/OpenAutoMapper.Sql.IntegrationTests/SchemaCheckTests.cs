@@ -25,6 +25,77 @@ public sealed class SchemaCheckTests(SqlServerFixture fixture, ITestOutputHelper
 
     public static IEnumerable<object[]> QueryNames => QueryRegistry.Names(_assembly).Select(n => new object[] { n });
 
+    public static IEnumerable<object[]> TableNames => MetadataRegistry.Names(_assembly).Select(n => new object[] { n });
+
+    [SqlTheory]
+    [MemberData(nameof(TableNames))]
+    public async Task Every_table_in_the_metadata_matches_the_fixture(string name)
+    {
+        await using var connection = await fixture.OpenAsync();
+        var verifier = new SchemaVerifier(new SqlServerSchemaDescriber(new SqlServerSession(connection)));
+
+        var report = await verifier.VerifyAsync(MetadataRegistry.Get(_assembly, name), _ct);
+
+        output.WriteLine(report.ToString());
+        report.ThrowIfFailed();
+        report.Findings.Should().BeEmpty();
+    }
+
+    [SqlFact]
+    public async Task Metadata_drift_behind_an_OUTPUT_table_variable_is_caught_by_the_metadata_check()
+    {
+        // The rewritten batch declares its own table variable, so describing the query can't see the change.
+        await using var connection = await fixture.OpenAsync();
+        await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync();
+        var session = new SqlServerSession(connection, transaction);
+        await Execute(session, "ALTER TABLE dbo.Label ALTER COLUMN Text varchar(80) COLLATE Cyrillic_General_CI_AS NULL;");
+        var verifier = new SchemaVerifier(new SqlServerSchemaDescriber(session));
+
+        var table = await verifier.VerifyAsync(MetadataRegistry.Get(_assembly, "dbo.Label"), _ct);
+
+        output.WriteLine(table.ToString());
+        table.Outcome.Should().Be(QueryOutcome.Failed);
+        table.Errors.Select(e => e.Message).Should().Contain(m => m.Contains("Column 'Text' is varchar(80) in the database but varchar(40) in the metadata", StringComparison.Ordinal));
+        table.Errors.Select(e => e.Message).Should().Contain(m => m.Contains("Column 'Text' can be NULL in the database but not in the metadata", StringComparison.Ordinal));
+        await transaction.RollbackAsync();
+    }
+
+    [SqlFact]
+    public async Task A_parameter_used_twice_is_covered_by_the_metadata_check()
+    {
+        await using var connection = await fixture.OpenAsync();
+        await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync();
+        var session = new SqlServerSession(connection, transaction);
+        await Execute(session, "ALTER TABLE dbo.Item ALTER COLUMN Description nvarchar(500) NULL;");
+        var verifier = new SchemaVerifier(new SqlServerSchemaDescriber(session));
+
+        var query = await verifier.VerifyAsync(QueryRegistry.Get(_assembly, Name(nameof(Queries.ItemsByOptionalDescriptionAsync))), _ct);
+        var table = await verifier.VerifyAsync(MetadataRegistry.Get(_assembly, "dbo.Item"), _ct);
+
+        output.WriteLine(query.ToString());
+        output.WriteLine(table.ToString());
+        query.Findings.Should().Contain(f => f.Severity == FindingSeverity.Info && f.Message.Contains("@description", StringComparison.Ordinal));
+        table.Errors.Should().ContainSingle().Which.Message.Should().Contain("Column 'Description' is nvarchar(500) in the database but varchar(500) in the metadata");
+        await transaction.RollbackAsync();
+    }
+
+    [SqlFact]
+    public async Task A_login_without_permission_to_run_a_statement_gets_an_inconclusive_report()
+    {
+        await using var connection = await fixture.OpenAsync();
+        await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync();
+        var session = new SqlServerSession(connection, transaction);
+        await Execute(session, "CREATE USER oam_reader WITHOUT LOGIN; ALTER ROLE db_datareader ADD MEMBER oam_reader; EXECUTE AS USER = 'oam_reader';");
+
+        var report = await new SchemaVerifier(new SqlServerSchemaDescriber(session)).VerifyAsync(QueryRegistry.Get(_assembly, Name(nameof(Queries.SetQuantityAsync))), _ct);
+
+        await Execute(session, "REVERT;");
+        output.WriteLine(report.ToString());
+        report.Outcome.Should().Be(QueryOutcome.Inconclusive);
+        report.Findings.Should().ContainSingle().Which.Message.Should().Contain("permission");
+        await transaction.RollbackAsync();
+    }
+
     [SqlTheory]
     [MemberData(nameof(QueryNames))]
     public async Task Every_registered_query_matches_the_fixture(string name)

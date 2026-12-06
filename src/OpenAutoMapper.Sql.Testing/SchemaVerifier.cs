@@ -20,9 +20,10 @@ public sealed class SchemaVerifierOptions
 }
 
 /// <summary>
-/// Checks the queries an assembly's generated code registered against a database: result columns by name,
-/// their types and nullability, and the parameter types the database infers. One check per query, so a test
-/// framework can show one test per query:
+/// Checks against a database the queries an assembly's generated code registered (result columns by name, their
+/// types and nullability, the parameter types the database infers) and the [SqlColumn] metadata the code was built
+/// with (the source of every parameter type and OUTPUT table variable, which describing a query can't see).
+/// One check per query or table, so a test framework can show one test each:
 /// <code>
 /// public static IEnumerable&lt;object[]&gt; Queries =&gt; QueryRegistry.Names(typeof(ItemQueries).Assembly).Select(n =&gt; new object[] { n });
 ///
@@ -46,16 +47,76 @@ public sealed class SchemaVerifier
         _options = options ?? new SchemaVerifierOptions();
     }
 
-    /// <summary>Checks every query registered in <paramref name="assembly"/>.</summary>
-    public async Task<IReadOnlyList<QueryReport>> VerifyAsync(Assembly assembly, CancellationToken cancellationToken = default)
+    /// <summary>Checks every table of <paramref name="assembly"/>'s metadata, then every query it registered.</summary>
+    public async Task<IReadOnlyList<CheckReport>> VerifyAsync(Assembly assembly, CancellationToken cancellationToken = default)
     {
-        var reports = new List<QueryReport>();
+        var reports = new List<CheckReport>();
+        foreach (var table in MetadataRegistry.Read(assembly))
+        {
+            reports.Add(await VerifyAsync(table, cancellationToken).ConfigureAwait(false));
+        }
+
         foreach (var query in QueryRegistry.Read(assembly))
         {
             reports.Add(await VerifyAsync(query, cancellationToken).ConfigureAwait(false));
         }
 
         return reports;
+    }
+
+    /// <summary>Checks one table or view of the [SqlColumn] metadata against the database.</summary>
+    public async Task<TableReport> VerifyAsync(TableMetadata table, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(table);
+        var findings = new List<QueryFinding>();
+        IReadOnlyList<DescribedColumn>? actual;
+        try
+        {
+            actual = await _describer.DescribeTableAsync(table.Schema, table.Table, cancellationToken).ConfigureAwait(false);
+        }
+        catch (SqlDescribeException exception) when (exception.Failure == DescribeFailure.PermissionDenied)
+        {
+            findings.Add(Info($"The login may not read it: {exception.Message}"));
+            return new TableReport(table, QueryOutcome.Inconclusive, findings);
+        }
+
+        if (actual is null)
+        {
+            findings.Add(Error($"The database has no table or view {table.Name}."));
+            return new TableReport(table, QueryOutcome.Failed, findings);
+        }
+
+        foreach (var column in table.Columns)
+        {
+            var match = actual.FirstOrDefault(c => string.Equals(c.Name, column.Column, StringComparison.OrdinalIgnoreCase));
+            if (match is null)
+            {
+                findings.Add(Error($"Column '{column.Column}' is not in the database."));
+                continue;
+            }
+
+            if (!_describer.SameType(column.StoreType, match.StoreType))
+            {
+                findings.Add(Error($"Column '{column.Column}' is {match.StoreType} in the database but {column.StoreType} in the metadata; parameters compared with it and OUTPUT through it use the metadata's type. Regenerate the metadata."));
+            }
+
+            if (match.IsNullable && !column.IsNullable)
+            {
+                findings.Add(Error($"Column '{column.Column}' can be NULL in the database but not in the metadata; a NULL would fail where the code reads it as not null. Regenerate the metadata."));
+            }
+            else if (!match.IsNullable && column.IsNullable)
+            {
+                findings.Add(Warning($"Column '{column.Column}' is NOT NULL in the database but nullable in the metadata."));
+            }
+        }
+
+        foreach (var extra in actual.Where(c => !table.Columns.Any(m => string.Equals(m.Column, c.Name, StringComparison.OrdinalIgnoreCase))))
+        {
+            findings.Add(Info($"The database has column '{extra.Name}' ({extra.StoreType}), which the metadata doesn't list."));
+        }
+
+        var outcome = findings.Any(f => f.Severity == FindingSeverity.Error) ? QueryOutcome.Failed : QueryOutcome.Passed;
+        return new TableReport(table, outcome, findings);
     }
 
     public async Task<QueryReport> VerifyAsync(RegisteredQuery query, CancellationToken cancellationToken = default)
@@ -75,6 +136,11 @@ public sealed class SchemaVerifier
         {
             findings.Add(Error($"The SQL no longer compiles against the database: {exception.Message}"));
             return new QueryReport(query, QueryOutcome.Failed, "described", findings);
+        }
+        catch (SqlDescribeException exception) when (exception.Failure == DescribeFailure.PermissionDenied)
+        {
+            findings.Add(Info($"The login lacks a permission the statement needs (describing it needs the same permissions as running it): {exception.Message}"));
+            return new QueryReport(query, QueryOutcome.Inconclusive, "not checked", findings);
         }
         catch (SqlDescribeException exception)
         {
@@ -149,7 +215,10 @@ public sealed class SchemaVerifier
         var used = new HashSet<DescribedColumn>();
         foreach (var expected in query.Columns)
         {
-            var actual = columns.FirstOrDefault(c => string.Equals(c.Name, expected.Name, StringComparison.OrdinalIgnoreCase));
+            // A list of scalars from a procedure has no column name: it reads the first column.
+            var actual = expected.Name.Length == 0
+                ? columns[0]
+                : columns.FirstOrDefault(c => string.Equals(c.Name, expected.Name, StringComparison.OrdinalIgnoreCase));
             if (actual is null)
             {
                 findings.Add(Error($"Column '{expected.Name}' is not in the result; the database returns {Names(columns)}."));
@@ -157,12 +226,15 @@ public sealed class SchemaVerifier
             }
 
             used.Add(actual);
-            CheckType(expected, actual, $"Column '{expected.Name}'", exactTypes, findings);
+            var label = expected.Name.Length == 0 ? "The first column" : $"Column '{expected.Name}'";
+            CheckType(expected, actual, label, exactTypes, findings);
             if (actual.IsNullable && !expected.AcceptsNull)
             {
-                findings.Add(expected.StoreType.Length > 0
-                    ? Error($"Column '{expected.Name}' can be NULL in the database, but the member it is read into can't hold NULL.")
-                    : Warning($"Column '{expected.Name}' may be NULL according to the database (it can be conservative for expressions), but the member it is read into can't hold NULL; a NULL would fail at runtime."));
+                // The build knew it was NOT NULL: the database changed. Otherwise (expressions, CAST, procedures)
+                // SQL Server's answer can be conservative.
+                findings.Add(expected.BuildNullable == false
+                    ? Error($"{label} can be NULL in the database, but the member it is read into can't hold NULL.")
+                    : Warning($"{label} may be NULL according to the database (it can be conservative for expressions), but the member it is read into can't hold NULL; a NULL would fail at runtime."));
             }
         }
 
@@ -192,7 +264,9 @@ public sealed class SchemaVerifier
             var actual = inferred.FirstOrDefault(p => string.Equals(p.Name, parameter.Name, StringComparison.OrdinalIgnoreCase));
             if (actual is not null && actual.StoreType.Length > 0 && !_describer.ParameterTypesAgree(parameter.StoreType, actual.StoreType))
             {
-                findings.Add(Error($"Parameter '{parameter.Name}' is sent as {parameter.StoreType}, but the database expects {actual.StoreType}: one is converted to the other (a key is scanned instead of sought, or characters are lost). Regenerate the table metadata, or set the type with [SqlParam]."));
+                findings.Add(parameter.IsExplicit
+                    ? Warning($"Parameter '{parameter.Name}' is sent as {parameter.StoreType} as its [SqlParam] says, but the database would infer {actual.StoreType}; one is converted to the other.")
+                    : Error($"Parameter '{parameter.Name}' is sent as {parameter.StoreType}, but the database expects {actual.StoreType}: one is converted to the other (a key is scanned instead of sought, or characters are lost). Regenerate the table metadata, or set the type with [SqlParam]."));
             }
         }
     }

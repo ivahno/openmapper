@@ -30,6 +30,9 @@ public enum DescribeFailure
 
     /// <summary>The database can't describe it without running it (temp tables, branches of different shapes, dynamic SQL).</summary>
     NotDescribable,
+
+    /// <summary>The login may not run the statement, and describing it needs the same permissions.</summary>
+    PermissionDenied,
 }
 
 /// <summary>A query the database could not describe.</summary>
@@ -67,6 +70,14 @@ public interface ISqlSchemaDescriber
 {
     /// <summary>Describes the query without running it; throws <see cref="SqlDescribeException"/> when it can't.</summary>
     Task<QueryDescription> DescribeAsync(RegisteredQuery query, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The columns of a table or view as the database has them (in the same type spelling as
+    /// <see cref="DescribeAsync"/>), or null when it doesn't exist. Compared with the [SqlColumn] metadata the
+    /// code was built with: parameter types and OUTPUT table variables derive from it, so this covers what
+    /// describing a query can't see.
+    /// </summary>
+    Task<IReadOnlyList<DescribedColumn>?> DescribeTableAsync(string schema, string table, CancellationToken cancellationToken);
 
     /// <summary>Whether the database carries the fixture marker, which allows running queries to learn their shape.</summary>
     Task<bool> IsFixtureAsync(CancellationToken cancellationToken);

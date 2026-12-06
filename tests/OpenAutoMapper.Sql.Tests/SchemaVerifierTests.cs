@@ -54,8 +54,8 @@ public sealed class SchemaVerifierTests
         "Q.Rows",
         "SELECT ...",
         "rows",
-        [new RegisteredParameter("@sku", "varchar(20)", false), new RegisteredParameter("@ids", "dbo.IntList", true)],
-        [new RegisteredColumn("Id", "int", "Int32"), new RegisteredColumn("Name", "nvarchar(50)", "String?"), new RegisteredColumn("Total", "", "Decimal")]);
+        [new RegisteredParameter("@sku", "varchar(20)", false), new RegisteredParameter("@ids", "dbo.IntList", true, IsExplicit: true)],
+        [new RegisteredColumn("Id", "int", "Int32", "not null"), new RegisteredColumn("Name", "nvarchar(50)", "String?", "null"), new RegisteredColumn("Total", "", "Decimal")]);
 
     private static readonly IReadOnlyList<DescribedColumn> _matching =
     [
@@ -100,7 +100,7 @@ public sealed class SchemaVerifierTests
     }
 
     [Fact]
-    public async Task Nullable_in_the_database_is_an_error_for_a_known_column_and_a_warning_for_an_expression()
+    public async Task Nullable_in_the_database_is_an_error_when_the_build_knew_not_null_and_a_warning_otherwise()
     {
         var known = await Verify(_rows, [_matching[0] with { IsNullable = true }, _matching[1], _matching[2]]);
         var expression = await Verify(_rows, [_matching[0], _matching[1], _matching[2] with { IsNullable = true }]);
@@ -128,6 +128,72 @@ public sealed class SchemaVerifierTests
 
         unicode.Errors.Single().Message.Should().Contain("Parameter '@sku' is sent as varchar(20), but the database expects nvarchar(20)");
         longer.Outcome.Should().Be(QueryOutcome.Passed);
+    }
+
+    [Fact]
+    public async Task A_SqlParam_override_that_differs_from_the_inferred_type_is_a_warning()
+    {
+        var query = _rows with { Parameters = [new RegisteredParameter("@sku", "nvarchar(20)", false, IsExplicit: true)] };
+
+        var report = await Verify(query, _matching, [new("@sku", "varchar(20)")]);
+
+        report.Outcome.Should().Be(QueryOutcome.Passed);
+        report.Warnings.Single().Message.Should().Contain("as its [SqlParam] says");
+    }
+
+    [Fact]
+    public async Task An_unnamed_column_of_a_list_is_matched_by_position()
+    {
+        var list = _rows with { Columns = [new RegisteredColumn("", "", "Int32")] };
+
+        var report = await Verify(list, [new DescribedColumn(0, "ItemId", "int", false), new DescribedColumn(1, "Sku", "varchar(20)", false)]);
+
+        report.Outcome.Should().Be(QueryOutcome.Passed);
+        report.Warnings.Single().Message.Should().Contain("'Sku'");
+    }
+
+    [Fact]
+    public async Task No_permission_is_inconclusive()
+    {
+        var report = await new SchemaVerifier(new FakeDescriber { Failure = new SqlDescribeException(DescribeFailure.PermissionDenied, "The UPDATE permission was denied") }).VerifyAsync(_rows);
+
+        report.Outcome.Should().Be(QueryOutcome.Inconclusive);
+        report.Findings.Single().Message.Should().Contain("permission");
+    }
+
+    [Fact]
+    public async Task A_table_is_compared_column_by_column()
+    {
+        var table = new TableMetadata("dbo", "T", [new MetadataColumn("Id", "int", false), new MetadataColumn("Name", "varchar(20)", true), new MetadataColumn("Code", "char(3)", false), new MetadataColumn("Gone", "bit", false)]);
+        var describer = new FakeDescriber
+        {
+            Table =
+            [
+                new DescribedColumn(0, "Id", "int", true),
+                new DescribedColumn(1, "Name", "nvarchar(20)", false),
+                new DescribedColumn(2, "Code", "char(3)", false),
+                new DescribedColumn(3, "Added", "bit", false),
+            ],
+        };
+
+        var report = await new SchemaVerifier(describer).VerifyAsync(table);
+
+        report.Outcome.Should().Be(QueryOutcome.Failed);
+        report.Name.Should().Be("dbo.T");
+        report.Errors.Select(e => e.Message).Should().HaveCount(3)
+            .And.Contain(m => m.StartsWith("Column 'Id' can be NULL in the database", StringComparison.Ordinal))
+            .And.Contain(m => m.StartsWith("Column 'Name' is nvarchar(20) in the database but varchar(20)", StringComparison.Ordinal))
+            .And.Contain(m => m.StartsWith("Column 'Gone' is not in the database", StringComparison.Ordinal));
+        report.Warnings.Single().Message.Should().Contain("'Name' is NOT NULL in the database but nullable in the metadata");
+        report.Findings.Single(f => f.Severity == FindingSeverity.Info).Message.Should().Contain("'Added'");
+    }
+
+    [Fact]
+    public async Task A_missing_table_fails()
+    {
+        var report = await new SchemaVerifier(new FakeDescriber()).VerifyAsync(new TableMetadata("dbo", "Gone", [new MetadataColumn("Id", "int", false)]));
+
+        report.Errors.Single().Message.Should().Be("The database has no table or view dbo.Gone.");
     }
 
     [Fact]
@@ -227,6 +293,10 @@ public sealed class SchemaVerifierTests
 
         public int FixtureChecks { get; private set; }
 
+        public IReadOnlyList<DescribedColumn>? Table { get; init; }
+
+        public Task<IReadOnlyList<DescribedColumn>?> DescribeTableAsync(string schema, string table, CancellationToken cancellationToken) => Task.FromResult(Table);
+
         public Task<QueryDescription> DescribeAsync(RegisteredQuery query, CancellationToken cancellationToken) =>
             Failure is not null ? Task.FromException<QueryDescription>(Failure) : Task.FromResult(Description!);
 
@@ -260,6 +330,13 @@ public sealed class SqlServerTypeRuleTests
     [InlineData("decimal(12,2)", "decimal(12, 2)", true)]
     [InlineData("varchar(20)", "varchar(30)", false)]
     [InlineData("datetime2(7)", "datetime2(3)", false)]
+    [InlineData("datetime2", "datetime2(7)", true)]
+    [InlineData("time", "time(7)", true)]
+    [InlineData("decimal", "decimal(18,0)", true)]
+    [InlineData("numeric(9)", "numeric(9,0)", true)]
+    [InlineData("varchar", "varchar(1)", true)]
+    [InlineData("float(53)", "float", true)]
+    [InlineData("float(24)", "real", true)]
     public void Same_type(string expected, string described, bool same) => _rules.SameType(expected, described).Should().Be(same);
 
     [Theory]

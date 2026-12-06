@@ -31,6 +31,16 @@ consumer; before the first release it costs one refactoring.
   (`= ANY(@ids)`) instead of table-valued parameters; `RETURNING` instead of `OUTPUT`; Npgsql's own
   transient-error classification; Native AOT verified as in ADR 0001 F1.
 
+- *Amended in OM4b (2026-12-06):* schema checks are split the same way. The core holds what any tool
+  needs without a driver: `QueryRegistry` and `MetadataRegistry` (read `[SqlQuery]` and `[SqlColumn]` from a
+  loaded assembly or metadata-only attribute data, for the CLI) and the `ISqlSchemaDescriber` contract. The
+  provider package implements it (`SqlServerSchemaDescriber`: `sp_describe_first_result_set`,
+  `sp_describe_undeclared_parameters`, the type rules, and `ExecuteForShapeAsync`, which runs an undescribable
+  query with NULL parameters in a rolled-back transaction and refuses unless the database carries the
+  `oam.fixture` marker). The checks themselves (`SchemaVerifier`, reports) are the provider-neutral
+  `OpenAutoMapper.Sql.Testing` package. So the runtime SQL Server package ships the describer (public, small,
+  no new dependency); test projects add `OpenAutoMapper.Sql.Testing`.
+
 ## Consequences
 
 - Consumers reference the provider package (it brings the core); generated code depends on the

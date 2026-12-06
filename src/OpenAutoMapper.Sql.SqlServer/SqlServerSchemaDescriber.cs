@@ -34,10 +34,31 @@ public sealed class SqlServerSchemaDescriber : ISqlSchemaDescriber
     public async Task<QueryDescription> DescribeAsync(RegisteredQuery query, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(query);
+        var columns = await DescribeResultAsync(query.Sql, Declarations(query.Parameters), cancellationToken).ConfigureAwait(false);
+        var (parameters, note) = await InferParametersAsync(query, cancellationToken).ConfigureAwait(false);
+        return new QueryDescription(columns, parameters, note);
+    }
+
+    public async Task<IReadOnlyList<DescribedColumn>?> DescribeTableAsync(string schema, string table, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(schema);
+        ArgumentNullException.ThrowIfNull(table);
+        try
+        {
+            return await DescribeResultAsync($"SELECT * FROM {Quote(schema)}.{Quote(table)};", "", cancellationToken).ConfigureAwait(false);
+        }
+        catch (SqlDescribeException exception) when (exception.InnerException is SqlException sql && sql.Errors.Cast<SqlError>().Any(e => e.Number == 208))
+        {
+            return null; // invalid object name: the table or view doesn't exist
+        }
+    }
+
+    private async Task<List<DescribedColumn>> DescribeResultAsync(string sql, string declarations, CancellationToken cancellationToken)
+    {
         var columns = new List<DescribedColumn>();
         try
         {
-            using var describe = Command("EXEC sys.sp_describe_first_result_set @tsql = @sql, @params = @params;", query.Sql, Declarations(query.Parameters));
+            using var describe = Command("EXEC sys.sp_describe_first_result_set @tsql = @sql, @params = @params;", sql, declarations);
             using var reader = await describe.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
             var name = reader.GetOrdinal("name");
             var type = reader.GetOrdinal("system_type_name");
@@ -63,8 +84,7 @@ public sealed class SqlServerSchemaDescriber : ISqlSchemaDescriber
             throw Classify(exception);
         }
 
-        var (parameters, note) = await InferParametersAsync(query, cancellationToken).ConfigureAwait(false);
-        return new QueryDescription(columns, parameters, note);
+        return columns;
     }
 
     public async Task<bool> IsFixtureAsync(CancellationToken cancellationToken)
@@ -87,6 +107,7 @@ public sealed class SqlServerSchemaDescriber : ISqlSchemaDescriber
         var outer = _session.Transaction as SqlTransaction;
         var transaction = outer ?? (SqlTransaction)await _session.Connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
         const string Savepoint = "oam_shape";
+        IReadOnlyList<DescribedColumn> columns;
         try
         {
             if (outer is not null)
@@ -105,20 +126,44 @@ public sealed class SqlServerSchemaDescriber : ISqlSchemaDescriber
                     : SqlServerParameters.FromStoreType(parameter.Name, parameter.StoreType, null));
             }
 
-            using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-            return reader.GetColumnSchema()
-                .Select((c, i) => new DescribedColumn(c.ColumnOrdinal ?? i, c.ColumnName ?? "", TypeOf(c), c.AllowDBNull ?? true))
-                .ToList();
+            using (var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
+            {
+                columns = reader.GetColumnSchema()
+                    .Select((c, i) => new DescribedColumn(c.ColumnOrdinal ?? i, c.ColumnName ?? "", TypeOf(c), c.AllowDBNull ?? true))
+                    .ToList();
+            }
         }
-        finally
+        catch
+        {
+            // The run failed; it may have doomed the transaction, so the rollback may fail too. Keep the run's error.
+            await RollBackAsync(outer, transaction, Savepoint, quietly: true).ConfigureAwait(false);
+            throw;
+        }
+
+        await RollBackAsync(outer, transaction, Savepoint, quietly: false).ConfigureAwait(false);
+        return columns;
+    }
+
+    private static async Task RollBackAsync(SqlTransaction? outer, SqlTransaction transaction, string savepoint, bool quietly)
+    {
+        try
         {
             if (outer is not null)
             {
-                outer.Rollback(Savepoint);
+                outer.Rollback(savepoint);
             }
             else
             {
                 await transaction.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
+            }
+        }
+        catch (Exception) when (quietly)
+        {
+        }
+        finally
+        {
+            if (outer is null)
+            {
                 await transaction.DisposeAsync().ConfigureAwait(false);
             }
         }
@@ -150,7 +195,27 @@ public sealed class SqlServerSchemaDescriber : ISqlSchemaDescriber
     }
 
     public bool SameType(string expected, string described) =>
-        string.Equals(Normalize(expected), Normalize(described), StringComparison.Ordinal);
+        string.Equals(Canonical(expected), Canonical(described), StringComparison.Ordinal);
+
+    /// <summary>
+    /// One spelling per type: defaults made explicit as SQL Server describes them (datetime2 = datetime2(7),
+    /// decimal = decimal(18,0), varchar = varchar(1)), rowversion = timestamp, float(n) = float or real.
+    /// </summary>
+    private static string Canonical(string type)
+    {
+        var text = Normalize(type);
+        var name = BaseName(text);
+        var hasArgs = text.Length > name.Length;
+        return name switch
+        {
+            "datetime2" or "time" or "datetimeoffset" when !hasArgs => name + "(7)",
+            "decimal" or "numeric" when !hasArgs => name + "(18,0)",
+            "decimal" or "numeric" when !text.Contains(',', StringComparison.Ordinal) => text.TrimEnd(')') + ",0)",
+            "char" or "varchar" or "nchar" or "nvarchar" or "binary" or "varbinary" when !hasArgs => name + "(1)",
+            "float" when hasArgs => int.TryParse(text.AsSpan(6, text.Length - 7), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var bits) && bits <= 24 ? "real" : "float",
+            _ => text,
+        };
+    }
 
     public bool ParameterTypesAgree(string given, string inferred)
     {
@@ -184,6 +249,8 @@ public sealed class SqlServerSchemaDescriber : ISqlSchemaDescriber
         var open = text.IndexOf('(', StringComparison.Ordinal);
         return open < 0 ? text : text.Substring(0, open);
     }
+
+    private static string Quote(string name) => "[" + name.Replace("]", "]]", StringComparison.Ordinal) + "]";
 
     private static string Declarations(IEnumerable<RegisteredParameter> parameters) =>
         string.Join(", ", parameters.Select(p => p.Name + " " + (p.StoreType.Length == 0 ? "sql_variant" : p.StoreType) + (p.IsTable ? " READONLY" : "")));
@@ -255,9 +322,11 @@ public sealed class SqlServerSchemaDescriber : ISqlSchemaDescriber
     private static SqlDescribeException Classify(SqlException exception)
     {
         var numbers = exception.Errors.Cast<SqlError>().Select(e => e.Number).Where(n => n != 11501).ToList();
-        var notDescribable = numbers.Count > 0 && numbers.All(n => n is >= 11500 and < 11600);
+        var failure = numbers.Any(n => n is 229 or 230 or 262 or 297 or 300 or 916)
+            ? DescribeFailure.PermissionDenied // describing needs the permissions running would need
+            : numbers.Count > 0 && numbers.All(n => n is >= 11500 and < 11600) ? DescribeFailure.NotDescribable : DescribeFailure.CompileError;
         var message = string.Join(" ", exception.Errors.Cast<SqlError>().Where(e => e.Number != 11501).Select(e => $"{e.Message} (error {e.Number})").Distinct());
-        return new SqlDescribeException(notDescribable ? DescribeFailure.NotDescribable : DescribeFailure.CompileError, message.Length == 0 ? exception.Message : message, exception);
+        return new SqlDescribeException(failure, message.Length == 0 ? exception.Message : message, exception);
     }
 
     private static string TypeOf(DbColumn column)

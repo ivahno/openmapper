@@ -48,6 +48,9 @@ public sealed class SqlQueryAttribute : Attribute
     /// <summary>Whether each parameter is table-valued.</summary>
     public bool[] ParameterIsTable { get; set; } = [];
 
+    /// <summary>Whether each parameter's type was set with [SqlParam] rather than taken from a column.</summary>
+    public bool[] ParameterIsExplicit { get; set; } = [];
+
     /// <summary>The result columns the reader expects, by name ("" for a scalar, read by position).</summary>
     public string[] ColumnNames { get; set; } = [];
 
@@ -59,4 +62,10 @@ public sealed class SqlQueryAttribute : Attribute
     /// with "?" when it accepts NULL.
     /// </summary>
     public string[] ColumnTargets { get; set; } = [];
+
+    /// <summary>
+    /// Whether each column can be NULL, as the build knew it: "null", "not null", or "" when unknown
+    /// (expressions, CAST, procedures). The schema check fails a nullable column only when the build said "not null".
+    /// </summary>
+    public string[] ColumnNullability { get; set; } = [];
 }

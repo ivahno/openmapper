@@ -7,15 +7,26 @@ using System.Reflection;
 
 namespace OpenAutoMapper.Sql.Schema;
 
-/// <summary>A parameter of a registered query: its name as written ("@sku"), SQL type, whether it is table-valued.</summary>
-public sealed record RegisteredParameter(string Name, string StoreType, bool IsTable);
+/// <summary>
+/// A parameter of a registered query: its name as written ("@sku"), SQL type, whether it is table-valued, and
+/// whether its type was set with [SqlParam] (a deliberate choice) rather than taken from a column.
+/// </summary>
+public sealed record RegisteredParameter(string Name, string StoreType, bool IsTable, bool IsExplicit = false);
 
 /// <summary>
 /// A result column a registered query's reader expects: its name ("" for a scalar, read by position), its SQL type
 /// when known at build time ("" otherwise), and what it is read into ("Int32", "String?", ...; "?" accepts NULL).
 /// </summary>
-public sealed record RegisteredColumn(string Name, string StoreType, string Target)
+public sealed record RegisteredColumn(string Name, string StoreType, string Target, string Nullability = "")
 {
+    /// <summary>Whether the build knew the column can be NULL: true, false, or null when it didn't know (expressions, procedures).</summary>
+    public bool? BuildNullable => Nullability switch
+    {
+        "null" => true,
+        "not null" => false,
+        _ => null,
+    };
+
     /// <summary>Whether the member it is read into accepts NULL.</summary>
     public bool AcceptsNull => Target.EndsWith('?');
 
@@ -95,11 +106,13 @@ public static class QueryRegistry
         var parameterNames = Array<string>("ParameterNames");
         var parameterTypes = Array<string>("ParameterTypes");
         var parameterIsTable = Array<bool>("ParameterIsTable");
+        var parameterIsExplicit = Optional(Array<bool>("ParameterIsExplicit"), parameterNames.Count, false);
         var columnNames = Array<string>("ColumnNames");
         var columnTypes = Array<string>("ColumnTypes");
         var columnTargets = Array<string>("ColumnTargets");
-        if (parameterTypes.Count != parameterNames.Count || parameterIsTable.Count != parameterNames.Count
-            || columnTypes.Count != columnNames.Count || columnTargets.Count != columnNames.Count)
+        var columnNullability = Optional(Array<string>("ColumnNullability"), columnNames.Count, "");
+        if (parameterTypes.Count != parameterNames.Count || parameterIsTable.Count != parameterNames.Count || parameterIsExplicit.Count != parameterNames.Count
+            || columnTypes.Count != columnNames.Count || columnTargets.Count != columnNames.Count || columnNullability.Count != columnNames.Count)
         {
             throw new InvalidOperationException($"The registry entry of '{name}' is malformed: its parameter or column arrays differ in length.");
         }
@@ -108,7 +121,11 @@ public static class QueryRegistry
             name,
             sql,
             Text("Returns"),
-            parameterNames.Select((n, i) => new RegisteredParameter(n, parameterTypes[i], parameterIsTable[i])).ToList(),
-            columnNames.Select((n, i) => new RegisteredColumn(n, columnTypes[i], columnTargets[i])).ToList());
+            parameterNames.Select((n, i) => new RegisteredParameter(n, parameterTypes[i], parameterIsTable[i], parameterIsExplicit[i])).ToList(),
+            columnNames.Select((n, i) => new RegisteredColumn(n, columnTypes[i], columnTargets[i], columnNullability[i])).ToList());
     }
+
+    // Arrays added after the first registry format may be absent; absent means "not recorded".
+    private static IReadOnlyList<T> Optional<T>(IReadOnlyList<T> values, int count, T fallback) =>
+        values.Count == 0 && count > 0 ? Enumerable.Repeat(fallback, count).ToList() : values;
 }
