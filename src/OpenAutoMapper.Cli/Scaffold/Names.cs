@@ -42,13 +42,19 @@ internal static class Names
     }
 
     /// <summary>Member identifiers for columns: unique, and never the containing type's name (CS0542).</summary>
-    public static IReadOnlyList<string> Members(string typeName, IEnumerable<string> columns)
+    /// <summary>
+    /// Member names for columns, unique and never the type's name. With <paramref name="keepIdentifiers"/> a column whose
+    /// name is already a C# identifier keeps it (a procedure's result can't be aliased, and results map by name).
+    /// </summary>
+    public static IReadOnlyList<string> Members(string typeName, IEnumerable<string> columns, bool keepIdentifiers = false)
     {
         var used = new HashSet<string>(StringComparer.Ordinal) { typeName.TrimStart('@') };
         var result = new List<string>();
         foreach (var column in columns)
         {
-            var name = Identifier(column);
+            var name = keepIdentifiers && SyntaxFacts.IsValidIdentifier(column)
+                ? (SyntaxFacts.GetKeywordKind(column) != SyntaxKind.None ? "@" + column : column)
+                : Identifier(column);
             var bare = name.TrimStart('@');
             var candidate = bare;
             for (var i = 1; used.Contains(candidate); i++)

@@ -91,7 +91,7 @@ internal static class ProcTemplateCommand
             return 1;
         }
 
-        await File.WriteAllTextAsync(path, CSharpWriter.RowType(type, source, result, writer, usage), cancellationToken).ConfigureAwait(false);
+        await File.WriteAllTextAsync(path, CSharpWriter.RowType(type, source, result, writer, usage, procedure: options.Procedure is not null), cancellationToken).ConfigureAwait(false);
         output.WriteLine($"Wrote {path} ({result.Count} column(s)).");
         return 0;
     }

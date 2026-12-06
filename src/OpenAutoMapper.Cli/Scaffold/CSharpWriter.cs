@@ -44,10 +44,13 @@ internal static class CSharpWriter
         return text.ToString();
     }
 
-    /// <summary>A row type for a table, view or procedure result. Members are named after the columns.</summary>
-    public static string RowType(string typeName, string source, IReadOnlyList<CatalogColumn> columns, WriterOptions options, string? usage = null)
+    /// <summary>
+    /// A row type for a table, view or procedure result. Members are named after the columns; a procedure's result
+    /// can't be aliased, so its members keep every column name that is already a C# identifier.
+    /// </summary>
+    public static string RowType(string typeName, string source, IReadOnlyList<CatalogColumn> columns, WriterOptions options, string? usage = null, bool procedure = false)
     {
-        var members = Names.Members(typeName, columns.Select(c => c.Name));
+        var members = Names.Members(typeName, columns.Select(c => c.Name), keepIdentifiers: procedure);
         var text = new StringBuilder();
         text.Append(Header).Append('\n');
         text.Append("namespace ").Append(options.Namespace).Append(";\n\n");
@@ -77,7 +80,7 @@ internal static class CSharpWriter
         {
             foreach (var (column, member, _) in supported.Where(s => NeedsAlias(s.Column, s.Member)))
             {
-                text.Append("/// <param name=\"").Append(member.TrimStart('@')).Append("\">").Append(Xml(AliasNote(column, member))).Append("</param>\n");
+                text.Append("/// <param name=\"").Append(member.TrimStart('@')).Append("\">").Append(Xml(AliasNote(column, member, procedure))).Append("</param>\n");
             }
 
             text.Append("public sealed record ").Append(typeName).Append('(');
@@ -98,7 +101,7 @@ internal static class CSharpWriter
             first = false;
             if (NeedsAlias(column, member))
             {
-                text.Append("    /// <summary>").Append(Xml(AliasNote(column, member))).Append("</summary>\n");
+                text.Append("    /// <summary>").Append(Xml(AliasNote(column, member, procedure))).Append("</summary>\n");
             }
 
             text.Append("    public ").Append(type).Append(' ').Append(member).Append(" { get; set; }").Append(Initializer(type, options)).Append('\n');
@@ -137,8 +140,9 @@ internal static class CSharpWriter
     private static bool NeedsAlias(CatalogColumn column, string member) =>
         !string.Equals(member.TrimStart('@'), column.Name, StringComparison.OrdinalIgnoreCase);
 
-    private static string AliasNote(CatalogColumn column, string member) =>
-        $"Column {Names.Quote(column.Name)}: select it AS {member.TrimStart('@')}, as results map to members by name.";
+    private static string AliasNote(CatalogColumn column, string member, bool procedure) => procedure
+        ? $"Column {Names.Quote(column.Name)} isn't a C# name, and a procedure's result can't be aliased: name the column {member.TrimStart('@')} in the procedure, or this member stays empty (results map to members by name)."
+        : $"Column {Names.Quote(column.Name)}: select it AS {member.TrimStart('@')}, as results map to members by name.";
 
     private static void Skipped(StringBuilder text, List<CatalogColumn> skipped, string indent)
     {
@@ -174,5 +178,9 @@ internal static class CSharpWriter
         }
     }
 
-    private static string Xml(string text) => text.Replace("&", "&amp;", StringComparison.Ordinal).Replace("<", "&lt;", StringComparison.Ordinal).Replace(">", "&gt;", StringComparison.Ordinal);
+    // Text inside a /// comment: one line (SQL Server's messages quote the statement, line breaks included, and a line
+    // without the /// prefix would be code), XML-escaped.
+    private static string Xml(string text) =>
+        string.Join(" ", text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
+            .Replace("&", "&amp;", StringComparison.Ordinal).Replace("<", "&lt;", StringComparison.Ordinal).Replace(">", "&gt;", StringComparison.Ordinal);
 }

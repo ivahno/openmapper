@@ -79,6 +79,41 @@ public sealed class ScaffoldWriterTests
     [Fact]
     public Task Stub() => Verifier.Verify(CSharpWriter.Stub("TotalsResult", "A row of the result of procedure [dbo].[Totals]", "uses a temp table", new WriterOptions("Shop.Data", false, true)), extension: "cs").UseDirectory("Snapshots");
 
+    // A procedure's result can't be aliased and maps by name (found in OM8): members keep every column name that is
+    // already a C# identifier, underscores included; a column that isn't one gets a note saying to rename it there.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Procedure_results_keep_column_names_that_are_identifiers(bool records)
+    {
+        var columns = new[]
+        {
+            new CatalogColumn("is_flag_1", "bit", false, false, false, false, false),
+            new CatalogColumn("Total Amount", "decimal(12,2)", true, false, false, false, false),
+            new CatalogColumn("class", "int", false, false, false, false, false),
+        };
+
+        var procedure = CSharpWriter.RowType("TotalsResult", "A row of the result of procedure [dbo].[Totals]", columns, new WriterOptions("Shop.Data", records, true), procedure: true);
+        var table = CSharpWriter.RowType("Totals", "A row of table [dbo].[Totals]", columns, new WriterOptions("Shop.Data", records, true));
+
+        procedure.Should().Contain(" is_flag_1").And.Contain(" @class").And.Contain(" TotalAmount")
+            .And.Contain("can't be aliased: name the column TotalAmount in the procedure").And.NotContain("select it AS");
+        CSharpSyntaxTree.ParseText(procedure).GetDiagnostics().Should().BeEmpty();
+        table.Should().Contain(" IsFlag1").And.Contain("select it AS IsFlag1");
+    }
+
+    // SQL Server's reason quotes the statement, line breaks included (found in OM8): the comment must stay one comment.
+    [Fact]
+    public void A_stub_whose_reason_spans_lines_still_parses()
+    {
+        const string reason = "The metadata could not be determined because statement 'Select @count = count(*)\r\n\tFrom #current' in procedure 'Totals' uses a temp table. (error 11526)";
+
+        var stub = CSharpWriter.Stub("TotalsResult", "A row of the result of procedure [dbo].[Totals]", reason, new WriterOptions("Shop.Data", false, true));
+
+        CSharpSyntaxTree.ParseText(stub).GetDiagnostics().Should().BeEmpty();
+        stub.Should().Contain("'Select @count = count(*) From #current' in procedure");
+    }
+
     [Theory]
     [InlineData(false, true)]
     [InlineData(true, true)]

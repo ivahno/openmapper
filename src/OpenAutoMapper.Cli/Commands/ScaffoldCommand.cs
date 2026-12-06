@@ -122,7 +122,7 @@ internal static class ScaffoldCommand
                 }
                 else
                 {
-                    files.Add((Path.Combine(options.Output, type + ".cs"), CSharpWriter.RowType(type, source, procedure.Result, writer, Usage(procedure, type))));
+                    files.Add((Path.Combine(options.Output, type + ".cs"), CSharpWriter.RowType(type, source, procedure.Result, writer, Usage(procedure, type), procedure: true)));
                 }
             }
         }
