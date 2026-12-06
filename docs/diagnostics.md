@@ -256,6 +256,21 @@ CreateMap<Source, Dest>()
 
 ---
 
+## OM1060: MapFrom source path not found
+
+**Severity:** Error
+
+**Description:** The source named by `opt.MapFrom(s => s.Nav.Prop)` or `[MapFrom("Nav.Prop")]` could not be resolved on the source type. OpenAutoMapper follows the configured path (including navigation properties, which projections keep as joins); it never falls back to a same-named member on the source, because that would silently map the wrong data.
+
+**Fix:** Correct the member path (names are exact), or map the member another way.
+
+```csharp
+CreateProjection<Product, ProductDto>()
+    .ForMember(d => d.Color, o => o.MapFrom(s => s.Category.Color)); // the category's color, not Product.Color
+```
+
+---
+
 ## Summary Table
 
 | Code | Severity | Description |
@@ -272,6 +287,7 @@ CreateMap<Source, Dest>()
 | OM1030 | Info | Circular reference detected |
 | OM1050 | Error | No matching constructor |
 | OM1051 | Warning | ForCtorParam parameter not found |
+| OM1060 | Error | MapFrom source path not found |
 
 ## Suppressing Diagnostics
 

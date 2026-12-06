@@ -445,9 +445,8 @@ internal static class MappingCodeEmitter
                 : resolverExpr;
         }
 
-        var sourceAccess = match.SourcePropertyName.Contains(".")
-            ? $"source.{match.SourcePropertyName}"
-            : $"source.{match.SourcePropertyName}";
+        // Dotted paths keep their runtime behaviour; `!` only silences nullable warnings on navigations.
+        var sourceAccess = $"source.{match.SourcePropertyName.Replace(".", "!.")}";
 
         // NullSubstitute wraps the normal assignment
         if (match.NullSubstituteExpression is not null)
