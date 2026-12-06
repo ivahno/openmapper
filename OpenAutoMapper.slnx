@@ -5,6 +5,7 @@
     <Project Path="src/OpenAutoMapper.Generator/OpenAutoMapper.Generator.csproj" />
     <Project Path="src/OpenAutoMapper/OpenAutoMapper.csproj" />
     <Project Path="src/OpenAutoMapper.DependencyInjection/OpenAutoMapper.DependencyInjection.csproj" />
+    <Project Path="src/OpenAutoMapper.Sql/OpenAutoMapper.Sql.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/OpenAutoMapper.Abstractions.Tests/OpenAutoMapper.Abstractions.Tests.csproj" />
@@ -15,6 +16,7 @@
     <Project Path="tests/OpenAutoMapper.Benchmarks.Aot/OpenAutoMapper.Benchmarks.Aot.csproj" />
     <Project Path="tests/OpenAutoMapper.Projection.Tests/OpenAutoMapper.Projection.Tests.csproj" />
     <Project Path="tests/OpenAutoMapper.Runtime.Tests/OpenAutoMapper.Runtime.Tests.csproj" />
+    <Project Path="tests/OpenAutoMapper.Sql.Tests/OpenAutoMapper.Sql.Tests.csproj" />
     <Project Path="tests/OpenAutoMapper.Sql.IntegrationTests/OpenAutoMapper.Sql.IntegrationTests.csproj" />
   </Folder>
   <Folder Name="/samples/">

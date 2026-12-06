@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Runtime and attributes for build-time SQL mapping (ADR 0001). The generator that reads
+       [Sql] methods and the table metadata is added to this package in OM4. -->
+  <PropertyGroup>
+    <TargetFrameworks>net8.0;net10.0;net11.0</TargetFrameworks>
+    <IsPackable>true</IsPackable>
+    <IsAotCompatible>true</IsAotCompatible>
+    <Description>Build-time SQL mapping for Microsoft.Data.SqlClient without an ORM: typed parameters, row mapping and checks, no runtime reflection (Native AOT).</Description>
+    <PackageTags>$(PackageTags);sql;sqlclient;sql-server;dapper-alternative</PackageTags>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="OpenAutoMapper.Sql.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- 7.1.x on net8.0, 8.x on net10.0/net11.0 (ADR 0001 D1; see Directory.Packages.props). -->
+    <PackageReference Include="Microsoft.Data.SqlClient" />
+  </ItemGroup>
+</Project>
