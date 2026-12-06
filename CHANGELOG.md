@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Projections (and maps) configured with a navigation path, `opt.MapFrom(s => s.Nav.Prop)` or `[MapFrom("Nav.Prop")]`, now follow the path. Previously only the last segment was kept, so the member was silently mapped from a same-named source member (wrong data, joins dropped in `ProjectTo` SQL) or silently left unmapped. An unresolvable path is now error OM1060 instead of a name-based fall-back.
 - One source type mapped to several destination types (`CreateMap<A, B>()` and `CreateMap<A, C>()`, or a profile plus `[AutoMap]`) generated a mapper that didn't compile (CS0128, duplicate pattern variable in the dispatch). Each dispatch branch now has its own scope.
+- The migration guide named a non-existent `OpenAutoMapper.Attributes` namespace; attributes are in `OpenAutoMapper`.
 - Generated navigation paths carry the null-forgiving operator (`source.Nav!.Prop`), so nullable navigations don't raise CS8602 in consumers; runtime behaviour is unchanged.
 
 ### Removed
