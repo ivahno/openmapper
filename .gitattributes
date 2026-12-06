@@ -1,0 +1,3 @@
+# Normalise line endings in the repository so snapshot tests and SQL literals
+# hash and compare the same on Windows, macOS and Linux.
+* text=auto

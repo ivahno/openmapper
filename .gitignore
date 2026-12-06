@@ -59,3 +59,7 @@ Thumbs.db
 ## Verify snapshots (received files)
 *.received.*
 CLAUDE.md
+
+## Local tooling output
+.playwright-mcp/
+validation-screenshots/
