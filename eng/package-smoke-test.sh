@@ -403,6 +403,10 @@ else
   expect_exit 2 "$WORK/verify-sql.log" env OAM_SMOKE_UNREACHABLE="Server=127.0.0.1,1;User Id=sa;Password=not-used;Connect Timeout=3" \
     "$TOOLS/oam" sql verify --project "$SQL" --connection-env OAM_SMOKE_UNREACHABLE
   grep -q "Checking sql-consumer.dll: 5 queries, 1 table(s) and view(s)" "$WORK/verify-sql.log" || fail "oam sql verify did not read the SQL consumer" "$WORK/verify-sql.log"
+  # Exit 2 must come from the unreachable server, not from the tool's SqlClient failing to load on this OS.
+  if grep -qE "DllNotFoundException|TypeInitializationException|PlatformNotSupportedException|FileNotFoundException|BadImageFormatException" "$WORK/verify-sql.log"; then
+    fail "oam sql verify failed to load a dependency instead of failing to connect" "$WORK/verify-sql.log"
+  fi
   echo "    OK: oam sql verify builds and reads the SQL consumer (no database on this lane)"
 fi
 

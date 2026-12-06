@@ -18,11 +18,13 @@ OpenAutoMapper uses Roslyn analyzer diagnostics to report mapping issues at comp
 
 ## OM0001: Compiler too old for the source generators
 
-**Severity:** Error (a build error from the `OpenAutoMapper` and `OpenAutoMapper.Sql.SqlServer` packages, before compilation)
+**Severity:** Error (a build error from the `OpenAutoMapper` and `OpenAutoMapper.Sql.SqlServer` packages, before compilation, under `dotnet build`)
 
 The generators are built against the C# compiler of the .NET SDK 9.0.300 (Roslyn 4.14). An older compiler can't
 load them and only warns (CS9057), so without this check the build would succeed with no generated code: the mapper
-would throw "No mapper factory registered" at runtime and `[Sql]` methods would have no bodies.
+would throw "No mapper factory registered" at runtime and `[Sql]` methods would have no bodies. The check runs under
+the `dotnet` CLI, where the compiler is the SDK's; Visual Studio builds with its own compiler (17.14 or later is new
+enough).
 
 **Fix:** build with the .NET SDK 10.0.100 or later. If a `global.json` pins an older SDK, update it.
 
