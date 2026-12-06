@@ -152,3 +152,61 @@ public class NullNavigationTests
         _mapper.Map<ShipmentCard>(new Shipment()).Carrier.Should().BeNull();
     }
 }
+
+public class Order
+{
+    public int Id { get; set; }
+
+    public Customer Customer { get; set; } = null!;
+
+    public Address? Address { get; set; }
+}
+
+public class Customer
+{
+    public string CustomerName { get; set; } = "";
+}
+
+public class Address
+{
+    public string City { get; set; } = "";
+}
+
+public class OrderSummary
+{
+    public int Id { get; set; }
+
+    public string? CustomerName { get; set; }
+
+    public string? City { get; set; }
+}
+
+public class OrderProfile : Profile
+{
+    public OrderProfile() =>
+        CreateMap<Order, OrderSummary>().IncludeMembers(s => s.Customer, s => s.Address!);
+}
+
+public class IncludeMembersNullTests
+{
+    private static readonly IMapper _mapper = new MapperConfiguration(cfg => cfg.AddProfile<OrderProfile>()).CreateMapper();
+
+    [Fact]
+    public void Included_members_are_read_from_the_children()
+    {
+        var summary = _mapper.Map<OrderSummary>(new Order { Id = 1, Customer = new Customer { CustomerName = "Ada" }, Address = new Address { City = "London" } });
+
+        summary.CustomerName.Should().Be("Ada");
+        summary.City.Should().Be("London");
+    }
+
+    [Fact]
+    public void A_null_child_annotated_or_not_leaves_its_members_default()
+    {
+        var summary = _mapper.Map<OrderSummary>(new Order { Id = 2, Customer = null!, Address = null });
+
+        summary.Id.Should().Be(2);
+        summary.CustomerName.Should().BeNull();
+        summary.City.Should().BeNull();
+    }
+}

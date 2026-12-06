@@ -160,8 +160,9 @@ public class TestProfile : Profile
         var (diagnostics, generatedSources) = TestHelper.RunGenerator(source);
         generatedSources.Should().NotBeEmpty();
         // City and State should come from source.Address?.City and source.Address?.State
-        generatedSources.Should().Contain(s => s.Contains("Address?.City") || s.Contains("Address.City"));
-        generatedSources.Should().Contain(s => s.Contains("Address?.State") || s.Contains("Address.State"));
+        // The navigation is guarded: a null Address leaves City and State default instead of throwing.
+        generatedSources.Should().Contain(s => s.Contains("source.Address is not null ? source.Address!.City"));
+        generatedSources.Should().Contain(s => s.Contains("source.Address is not null ? source.Address!.State"));
         GetOMErrors(diagnostics).Should().BeEmpty();
     }
 
@@ -187,8 +188,8 @@ public class TestProfile : Profile
         var (diagnostics, generatedSources) = TestHelper.RunGenerator(source);
         generatedSources.Should().NotBeEmpty();
         // City should come from Primary (first match), Code from Secondary
-        generatedSources.Should().Contain(s => s.Contains("Primary?.City") || s.Contains("Primary.City"));
-        generatedSources.Should().Contain(s => s.Contains("Secondary?.Code") || s.Contains("Secondary.Code"));
+        generatedSources.Should().Contain(s => s.Contains("source.Primary is not null ? source.Primary!.City"));
+        generatedSources.Should().Contain(s => s.Contains("source.Secondary is not null ? source.Secondary!.Code"));
         GetOMErrors(diagnostics).Should().BeEmpty();
     }
 
@@ -213,7 +214,7 @@ public class TestProfile : Profile
         var (diagnostics, generatedSources) = TestHelper.RunGenerator(source);
         generatedSources.Should().NotBeEmpty();
         // Should use null-safe access pattern: source.Nav?.Value
-        generatedSources.Should().Contain(s => s.Contains("Nav?.Value") || s.Contains("Nav.Value"));
+        generatedSources.Should().Contain(s => s.Contains("source.Nav is not null ? source.Nav!.Value"));
         GetOMErrors(diagnostics).Should().BeEmpty();
     }
 

@@ -42,10 +42,9 @@ internal static class IncludeMembersMatcher
                 continue;
 
             var convKind = ConversionResolver.DetermineConversion(compilation, subMatch.Type, destProp.Type);
-            // Use ?. for nullable navigation properties, . for non-nullable
-            var navAccessor = navProp.Type.NullableAnnotation == NullableAnnotation.Annotated
-                || navProp.Type.IsValueType
-                    ? "?." : ".";
+            // "?." marks a navigation that can be null at runtime (any reference type, annotated or not); in-memory
+            // maps guard it (SourcePaths) and projections ignore the mark. A struct can't be null: ".".
+            var navAccessor = navProp.Type.IsReferenceType ? "?." : ".";
             var accessPath = navProp.Name + navAccessor + subMatch.Name;
             var isInitOnly = destProp.SetMethod is not null && destProp.SetMethod.IsInitOnly;
 

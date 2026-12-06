@@ -1076,8 +1076,9 @@ internal static class ProfileDiscovery
     {
         foreach (var arg in invocation.ArgumentList.Arguments)
         {
-            var memberName = ExtractMemberName(arg.Expression);
-            if (memberName is not null)
+            // s => s.Nav, s => s.Nav! (needed for a nullable navigation, the parameter returns object) or a cast.
+            var memberName = ExtractSourceMemberPath(arg.Expression);
+            if (memberName is not null && memberName.IndexOf('.') < 0)
             {
                 includedMemberNames.Add(memberName);
             }
