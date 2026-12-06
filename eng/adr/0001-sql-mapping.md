@@ -1,0 +1,130 @@
+# ADR 0001 — `OpenAutoMapper.Sql`: build-time SQL mapping without an ORM
+
+- **Status:** Proposed (awaiting maintainer approval)
+- **Date:** 2026-12-06
+- **Scope:** new packages `OpenAutoMapper.Sql`, `OpenAutoMapper.Sql.Testing`, `OpenAutoMapper.Cli` (`oam`)
+
+## Context
+
+Users who drop an ORM for plain `Microsoft.Data.SqlClient` and hand-written SQL still need typed parameters, row
+mapping and early detection of mistakes. The goal is to generate that plumbing at build time, without runtime
+reflection, so it works under Native AOT, following established .NET practice:
+
+- SQL is a string literal on a partial method, as with `[GeneratedRegex]` and `[LoggerMessage]`.
+- Database metadata is C#, written by a CLI, as EF Core's scaffolding writes entity types.
+- Checks against a real database run as tests, not during the build.
+
+This ADR records the feasibility checks run before any product code (F1–F7) and the decisions they support.
+
+## Feasibility results
+
+All prototypes were throwaway code outside the repository. "Local" means the maintainer's Mac (arm64) and Linux
+containers on it; SQL Server 2022 (16.0.4315) ran in a container.
+
+### F1 — `Microsoft.Data.SqlClient` under Native AOT
+
+A console app published with `PublishAot=true` connected and checked: typed `varchar`/`nvarchar`/`datetime2(7)`/
+`decimal(9,2)` parameters, commit and rollback, ordinal reads (`FieldCount`, `GetName`), non-ASCII text, a
+table-valued parameter (`SqlDataRecord`), `UPDATE … OUTPUT INSERTED.<rowversion> WHERE … AND <rowversion> = @v`
+with a fresh value (one row) and a stale value (no row, no exception), and `sp_describe_first_result_set`.
+
+| Runtime | RID | SqlClient | Result |
+|---|---|---|---|
+| net11.0 | osx-arm64 (native) | 8.0.0 | PASS (10/10) |
+| net11.0 | linux-arm64 (native, in container) | 8.0.0 | PASS (10/10) |
+| net11.0 | linux-x64 (amd64 container under emulation) | 8.0.0 | PASS (10/10) |
+| net8.0 | osx-arm64 | 7.1.2 | PASS (10/10) |
+| net8.0 | osx-arm64 | 8.0.0 | **FAIL**: `PlatformNotSupportedException` at runtime (8.0.0 has no net8.0 build; the netstandard2.0 build is a stub) |
+| net11.0 | win-x64 | — | **Not run** (no Windows host); to be covered in CI |
+
+Findings:
+
+1. **Invariant globalization is not supported** by SqlClient (`NotSupportedException: Globalization Invariant Mode
+   is not supported`). The Native AOT templates turn it on, so consumers must set `InvariantGlobalization=false`
+   (and ship ICU on Linux).
+2. **Third-party trim/AOT warnings** come from SqlClient 8.0.0's authentication-provider bootstrap and
+   `System.Configuration.ConfigurationManager` (IL2026 ×4, IL2104 ×2, IL3053 ×1). SQL authentication works
+   despite them. They are outside this repository's assemblies.
+
+### F2 — T-SQL parsing inside the generator
+
+A netstandard2.0 incremental generator bundling `Microsoft.SqlServer.TransactSql.ScriptDom` 180.154.0
+(netstandard2.0, MIT, no dependencies, ~6.9 MB) in `analyzers/dotnet/cs` was consumed through a real package feed:
+
+- `TSql160Parser` parsed `[Sql]` literals in `dotnet build`; a syntax error became a build error at the attribute.
+- Parameters bound to columns through aliases and a `JOIN` (`@code → varchar(20)`, `@name → nvarchar(50)`,
+  `@since → datetime2(7)`); a parameter compared with an unknown column became a build error.
+- **No isolation between analyzers.** With a second analyzer bundling ScriptDom 161.9142.1 (assembly version
+  16.1.0.0) in the same consumer, both analyzers ran against 18.0.0.0, also in a fresh compiler process
+  (`UseSharedCompilation=false`). The .NET compiler host unifies same-named analyzer dependencies to the highest
+  version.
+- **Not verified:** Visual Studio's .NET Framework analyzer host.
+
+### F3 — Metadata as C#, keyed by table
+
+Table-keyed metadata (`[assembly: SqlColumn(schema, table, column, storeType)]` plus an `[assembly: SqlMetadata]`
+marker) was found both in the same project (`ForAttributeWithMetadataName` with a `CompilationUnitSyntax` predicate)
+and in a referenced project (`CompilationProvider.Select` over referenced assemblies carrying the marker).
+
+### F4 — Incrementality
+
+With `trackIncrementalGeneratorSteps`: after an unrelated edit, the `[Sql]` method steps were `Unchanged`, the
+metadata step re-ran but produced an equal model (`Unchanged`), the combined step was `Cached` and all outputs were
+`Cached`, so nothing was re-parsed. After editing one `[Sql]` literal, only that method and its output were `Modified`.
+
+### F5 — Packaging
+
+The generator and ScriptDom packed together under `analyzers/dotnet/cs` and were delivered to a consumer from a
+local feed, next to a second analyzer package. The release guards must check both DLLs (see D2).
+
+### F6 — API contract (design, no prototype needed)
+
+See D5.
+
+### F7 — Audit findings in dependencies (observed)
+
+On 2026-12-06 CI on `main`/`dev` was red because AutoMapper 16.2.0 (benchmarks only) picked up two high-severity
+advisories after 1.0.2 shipped; `TreatWarningsAsErrors` turns NuGet audit warnings into restore errors. Fixed by
+bumping to 16.3.0. New dependencies (SqlClient, ScriptDom, Testcontainers) widen this exposure. See D6.
+
+## Decisions (proposed)
+
+- **D1 — SqlClient by target framework.** `OpenAutoMapper.Sql` references `Microsoft.Data.SqlClient` 7.1.x for
+  `net8.0` and 8.0.x for `net10.0`/`net11.0` (conditional package references). Docs state the net8 ceiling (a net8
+  app that takes SqlClient 8.x fails at runtime). An analyzer diagnostic reports `InvariantGlobalization=true` in a
+  project that uses `OpenAutoMapper.Sql` (read through `CompilerVisibleProperty`).
+- **D2 — ScriptDom packaging: internalize.** Merge ScriptDom into the Sql generator assembly with its types
+  internalized (e.g. ILRepack at build time), so no same-named DLL meets another analyzer's copy (F2). Fallback if
+  merging proves brittle: ship ScriptDom as a separate DLL, compile against the oldest supported ScriptDom API,
+  and test against the newest. The release and smoke guards assert the generator package's analyzer contents
+  either way. Visual Studio's host is checked manually before 1.1.
+- **D3 — Metadata shape.** Assembly-level attributes in a generated C# file per table: `[assembly: SqlTable(schema,
+  name)]`, `[assembly: SqlColumn(...)]` for every column (store type, length, unicode, precision/scale, nullability,
+  key, identity, rowversion, original name), and `[assembly: SqlMetadata]`. `oam sql scaffold` writes them, either
+  alone (`--metadata-only`) or next to generated row types. Default schema: `[assembly: SqlDefaultSchema("dbo")]`.
+- **D4 — Pipeline shape.** `ForAttributeWithMetadataName` for `[Sql]` methods and same-project metadata;
+  `CompilationProvider.Select` reduced to an equatable model for referenced metadata (marker-filtered); the full
+  `Compilation` is never combined into outputs. The incrementality test from F4 becomes a regression test.
+- **D5 — API contract.**
+  - `[Sql("…")]` on a `partial` method of a `partial` class (static or instance); the SQL is a string literal (raw
+    literals allowed), otherwise a build error.
+  - First parameter: an `ISqlSession` (connection plus optional transaction); last parameter: `CancellationToken`.
+  - Return types: `Task<T?>` (row or null), `Task<IReadOnlyList<T>>`, `Task<int>` (row count, never
+    `ExecuteNonQuery`'s value under `NOCOUNT ON`), `Task<TScalar>`; `OUTPUT` queries return row-or-null.
+  - Binding: a parameter compared with or assigned to a column takes that column's type; `[SqlParam]` overrides;
+    an unresolved parameter is a build error. Aliases resolve through `FROM`/`JOIN`; ambiguous unqualified columns
+    are errors; CTE, derived-table and function columns need `[SqlParam]`; `TOP`/`OFFSET`/`FETCH` are typed by rule.
+    `SELECT *` and unaliased expressions are errors.
+  - The generator always emits a body (no CS8795) and a registry of every query as constant data for
+    `OpenAutoMapper.Sql.Testing` and `oam sql verify`.
+- **D6 — Audit procedure.** A NuGet audit error in a non-shipping project (tests, benchmarks, samples) is fixed by
+  a version bump in its own PR. In a shipping package's dependency, the bump ships in a patch release. A temporary
+  `NuGetAuditSuppress` is allowed only with the advisory URL, a reason and a removal date in the PR; warnings are
+  never downgraded globally.
+
+## Consequences
+
+- Consumers must disable invariant globalization and, on net8, stay on SqlClient 7.1.x.
+- The Sql generator carries a ~7 MB parser (internalized or bundled).
+- Still to verify before 1.1: F1 on win-x64 (CI), natively on linux-x64 in CI (OM1b/OM6), and F2 under Visual
+  Studio.
