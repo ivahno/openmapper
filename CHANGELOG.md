@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Build and test dependencies: Microsoft.EntityFrameworkCore and Microsoft.EntityFrameworkCore.Sqlite 10.0.15 (tests), xunit.runner.visualstudio 4.0.2, coverlet.collector 10.1.1, Mapster 10.0.14 (benchmarks). The packages' code and runtime dependencies are the same as in 1.1.0.
+- The README (also the mapper packages' page on nuget.org) introduces SQL mapping and the `oam` tool near the top, links to the documentation site with absolute URLs (relative links don't resolve on nuget.org), and its CI and .NET badges are current.
 - Dependabot no longer proposes major updates of Microsoft.Data.SqlClient (8.x has no net8.0 build), Microsoft.Extensions.* (they set the packages' dependency floors), Microsoft.SourceLink.GitHub (11.x warns on net8.0 builds), System.CommandLine and AutoMapper; the reasons are in `.github/dependabot.yml`.
 
 ## [1.1.0] - 2026-12-07

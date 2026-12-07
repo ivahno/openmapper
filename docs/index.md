@@ -8,6 +8,8 @@ nav_order: 1
 
 Welcome to the OpenAutoMapper documentation. OpenAutoMapper is a Native AOT-first, high-performance object mapper for .NET, powered by Roslyn source generators.
 
+> **New in 1.1:** [SQL Mapping](sql.md), build-time SQL without an ORM (`OpenAutoMapper.Sql.SqlServer`), and [the `oam` tool](cli.md) that scaffolds its metadata from your database and checks your queries against it.
+
 ## Why OpenAutoMapper?
 
 Traditional object mappers like AutoMapper rely on runtime reflection and `Expression.Compile()` to generate mapping code. This works well in classic .NET scenarios, but breaks under Native AOT compilation and introduces runtime overhead for configuration and per-map execution.

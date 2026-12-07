@@ -2,10 +2,10 @@
 
 **A Native AOT-first, high-performance object mapper for .NET — inspired by AutoMapper, powered by Roslyn source generators.**
 
-[![CI](https://img.shields.io/github/actions/workflow/status/OpenAutoMapper/OpenAutoMapper/ci.yml?branch=main&label=CI)](https://github.com/OpenAutoMapper/OpenAutoMapper/actions)
+[![CI](https://img.shields.io/github/actions/workflow/status/ivahno/openmapper/ci.yml?branch=dev&label=CI)](https://github.com/ivahno/openmapper/actions)
 [![NuGet](https://img.shields.io/nuget/v/OpenAutoMapper?label=NuGet)](https://www.nuget.org/packages/OpenAutoMapper)
-[![.NET](https://img.shields.io/badge/.NET-8.0%20%7C%209.0%20%7C%2010.0-blue)](https://dotnet.microsoft.com/)
-[![License](https://img.shields.io/badge/License-MIT-green)](LICENSE)
+[![.NET](https://img.shields.io/badge/.NET-8.0%20%7C%2010.0%20%7C%2011.0-blue)](https://dotnet.microsoft.com/)
+[![License](https://img.shields.io/badge/License-MIT-green)](https://github.com/ivahno/openmapper/blob/main/LICENSE)
 
 ---
 
@@ -23,6 +23,34 @@ OpenAutoMapper solves all four problems. The Roslyn source generator emits plain
 On top of the technical issues, AutoMapper's shift from a permissive open-source license to a more restrictive model raised concerns for teams that depend on predictable licensing for their infrastructure libraries. OpenAutoMapper is and will remain **MIT-licensed** — no license changes, no usage restrictions, no surprises.
 
 If you already use AutoMapper, migrating is a namespace change — the API is identical by design.
+
+---
+
+## New in 1.1: SQL mapping without an ORM
+
+`OpenAutoMapper.Sql` maps SQL results to C# types at build time. You write the SQL on a `partial` method; the generator checks it against table metadata compiled into your project (parameter types, result columns, nullability) and writes the ADO.NET code: typed parameters, a reader per row, no reflection, Native AOT ready. The `oam` tool scaffolds that metadata from your database (like `dotnet ef dbcontext scaffold`) and checks a built project's queries against a database in CI.
+
+```bash
+dotnet add package OpenAutoMapper.Sql.SqlServer
+dotnet tool install -g OpenAutoMapper.Cli
+oam sql scaffold --connection-env MY_DB --records --output Data
+```
+
+```csharp
+public static partial class ItemQueries
+{
+    [Sql("SELECT ItemId, Sku, Price FROM dbo.Item WHERE Sku = @sku;")]
+    public static partial Task<Item?> FindAsync(this ISqlSession session, string sku, CancellationToken cancellationToken);
+}
+```
+
+| Package | What it is |
+|---|---|
+| [OpenAutoMapper.Sql.SqlServer](https://www.nuget.org/packages/OpenAutoMapper.Sql.SqlServer) | The SQL Server generator and runtime (brings `OpenAutoMapper.Sql`) |
+| [OpenAutoMapper.Sql.Testing](https://www.nuget.org/packages/OpenAutoMapper.Sql.Testing) | Schema checks: every query and table against a real database, one test each |
+| [OpenAutoMapper.Cli](https://www.nuget.org/packages/OpenAutoMapper.Cli) | The `oam` tool: scaffolding, `oam sql verify`, `oam doctor` |
+
+Guides: [SQL Mapping](https://ivahno.github.io/openmapper/sql.html) · [The oam Tool](https://ivahno.github.io/openmapper/cli.html)
 
 ---
 
@@ -158,7 +186,7 @@ var details = db.Orders.ProjectToOrderDetailDto().ToList();
 var orders = db.Orders.ProjectToOrderDto().ToList();
 ```
 
-See the [EF Core sample](samples/OpenAutoMapper.Samples.EfCore/) for a complete working example, and the [Projections guide](docs/projections.md) for the full API.
+See the [EF Core sample](https://github.com/ivahno/openmapper/tree/main/samples/OpenAutoMapper.Samples.EfCore) for a complete working example, and the [Projections guide](https://ivahno.github.io/openmapper/projections.html) for the full API.
 
 ### Projection Limitations
 
@@ -192,7 +220,7 @@ OpenAutoMapper is designed for Native AOT from the ground up. However, a few thi
 - **Dynamic/runtime map creation** is not available — all mappings must be declared at compile time.
 - **Custom `ITypeConverter<S,D>` implementations** must be concrete, non-generic classes.
 
-See the [AOT Guide](docs/aot-guide.md) for full details.
+See the [AOT Guide](https://ivahno.github.io/openmapper/aot-guide.html) for full details.
 
 ---
 
@@ -224,22 +252,22 @@ dotnet build
 
 The source generator will report any unsupported patterns as OM-series diagnostics. Fix those and you are done.
 
-See the full [Migration Guide](docs/migration-from-automapper.md) for a detailed walkthrough.
+See the full [Migration Guide](https://ivahno.github.io/openmapper/migration-from-automapper.html) for a detailed walkthrough.
 
 ---
 
 ## Documentation
 
-- [Getting Started](docs/getting-started.md)
-- [Configuration](docs/configuration.md)
-- [Collections](docs/collections.md)
-- [Projections (EF Core)](docs/projections.md)
-- [Advanced Topics](docs/advanced.md)
-- [Migration from AutoMapper](docs/migration-from-automapper.md)
-- [AOT Guide](docs/aot-guide.md)
-- [Diagnostics Reference](docs/diagnostics.md)
-- [SQL Mapping](docs/sql.md): build-time SQL without an ORM (`OpenAutoMapper.Sql`, `OpenAutoMapper.Sql.SqlServer`)
-- [The oam Tool](docs/cli.md): scaffolding and schema checks (`OpenAutoMapper.Cli`)
+- [Getting Started](https://ivahno.github.io/openmapper/getting-started.html)
+- [Configuration](https://ivahno.github.io/openmapper/configuration.html)
+- [Collections](https://ivahno.github.io/openmapper/collections.html)
+- [Projections (EF Core)](https://ivahno.github.io/openmapper/projections.html)
+- [Advanced Topics](https://ivahno.github.io/openmapper/advanced.html)
+- [Migration from AutoMapper](https://ivahno.github.io/openmapper/migration-from-automapper.html)
+- [AOT Guide](https://ivahno.github.io/openmapper/aot-guide.html)
+- [Diagnostics Reference](https://ivahno.github.io/openmapper/diagnostics.html)
+- [SQL Mapping](https://ivahno.github.io/openmapper/sql.html): build-time SQL without an ORM (`OpenAutoMapper.Sql`, `OpenAutoMapper.Sql.SqlServer`)
+- [The oam Tool](https://ivahno.github.io/openmapper/cli.html): scaffolding and schema checks (`OpenAutoMapper.Cli`)
 
 ---
 
@@ -267,6 +295,6 @@ dotnet test
 
 ## License
 
-This project is licensed under the [MIT License](LICENSE).
+This project is licensed under the [MIT License](https://github.com/ivahno/openmapper/blob/main/LICENSE).
 
 Copyright (c) 2026 D. Ivahno
