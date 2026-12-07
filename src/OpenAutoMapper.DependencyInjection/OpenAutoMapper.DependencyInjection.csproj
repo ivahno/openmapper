@@ -17,6 +17,8 @@
       does not double-load the generator.
     -->
     <ProjectReference Include="../OpenAutoMapper/OpenAutoMapper.csproj" PrivateAssets="contentfiles" />
-    <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />
+    <!-- Keep the net10.0 package floor at 10.0.0 so consumers pinning any 10.0.x patch don't hit NU1605. -->
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" VersionOverride="10.0.0" Condition="'$(TargetFramework)' == 'net10.0'" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" Condition="'$(TargetFramework)' != 'net10.0'" />
   </ItemGroup>
 </Project>

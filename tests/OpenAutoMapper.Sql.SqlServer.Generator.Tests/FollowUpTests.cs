@@ -80,7 +80,7 @@ public sealed class FollowUpTests
             """);
 
         Clean(run);
-        run.GeneratedSources.Single().Should().Contain("RowCountAsync(");
+        run.GeneratedSources.Single().Should().Contain("SELECT @@ROWCOUNT;").And.Contain("SqlExecution.ScalarAsync<int>(");
     }
 
     [Fact]
@@ -139,10 +139,10 @@ public sealed class FollowUpTests
 
         Clean(run);
         var all = string.Join("\n", run.GeneratedSources);
-        all.Should().Contain("new global::Probe.IdCode { Id = __reader.GetInt32(__o[0]), Code = __reader.GetString(__o[1]) }");
+        all.Should().Contain("new global::Probe.IdCode { Id = __reader.GetInt32(0), Code = __reader.GetString(1) }");
         all.Should().Contain("(\"@no\", global::System.Data.SqlDbType.VarChar) { Size = global::OpenAutoMapper.Sql.SqlServer.SqlServerParameters.SizeFor(no, 16, -1)");
         all.Should().Contain("(\"@quantity\", global::System.Data.SqlDbType.Int)");
-        all.Should().Contain("Structured(\"@ids\", \"dbo.IntList\"");
+        all.Should().Contain("StructuredInts(\"@ids\", \"dbo.IntList\"");
     }
 
     [Fact]

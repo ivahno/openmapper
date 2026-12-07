@@ -58,13 +58,14 @@ internal static class SourcePaths
     }
 
     /// <summary>
-    /// The conversion of the member at <paramref name="path"/>, guarded: when a segment is null, the conversion of
-    /// <c>default(sourceType)</c>, which is what a null (or default) source member gives.
+    /// The conversion of the member at <paramref name="path"/>, guarded: when a reference segment is null,
+    /// yields <paramref name="fallback"/> instead of dereferencing or passing null into conversions such as
+    /// <c>Enum.Parse</c> or <c>.ToString()</c>.
     /// </summary>
-    public static string Guarded(string root, string path, string sourceType, Func<string, string> convert)
+    public static string Guarded(string root, string path, string fallback, Func<string, string> convert)
     {
         var checks = NullChecks(root, path);
         var converted = convert(Access(root, path));
-        return checks is null ? converted : $"({checks} ? {converted} : {convert($"default({sourceType})")})";
+        return checks is null ? converted : $"({checks} ? {converted} : {fallback})";
     }
 }

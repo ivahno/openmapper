@@ -53,9 +53,12 @@ internal static class GlobalizationGuard
         "Microsoft.Data.SqlClient does not support globalization-invariant mode, which Native AOT templates enable by default. " +
         "Set <InvariantGlobalization>false</InvariantGlobalization> in the project (and ship ICU on Linux).";
 
+    // Globalization invariant mode is fixed at process startup; cache once to avoid repeated AppContext/env lookups.
+    private static readonly bool _isInvariant = IsInvariant();
+
     public static void EnsureSupported()
     {
-        if (IsInvariant())
+        if (_isInvariant)
         {
             throw new InvalidOperationException(Message);
         }

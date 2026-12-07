@@ -57,7 +57,8 @@ public class TestProfile : Profile { public TestProfile() { CreateMap<Source, De
         impl.Should().Contain("typeof(TDestination) == typeof(global::System.Collections.Generic.List<TestApp.Dest>)");
         impl.Should().Contain("typeof(TDestination) == typeof(TestApp.Dest[])");
         impl.Should().Contain("MapAll<TestApp.Source, TestApp.Dest>(");
-        impl.Should().Contain("private global::System.Collections.Generic.List<TDestElement> MapAll<TSourceElement, TDestElement>(");
+        impl.Should().Contain("MapAllToArray<TestApp.Source, TestApp.Dest>(");
+        impl.Should().Contain("private static global::System.Collections.Generic.List<TDestElement> MapAll<TSourceElement, TDestElement>(");
     }
 
     [Fact]

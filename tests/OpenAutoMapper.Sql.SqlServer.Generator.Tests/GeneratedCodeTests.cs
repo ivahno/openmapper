@@ -86,13 +86,13 @@ public sealed class GeneratedCodeTests
     }
 
     [Fact]
-    public void Rows_are_read_by_ordinals_resolved_once_from_the_column_names()
+    public void Rows_are_read_by_compile_time_ordinals_with_shape_verification()
     {
         var source = Generated("BySkuAsync");
 
         source.Should().Contain("new string[] { @\"ItemId\", @\"Sku\", @\"Name\", @\"Price\", @\"ShippedOn\", @\"IsActive\" }");
-        source.Should().Contain("Name = __reader.IsDBNull(__o[2]) ? null : __reader.GetString(__o[2])");
-        source.Should().Contain("ShippedOn = __reader.IsDBNull(__o[4]) ? null : __reader.GetFieldValue<global::System.DateOnly>(__o[4])");
+        source.Should().Contain("Name = __reader.IsDBNull(2) ? null : __reader.GetString(2)");
+        source.Should().Contain("ShippedOn = __reader.IsDBNull(4) ? null : __reader.GetFieldValue<global::System.DateOnly>(4)");
         source.Should().NotContain("Note =", "[SqlIgnore] members are not mapped");
     }
 
@@ -101,13 +101,13 @@ public sealed class GeneratedCodeTests
     {
         var source = Generated("PageAsync");
 
-        source.Should().Contain("new global::Shop.Data.ItemWithWarehouse(__reader.GetInt32(__o[0]), __reader.GetString(__o[1]), __reader.IsDBNull(__o[2]) ? null : __reader.GetString(__o[2]))");
+        source.Should().Contain("new global::Shop.Data.ItemWithWarehouse(__reader.GetInt32(0), __reader.GetString(1), __reader.IsDBNull(2) ? null : __reader.GetString(2))");
     }
 
     [Fact]
     public void Data_modification_returning_int_reports_the_row_count()
     {
-        Generated("RenameAsync").Should().Contain("SqlServerExecution.RowCountAsync(");
+        Generated("RenameAsync").Should().Contain("SELECT @@ROWCOUNT;").And.Contain("SqlExecution.ScalarAsync<int>(");
         Generated("DeleteAsync").Should().Contain("SqlExecution.ExecuteAsync(");
         Generated("AddShipmentAsync").Should().Contain("(\"@no\", global::System.Data.SqlDbType.VarChar) { Size = global::OpenAutoMapper.Sql.SqlServer.SqlServerParameters.SizeFor(no, 16, -1),");
     }
@@ -117,7 +117,7 @@ public sealed class GeneratedCodeTests
     {
         var source = Generated("ByIdsAsync");
 
-        source.Should().Contain("SqlServerParameters.Structured(\"@ids\", \"dbo.IntList\", global::OpenAutoMapper.Sql.SqlServer.SqlServerTvp.Ints(ids))");
+        source.Should().Contain("SqlServerParameters.StructuredInts(\"@ids\", \"dbo.IntList\", ids)");
     }
 
     [Fact]

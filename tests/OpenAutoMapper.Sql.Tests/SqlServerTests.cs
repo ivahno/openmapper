@@ -66,6 +66,28 @@ public class SqlServerParametersTests
         ((System.Collections.Generic.IEnumerable<Microsoft.Data.SqlClient.Server.SqlDataRecord>)withRows.Value).Should().HaveCount(2);
 
         SqlServerParameters.Structured("@ids", "dbo.IntList", SqlServerTvp.Ints([])).Value.Should().BeNull();
+
+        // Already-materialized collections are passed through without copying into a second list.
+        var existing = SqlServerTvp.Ints([7, 8]);
+        SqlServerParameters.Structured("@ids", "dbo.IntList", existing).Value.Should().BeSameAs(existing);
+    }
+
+    [Fact]
+    public void Streaming_tvp_helpers_yield_values_and_pass_empty_as_null()
+    {
+        var streamed = SqlServerParameters.StructuredInts("@ids", "dbo.IntList", Enumerable.Range(10, 3));
+        streamed.SqlDbType.Should().Be(SqlDbType.Structured);
+        streamed.TypeName.Should().Be("dbo.IntList");
+        var seen = new System.Collections.Generic.List<int>();
+        foreach (var record in (System.Collections.Generic.IEnumerable<Microsoft.Data.SqlClient.Server.SqlDataRecord>)streamed.Value)
+        {
+            seen.Add(record.GetInt32(0));
+        }
+
+        seen.Should().Equal(10, 11, 12);
+        SqlServerParameters.StructuredInts("@ids", "dbo.IntList", Enumerable.Empty<int>()).Value.Should().BeNull();
+        SqlServerParameters.StructuredBigInts("@ids", "dbo.BigIntList", []).Value.Should().BeNull();
+        SqlServerParameters.StructuredGuids("@ids", "dbo.GuidList", []).Value.Should().BeNull();
     }
 
     [Fact]
@@ -202,6 +224,12 @@ public class SqlServerStoreTypeTests
     [InlineData("")]
     [InlineData("varchar(")]
     [InlineData("varchar(abc)")]
+    [InlineData("varchar(0)")]
+    [InlineData("char(max)")]
+    [InlineData("decimal(300,0)")]
+    [InlineData("decimal(39,0)")]
+    [InlineData("decimal(5,6)")]
+    [InlineData("datetime2(8)")]
     [InlineData("timestamptz")]
     [InlineData("geography")]
     public void Rejects_unknown_or_malformed_names(string text)

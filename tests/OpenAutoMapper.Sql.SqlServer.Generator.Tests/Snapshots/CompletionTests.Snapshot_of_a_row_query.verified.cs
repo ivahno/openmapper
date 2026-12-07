@@ -11,9 +11,9 @@ namespace Probe
         [global::System.CodeDom.Compiler.GeneratedCode("OpenAutoMapper.Sql.SqlServer.Generator", "1.1.0")]
         public static partial global::System.Threading.Tasks.Task<global::Probe.IdCode?> Row(global::OpenAutoMapper.Sql.ISqlSession s, string sku, global::System.Threading.CancellationToken ct)
         {
-            var __command = s.CreateCommand(@"SELECT ItemId AS Id, Sku AS Code FROM dbo.Item WHERE Sku = @sku;");
+            var __command = (global::Microsoft.Data.SqlClient.SqlCommand)s.CreateCommand(@"SELECT ItemId AS Id, Sku AS Code FROM dbo.Item WHERE Sku = @sku;");
             __command.Parameters.Add(new global::Microsoft.Data.SqlClient.SqlParameter("@sku", global::System.Data.SqlDbType.VarChar) { Size = global::OpenAutoMapper.Sql.SqlServer.SqlServerParameters.SizeFor(sku, 20, -1), Value = (object?)sku ?? global::System.DBNull.Value });
-            return global::OpenAutoMapper.Sql.SqlExecution.QueryFirstOrDefaultAsync<global::Probe.IdCode>(__command, __oam_columns_Probe_Q_Row_d4e8a33d_g_cs, @"Probe.Q.Row", static (__reader, __o) => new global::Probe.IdCode { Id = __reader.GetInt32(__o[0]), Code = __reader.GetString(__o[1]) }, ct);
+            return global::OpenAutoMapper.Sql.SqlExecution.QueryFirstOrDefaultAsync<global::Probe.IdCode>(__command, __oam_columns_Probe_Q_Row_d4e8a33d_g_cs, @"Probe.Q.Row", static __reader => new global::Probe.IdCode { Id = __reader.GetInt32(0), Code = __reader.GetString(1) }, ct);
         }
     }
 }

@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using FluentAssertions;
@@ -68,5 +69,30 @@ public sealed class DotnetOutputTests
         var framework = await Dotnet.FrameworkAsync("App.csproj", run, CancellationToken.None);
 
         framework.Should().Be("net8.0");
+    }
+
+    [Fact]
+    public void An_unrelated_json_object_before_msbuild_output_is_ignored()
+    {
+        using var document = Dotnet.ParseJson("{\"unrelated\": true}\n" + Json + "\n");
+
+        document.RootElement.GetProperty("Properties").GetProperty("ProjectAssetsFile").GetString().Should().Be("/src/App/obj/project.assets.json");
+    }
+
+    [Fact]
+    public async Task RunForResult_reads_clean_json_from_getResultOutputFile_when_written()
+    {
+        ProcessRunner run = (_, arguments, _, _) =>
+        {
+            var flag = arguments.Single(a => a.StartsWith("-getResultOutputFile:", StringComparison.Ordinal));
+            System.IO.File.WriteAllText(flag.Substring("-getResultOutputFile:".Length), Json);
+            return Task.FromResult(new ProcessResult(0, "noisy stdout { not json }", ""));
+        };
+
+        var (_, output) = await Dotnet.RunForResultAsync(run, ["build", "App.csproj", "-getItem:Analyzer"], ".", CancellationToken.None);
+
+        var (analyzers, assets) = DoctorCommand.ParseBuild(output);
+        analyzers.Should().ContainSingle();
+        assets.Should().Be("/src/App/obj/project.assets.json");
     }
 }

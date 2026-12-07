@@ -337,6 +337,8 @@ public sealed class SqlServerSchemaDescriber : ISqlSchemaDescriber
             "char" or "varchar" or "nchar" or "nvarchar" or "binary" or "varbinary" =>
                 $"{name}({(column.ColumnSize is null or < 0 or > 8000 ? "max" : column.ColumnSize.Value.ToString(System.Globalization.CultureInfo.InvariantCulture))})",
             "decimal" or "numeric" => $"{name}({column.NumericPrecision},{column.NumericScale})",
+            "datetime2" or "datetimeoffset" or "time" when column.NumericScale is >= 0 and <= 7 =>
+                $"{name}({column.NumericScale.Value.ToString(System.Globalization.CultureInfo.InvariantCulture)})",
             _ => name,
         };
     }

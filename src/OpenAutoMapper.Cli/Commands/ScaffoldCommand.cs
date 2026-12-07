@@ -66,13 +66,16 @@ internal static class ScaffoldCommand
 
         // One broken or unreadable object (a view over a dropped column, a table the login can't read) must not
         // stop the rest: it is skipped and named, and the exit code says the output is incomplete.
+        var allFlags = selected.Count > 1 ? await catalog.AllColumnFlagsAsync(cancellationToken).ConfigureAwait(false) : null;
         var tables = new List<CatalogTable>();
         var skipped = new List<string>();
         foreach (var (schema, name, isView) in selected)
         {
             try
             {
-                tables.Add(await catalog.TableAsync(schema, name, isView, cancellationToken).ConfigureAwait(false));
+                Dictionary<string, (bool Key, bool Identity, bool Computed, string Type)>? preloaded = null;
+                allFlags?.TryGetValue((schema, name), out preloaded);
+                tables.Add(await catalog.TableAsync(schema, name, isView, cancellationToken, preloaded).ConfigureAwait(false));
             }
             catch (Exception exception) when (exception is SqlDescribeException or CliException or Microsoft.Data.SqlClient.SqlException)
             {

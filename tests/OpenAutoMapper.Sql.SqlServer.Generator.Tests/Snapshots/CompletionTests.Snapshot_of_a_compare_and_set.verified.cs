@@ -11,13 +11,13 @@ namespace Probe
         [global::System.CodeDom.Compiler.GeneratedCode("OpenAutoMapper.Sql.SqlServer.Generator", "1.1.0")]
         public static partial global::System.Threading.Tasks.Task<byte[]?> CompareAndSet(global::OpenAutoMapper.Sql.ISqlSession s, int quantity, string no, byte[] rv, global::System.Threading.CancellationToken ct)
         {
-            var __command = s.CreateCommand(@"DECLARE @__oam_output TABLE ([RV] binary(8) NOT NULL);
+            var __command = (global::Microsoft.Data.SqlClient.SqlCommand)s.CreateCommand(@"DECLARE @__oam_output TABLE ([RV] binary(8) NOT NULL);
 UPDATE dbo.Shipment SET Quantity = @quantity OUTPUT INSERTED.RV INTO @__oam_output WHERE ShipmentNo = @no AND RV = @rv;
 SELECT [RV] FROM @__oam_output;");
             __command.Parameters.Add(new global::Microsoft.Data.SqlClient.SqlParameter("@quantity", global::System.Data.SqlDbType.Int) { Value = quantity });
             __command.Parameters.Add(new global::Microsoft.Data.SqlClient.SqlParameter("@no", global::System.Data.SqlDbType.VarChar) { Size = global::OpenAutoMapper.Sql.SqlServer.SqlServerParameters.SizeFor(no, 16, -1), Value = (object?)no ?? global::System.DBNull.Value });
             __command.Parameters.Add(new global::Microsoft.Data.SqlClient.SqlParameter("@rv", global::System.Data.SqlDbType.Timestamp) { Value = (object?)rv ?? global::System.DBNull.Value });
-            return global::OpenAutoMapper.Sql.SqlExecution.QueryFirstOrDefaultAsync<byte[]?>(__command, global::System.Array.Empty<string>(), @"Probe.Q.CompareAndSet", static (__reader, __o) => __reader.IsDBNull(0) ? null : __reader.GetFieldValue<byte[]>(0), ct);
+            return global::OpenAutoMapper.Sql.SqlExecution.QueryFirstOrDefaultAsync<byte[]?>(__command, static __reader => __reader.IsDBNull(0) ? null : __reader.GetFieldValue<byte[]>(0), ct);
         }
     }
 }

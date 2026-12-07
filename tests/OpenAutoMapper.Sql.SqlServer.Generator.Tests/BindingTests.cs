@@ -52,7 +52,7 @@ public sealed class BindingTests
             """);
 
         Clean(run);
-        Source(run).Should().Contain("RowCountAsync(");
+        Source(run).Should().Contain("SELECT @@ROWCOUNT;").And.Contain("SqlExecution.ScalarAsync<int>(");
     }
 
     [Fact]
@@ -109,7 +109,7 @@ public sealed class BindingTests
         Clean(run);
         var all = string.Join("\n", run.GeneratedSources);
         all.Should().Contain("GetFieldValue<global::System.DateOnly>(0)").And.Contain("GetFieldValue<global::System.TimeOnly>(0)");
-        all.Should().Contain("(global::Probe.Grade)global::System.Convert.ToInt64(__reader.GetValue(0)");
+        all.Should().Contain("(global::Probe.Grade)__reader.GetByte(0)");
         all.Should().NotContain("ScalarAsync");
     }
 

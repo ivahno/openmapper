@@ -44,11 +44,8 @@ for proj in \
   fi
 done
 
-# The standalone generator package is best effort, as before (NU5017 when it has
-# nothing to pack); consumers get the generator through the OpenAutoMapper package.
-echo "==> Packing OpenAutoMapper.Generator (best effort)"
-dotnet pack "$REPO_ROOT/src/OpenAutoMapper.Generator/OpenAutoMapper.Generator.csproj" "${PACK_OPTS[@]}" >/dev/null \
-  || echo "    (skipped: the generator project produced no standalone package)"
+# Consumers get the mapper generator bundled inside OpenAutoMapper.nupkg (just as the SQL generator ships inside
+# OpenAutoMapper.Sql.SqlServer.nupkg); do not produce a separate OpenAutoMapper.Generator.nupkg.
 
 VERSION="${PACK_VERSION:-$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' "$REPO_ROOT/Directory.Build.props" | head -1)}"
 META_PKG="$OUT/OpenAutoMapper.$VERSION.nupkg"
@@ -62,15 +59,14 @@ for id in OpenAutoMapper.Abstractions OpenAutoMapper.Core OpenAutoMapper OpenAut
   fi
 done
 
-# release.yml pushes every package in the output folder, so it must hold exactly the expected ones (the standalone
-# generator package is optional, see above).
+# release.yml pushes every package in the output folder, so it must hold exactly the expected ones.
 for pkg in "$OUT"/*.nupkg "$OUT"/*.snupkg; do
   [ -e "$pkg" ] || continue
   name="$(basename "$pkg")"
   id="${name%.$VERSION.nupkg}"
   id="${id%.$VERSION.snupkg}"
   case "$id" in
-    OpenAutoMapper.Abstractions|OpenAutoMapper.Core|OpenAutoMapper|OpenAutoMapper.DependencyInjection|OpenAutoMapper.Generator|\
+    OpenAutoMapper.Abstractions|OpenAutoMapper.Core|OpenAutoMapper|OpenAutoMapper.DependencyInjection|\
     OpenAutoMapper.Sql|OpenAutoMapper.Sql.SqlServer|OpenAutoMapper.Sql.Testing|OpenAutoMapper.Cli) ;;
     *)
       echo "FAIL: unexpected package in $OUT: $name (expected version $VERSION of a known package)"

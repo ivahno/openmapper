@@ -1,7 +1,9 @@
 #nullable enable
 
 using System;
+using System.Collections;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Data;
 using Microsoft.Data.SqlClient;
 using Microsoft.Data.SqlClient.Server;
@@ -80,6 +82,33 @@ public static class SqlServerParameters
         return new SqlParameter(name, SqlDbType.Structured) { TypeName = typeName, Value = value };
     }
 
+    /// <summary>Streaming TVP for generated methods: sends int values with O(1) memory (reuses one SqlDataRecord).</summary>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public static SqlParameter StructuredInts(string name, string typeName, IEnumerable<int>? values) =>
+        new(name, SqlDbType.Structured)
+        {
+            TypeName = typeName,
+            Value = SqlServerTvp.StreamNonEmpty(values, SqlServerTvp.DefaultIntMeta, static (r, v) => r.SetInt32(0, v)),
+        };
+
+    /// <summary>Streaming TVP for generated methods: sends long values with O(1) memory (reuses one SqlDataRecord).</summary>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public static SqlParameter StructuredBigInts(string name, string typeName, IEnumerable<long>? values) =>
+        new(name, SqlDbType.Structured)
+        {
+            TypeName = typeName,
+            Value = SqlServerTvp.StreamNonEmpty(values, SqlServerTvp.DefaultBigIntMeta, static (r, v) => r.SetInt64(0, v)),
+        };
+
+    /// <summary>Streaming TVP for generated methods: sends Guid values with O(1) memory (reuses one SqlDataRecord).</summary>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public static SqlParameter StructuredGuids(string name, string typeName, IEnumerable<Guid>? values) =>
+        new(name, SqlDbType.Structured)
+        {
+            TypeName = typeName,
+            Value = SqlServerTvp.StreamNonEmpty(values, SqlServerTvp.DefaultGuidMeta, static (r, v) => r.SetGuid(0, v)),
+        };
+
     /// <summary>
     /// The size to give a string parameter declared as <paramref name="size"/>. SqlClient silently
     /// truncates a longer value, so that a 25-character value would match a varchar(20) key on its first
@@ -138,20 +167,55 @@ public static class SqlServerParameters
         return parameter;
     }
 
-    private static List<SqlDataRecord>? NullIfEmpty(IEnumerable<SqlDataRecord> rows)
+    private static IEnumerable<SqlDataRecord>? NullIfEmpty(IEnumerable<SqlDataRecord> rows)
     {
-        using var enumerator = rows.GetEnumerator();
+        if (rows is ICollection<SqlDataRecord> collection)
+        {
+            return collection.Count == 0 ? null : rows;
+        }
+
+        if (rows is IReadOnlyCollection<SqlDataRecord> readOnly)
+        {
+            return readOnly.Count == 0 ? null : rows;
+        }
+
+        var enumerator = rows.GetEnumerator();
         if (!enumerator.MoveNext())
         {
+            enumerator.Dispose();
             return null;
         }
 
-        var materialized = new List<SqlDataRecord> { enumerator.Current };
-        while (enumerator.MoveNext())
+        return new PrimedRecordSequence(enumerator.Current, enumerator);
+    }
+
+    private sealed class PrimedRecordSequence(SqlDataRecord first, IEnumerator<SqlDataRecord> rest) : IEnumerable<SqlDataRecord>
+    {
+        private bool _consumed;
+
+        public IEnumerator<SqlDataRecord> GetEnumerator()
         {
-            materialized.Add(enumerator.Current);
+            if (_consumed)
+            {
+                throw new InvalidOperationException("A streamed TVP sequence can be enumerated only once.");
+            }
+
+            _consumed = true;
+            return Iterate();
         }
 
-        return materialized;
+        private IEnumerator<SqlDataRecord> Iterate()
+        {
+            using (rest)
+            {
+                yield return first;
+                while (rest.MoveNext())
+                {
+                    yield return rest.Current;
+                }
+            }
+        }
+
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
     }
 }

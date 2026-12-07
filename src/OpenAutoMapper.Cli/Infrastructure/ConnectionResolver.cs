@@ -66,6 +66,11 @@ internal static class ConnectionResolver
         var secretsId = XDocument.Load(file).Descendants().FirstOrDefault(e => e.Name.LocalName == "UserSecretsId")?.Value.Trim();
         if (!string.IsNullOrEmpty(secretsId))
         {
+            if (secretsId.IndexOfAny(['/', '\\']) >= 0 || secretsId.Contains("..", StringComparison.Ordinal) || Path.IsPathRooted(secretsId))
+            {
+                throw new CliException($"Invalid UserSecretsId in {Path.GetFileName(file)}.");
+            }
+
             var secrets = Path.Combine(userSecretsRoot, secretsId, "secrets.json");
             if (File.Exists(secrets) && Find(secrets, name, redactor) is { } found)
             {

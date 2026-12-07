@@ -212,7 +212,7 @@ internal static class MapperImplEmitter
 
             var methodName = MappingCodeEmitter.GetMapMethodName(pair);
             sb.OpenBrace(); // own scope: one source type can map to several destinations
-            sb.AppendLine($"if (source is {pair.SourceFullName} src_{SanitizeName(pair.SourceName)} && typeof(TDestination) == typeof({pair.DestFullName}))");
+            sb.AppendLine($"if (typeof(TDestination) == typeof({pair.DestFullName}) && source is {pair.SourceFullName} src_{SanitizeName(pair.SourceName)})");
             sb.Indent();
             sb.AppendLine($"return (TDestination)(object)src_{SanitizeName(pair.SourceName)}.{methodName}();");
             sb.Unindent();
@@ -248,7 +248,7 @@ internal static class MapperImplEmitter
 
             var methodName = MappingCodeEmitter.GetMapMethodName(pair);
             sb.OpenBrace(); // own scope: one source type can map to several destinations
-            sb.AppendLine($"if (source is {pair.SourceFullName} src_{SanitizeName(pair.SourceName)} && typeof(TDestination) == typeof({pair.DestFullName}))");
+            sb.AppendLine($"if (typeof(TDestination) == typeof({pair.DestFullName}) && source is {pair.SourceFullName} src_{SanitizeName(pair.SourceName)})");
             sb.Indent();
             sb.AppendLine($"return (TDestination)(object)src_{SanitizeName(pair.SourceName)}.{methodName}();");
             sb.Unindent();
@@ -424,7 +424,7 @@ internal static class MapperImplEmitter
 
             var methodName = MappingCodeEmitter.GetMapMethodName(pair);
             sb.OpenBrace(); // own scope: one source type can map to several destinations
-            sb.AppendLine($"if (source is {pair.SourceFullName} src_{SanitizeName(pair.SourceName)}_{SanitizeName(pair.MappingName)} && typeof(TDestination) == typeof({pair.DestFullName}) && string.Equals(mappingName, \"{pair.MappingName}\", global::System.StringComparison.Ordinal))");
+            sb.AppendLine($"if (typeof(TDestination) == typeof({pair.DestFullName}) && source is {pair.SourceFullName} src_{SanitizeName(pair.SourceName)}_{SanitizeName(pair.MappingName)} && string.Equals(mappingName, \"{pair.MappingName}\", global::System.StringComparison.Ordinal))");
             sb.Indent();
             sb.AppendLine($"return (TDestination)(object)src_{SanitizeName(pair.SourceName)}_{SanitizeName(pair.MappingName)}.{methodName}();");
             sb.Unindent();
@@ -459,7 +459,7 @@ internal static class MapperImplEmitter
             if (match.IsInitOnly)
                 continue;
 
-            var assignment = EmitInlineAssignment(match, srcVar);
+            var assignment = EmitInlineAssignment(match, srcVar, pair.AllowNullCollections);
             bool hasPreCondition = match.PreConditionExpression is not null;
             bool hasCondition = match.ConditionExpression is not null;
 
@@ -506,7 +506,7 @@ internal static class MapperImplEmitter
         }
     }
 
-    private static string EmitInlineAssignment(PropertyMatchDescriptor match, string sourceVarName)
+    private static string EmitInlineAssignment(PropertyMatchDescriptor match, string sourceVarName, bool allowNullCollections)
     {
         // DictionaryToObject: use dictionary key access
         if (match.ConversionKind == ConversionKind.DictionaryToObject)
@@ -533,180 +533,21 @@ internal static class MapperImplEmitter
                 : resolverExpr;
         }
 
-        // A path through a navigation that is null gives what a null source member gives (SourcePaths).
-        var converted = SourcePaths.Guarded(sourceVarName, match.SourcePropertyName, match.SourcePropertyType,
-            access => EmitInlineConversion(match, access));
+        // A path through a navigation that is null yields the destination's null-navigation fallback.
+        var converted = SourcePaths.Guarded(sourceVarName, match.SourcePropertyName,
+            MappingCodeEmitter.EmitNullNavigationFallback(match, allowNullCollections),
+            access => MappingCodeEmitter.EmitConversionExpression(match, access, allowNullCollections));
 
         return match.NullSubstituteExpression is not null
             ? $"{converted} ?? ({match.NullSubstituteExpression})"
             : converted;
     }
 
-    private static string EmitInlineConversion(PropertyMatchDescriptor match, string sourceAccess)
-    {
-        switch (match.ConversionKind)
-        {
-            case ConversionKind.Direct:
-            case ConversionKind.ImplicitCast:
-                return sourceAccess;
-
-            case ConversionKind.ExplicitCast:
-                return $"({match.DestPropertyType}){sourceAccess}";
-
-            case ConversionKind.ToString:
-                return $"{sourceAccess}.ToString()";
-
-            case ConversionKind.Parse:
-                return $"({match.DestPropertyType})global::System.Enum.Parse(typeof({match.DestPropertyType}), {sourceAccess})";
-
-            case ConversionKind.EnumByName:
-                return EmitEnumByNameSwitchInline(match, sourceAccess);
-
-            case ConversionKind.EnumByValue:
-                return $"({match.DestPropertyType})(int){sourceAccess}";
-
-            case ConversionKind.EnumFlagsByValue:
-                return $"({match.DestPropertyType})(int){sourceAccess}";
-
-            case ConversionKind.Nested:
-                var destSimpleName = GetSimpleName(match.DestPropertyType);
-                return $"{sourceAccess}?.MapTo{destSimpleName}()";
-
-            case ConversionKind.Collection:
-                return EmitCollectionInlineAssignment(match, sourceAccess, false);
-
-            case ConversionKind.Dictionary:
-                return EmitDictionaryInlineAssignment(match, sourceAccess, false);
-
-            case ConversionKind.NullableUnwrap:
-                return $"{sourceAccess}.GetValueOrDefault()";
-
-            case ConversionKind.NullableWrap:
-                return $"({match.DestPropertyType}){sourceAccess}";
-
-            case ConversionKind.NullableConvert:
-                return $"{sourceAccess}.HasValue ? ({match.DestPropertyType}){sourceAccess}.Value : default({match.DestPropertyType})";
-
-            case ConversionKind.DictionaryToObject:
-                return sourceAccess; // handled in EmitInlineAssignment
-
-            case ConversionKind.EnumByNameCaseInsensitive:
-                return EmitEnumByNameCaseInsensitiveSwitchInline(match, sourceAccess);
-
-            default:
-                return sourceAccess;
-        }
-    }
-
-    private static string EmitEnumByNameCaseInsensitiveSwitchInline(PropertyMatchDescriptor match, string sourceAccess)
-    {
-        if (match.EnumMembers is null || match.EnumMembers.Value.Length == 0)
-        {
-            return $"({match.DestPropertyType})global::System.Enum.Parse(typeof({match.DestPropertyType}), {sourceAccess}.ToString())";
-        }
-
-        var sb = new System.Text.StringBuilder();
-        sb.Append(sourceAccess);
-        sb.Append(".ToString().ToUpperInvariant() switch { ");
-
-        foreach (var pair in match.EnumMembers.Value)
-        {
-            sb.Append($"\"{pair.SourceMemberName.ToUpperInvariant()}\" => {match.DestPropertyType}.{pair.DestMemberName}, ");
-        }
-
-        sb.Append($"var __v => ({match.DestPropertyType})global::System.Enum.Parse(typeof({match.DestPropertyType}), __v, true)");
-        sb.Append(" }");
-        return sb.ToString();
-    }
-
-    private static string EmitEnumByNameSwitchInline(PropertyMatchDescriptor match, string sourceAccess)
-    {
-        if (match.EnumMembers is null || match.EnumMembers.Value.Length == 0)
-        {
-            return $"({match.DestPropertyType})global::System.Enum.Parse(typeof({match.DestPropertyType}), {sourceAccess}.ToString())";
-        }
-
-        var sb = new System.Text.StringBuilder();
-        sb.Append(sourceAccess);
-        sb.Append(" switch { ");
-
-        foreach (var pair in match.EnumMembers.Value)
-        {
-            sb.Append($"{match.SourcePropertyType}.{pair.SourceMemberName} => {match.DestPropertyType}.{pair.DestMemberName}, ");
-        }
-
-        sb.Append($"_ => throw new global::System.InvalidOperationException($\"Cannot map enum value {{{sourceAccess}}} to {match.DestPropertyType}.\")");
-        sb.Append(" }");
-        return sb.ToString();
-    }
-
-    private static string EmitCollectionInlineAssignment(PropertyMatchDescriptor match, string sourceAccess, bool allowNullCollections)
-    {
-        var srcElem = match.SourceElementType;
-        var dstElem = match.DestElementType;
-        bool sameElement = string.Equals(srcElem, dstElem, StringComparison.Ordinal);
-
-        string selectExpr;
-        if (sameElement || srcElem is null || dstElem is null)
-        {
-            selectExpr = sourceAccess;
-        }
-        else
-        {
-            var dstElemSimple = GetSimpleName(dstElem);
-            selectExpr = $"{sourceAccess}.Select(x => x.MapTo{dstElemSimple}())";
-        }
-
-        string nullFallback;
-        if (allowNullCollections)
-        {
-            nullFallback = "null";
-        }
-        else
-        {
-            switch (match.DestCollectionKind)
-            {
-                case CollectionKind.Array:
-                    nullFallback = $"global::System.Array.Empty<{dstElem ?? srcElem}>()";
-                    break;
-                case CollectionKind.HashSet:
-                    nullFallback = $"new global::System.Collections.Generic.HashSet<{dstElem ?? srcElem}>()";
-                    break;
-                default:
-                    nullFallback = $"new global::System.Collections.Generic.List<{dstElem ?? srcElem}>()";
-                    break;
-            }
-        }
-
-        switch (match.DestCollectionKind)
-        {
-            case CollectionKind.Array:
-                return $"{sourceAccess} is not null ? {selectExpr}.ToArray() : {nullFallback}";
-
-            case CollectionKind.HashSet:
-                return $"{sourceAccess} is not null ? new global::System.Collections.Generic.HashSet<{dstElem ?? srcElem}>({selectExpr}) : {nullFallback}";
-
-            case CollectionKind.List:
-            default:
-                return $"{sourceAccess} is not null ? {selectExpr}.ToList() : {nullFallback}";
-        }
-    }
-
-    private static string EmitDictionaryInlineAssignment(PropertyMatchDescriptor match, string sourceAccess, bool allowNullCollections)
-    {
-        var keyType = match.DictKeyType ?? "object";
-        var valType = match.DictValueType ?? "object";
-        var nullFallback = allowNullCollections
-            ? "null"
-            : $"new global::System.Collections.Generic.Dictionary<{keyType}, {valType}>()";
-        return $"{sourceAccess} is not null ? new global::System.Collections.Generic.Dictionary<{keyType}, {valType}>({sourceAccess}) : {nullFallback}";
-    }
-
     /// <summary>
     /// Collection-root dispatch: <c>Map&lt;List&lt;TDest&gt;&gt;(items)</c> (and arrays and the common collection
-    /// interfaces) when only the element map <c>TSource -&gt; TDest</c> is configured. Elements go through
-    /// <c>Map&lt;TDest&gt;</c>, so they map exactly as a single object would. The instantiations are known at
-    /// compile time, so this stays reflection-free (Native AOT safe).
+    /// interfaces) when only the element map <c>TSource -&gt; TDest</c> is configured. Checks destination type
+    /// first so non-matching branches fold away under JIT/AOT, and maps each element directly through its generated
+    /// extension method instead of re-entering <c>Map&lt;TDest&gt;</c>.
     /// </summary>
     private static void EmitCollectionRootBranches(SourceStringBuilder sb, List<TypePairDescriptor> typePairs)
     {
@@ -719,35 +560,43 @@ internal static class MapperImplEmitter
             var src = pair.SourceFullName;
             var dst = pair.DestFullName;
             var items = "items_" + SanitizeName(pair.SourceName);
+            var mapMethod = MappingCodeEmitter.GetMapMethodName(pair);
             const string Generic = "global::System.Collections.Generic.";
 
             sb.OpenBrace(); // own scope for the pattern variable
-            sb.AppendLine($"if (source is {Generic}IEnumerable<{src}> {items})");
-            sb.OpenBrace();
-            sb.AppendLine($"if (typeof(TDestination) == typeof({Generic}List<{dst}>)");
+            sb.AppendLine($"if ((typeof(TDestination) == typeof({Generic}List<{dst}>)");
             sb.Indent();
             foreach (var iface in new[] { "IEnumerable", "IList", "ICollection", "IReadOnlyList", "IReadOnlyCollection" })
             {
                 sb.AppendLine($"|| typeof(TDestination) == typeof({Generic}{iface}<{dst}>)");
             }
             sb.Unindent();
-            sb.AppendLine(")");
+            sb.AppendLine($") && source is {Generic}IEnumerable<{src}> {items})");
             sb.Indent();
-            sb.AppendLine($"return (TDestination)(object)MapAll<{src}, {dst}>({items});");
+            sb.AppendLine($"return (TDestination)(object)MapAll<{src}, {dst}>({items}, static x => x.{mapMethod}());");
             sb.Unindent();
-            sb.AppendLine($"if (typeof(TDestination) == typeof({dst}[]))");
+            sb.AppendLine($"if (typeof(TDestination) == typeof({dst}[]) && source is {Generic}IEnumerable<{src}> {items}_arr)");
             sb.Indent();
-            sb.AppendLine($"return (TDestination)(object)MapAll<{src}, {dst}>({items}).ToArray();");
+            sb.AppendLine($"return (TDestination)(object)MapAllToArray<{src}, {dst}>({items}_arr, static x => x.{mapMethod}());");
             sb.Unindent();
-            sb.CloseBrace();
             sb.CloseBrace();
         }
     }
 
     private static void EmitMapAllHelper(SourceStringBuilder sb)
     {
-        sb.AppendLine("private global::System.Collections.Generic.List<TDestElement> MapAll<TSourceElement, TDestElement>(global::System.Collections.Generic.IEnumerable<TSourceElement> items)");
+        sb.AppendLine("private static global::System.Collections.Generic.List<TDestElement> MapAll<TSourceElement, TDestElement>(global::System.Collections.Generic.IEnumerable<TSourceElement> items, global::System.Func<TSourceElement, TDestElement> map)");
         sb.OpenBrace();
+        sb.AppendLine("if (items is global::System.Collections.Generic.List<TSourceElement> sourceList)");
+        sb.OpenBrace();
+        sb.AppendLine("var result = new global::System.Collections.Generic.List<TDestElement>(sourceList.Count);");
+        sb.AppendLine("for (int i = 0; i < sourceList.Count; i++)");
+        sb.OpenBrace();
+        sb.AppendLine("var item = sourceList[i];");
+        sb.AppendLine("result.Add(item is null ? default! : map(item));");
+        sb.CloseBrace();
+        sb.AppendLine("return result;");
+        sb.CloseBrace();
         sb.AppendLine("var list = items is global::System.Collections.Generic.ICollection<TSourceElement> collection");
         sb.Indent();
         sb.AppendLine("? new global::System.Collections.Generic.List<TDestElement>(collection.Count)");
@@ -755,9 +604,36 @@ internal static class MapperImplEmitter
         sb.Unindent();
         sb.AppendLine("foreach (var item in items)");
         sb.OpenBrace();
-        sb.AppendLine("list.Add(item is null ? default! : Map<TDestElement>(item));");
+        sb.AppendLine("list.Add(item is null ? default! : map(item));");
         sb.CloseBrace();
         sb.AppendLine("return list;");
+        sb.CloseBrace();
+        sb.AppendLine();
+        sb.AppendLine("private static TDestElement[] MapAllToArray<TSourceElement, TDestElement>(global::System.Collections.Generic.IEnumerable<TSourceElement> items, global::System.Func<TSourceElement, TDestElement> map)");
+        sb.OpenBrace();
+        sb.AppendLine("if (items is TSourceElement[] sourceArray)");
+        sb.OpenBrace();
+        sb.AppendLine("if (sourceArray.Length == 0) return global::System.Array.Empty<TDestElement>();");
+        sb.AppendLine("var result = new TDestElement[sourceArray.Length];");
+        sb.AppendLine("for (int i = 0; i < sourceArray.Length; i++)");
+        sb.OpenBrace();
+        sb.AppendLine("var item = sourceArray[i];");
+        sb.AppendLine("result[i] = item is null ? default! : map(item);");
+        sb.CloseBrace();
+        sb.AppendLine("return result;");
+        sb.CloseBrace();
+        sb.AppendLine("if (items is global::System.Collections.Generic.ICollection<TSourceElement> collection)");
+        sb.OpenBrace();
+        sb.AppendLine("if (collection.Count == 0) return global::System.Array.Empty<TDestElement>();");
+        sb.AppendLine("var result = new TDestElement[collection.Count];");
+        sb.AppendLine("int index = 0;");
+        sb.AppendLine("foreach (var item in collection)");
+        sb.OpenBrace();
+        sb.AppendLine("result[index++] = item is null ? default! : map(item);");
+        sb.CloseBrace();
+        sb.AppendLine("return result;");
+        sb.CloseBrace();
+        sb.AppendLine("return MapAll(items, map).ToArray();");
         sb.CloseBrace();
     }
 

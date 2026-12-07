@@ -22,7 +22,13 @@ internal static class MetadataFileReader
         var markers = 0;
         foreach (var file in files)
         {
-            var tree = CSharpSyntaxTree.ParseText(File.ReadAllText(file), path: file);
+            var source = File.ReadAllText(file);
+            if (!source.Contains("SqlColumn", StringComparison.Ordinal) && !source.Contains("SqlMetadata", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var tree = CSharpSyntaxTree.ParseText(source, path: file);
             foreach (var list in tree.GetRoot().DescendantNodes().OfType<AttributeListSyntax>().Where(l => l.Target?.Identifier.IsKind(SyntaxKind.AssemblyKeyword) == true))
             {
                 foreach (var attribute in list.Attributes)
@@ -74,8 +80,12 @@ internal static class MetadataFileReader
             .Select(g => $"{g.First().Schema}.{g.First().Table}.{g.First().Column.Column} is declared {g.Count()} times: {string.Join(", ", g.Select(e => e.Location))}")
             .ToList();
         var tables = entries
-            .GroupBy(e => (e.Schema, e.Table))
-            .Select(g => new TableMetadata(g.Key.Schema, g.Key.Table, g.Select(e => e.Column).ToList()))
+            .GroupBy(e => (Schema: e.Schema.ToUpperInvariant(), Table: e.Table.ToUpperInvariant()))
+            .Select(g =>
+            {
+                var first = g.First();
+                return new TableMetadata(first.Schema, first.Table, g.Select(e => e.Column).ToList());
+            })
             .OrderBy(t => t.Name, StringComparer.Ordinal)
             .ToList();
         return new MetadataFiles(tables, problems, duplicates, markers);

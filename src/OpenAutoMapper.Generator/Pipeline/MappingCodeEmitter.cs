@@ -16,8 +16,6 @@ internal static class MappingCodeEmitter
         if (typePair.PropertyMatches.Length == 0 && !typePair.IsPolymorphicBase && typePair.ConvertUsingExpression is null && !typePair.HasConstructorMapping)
             return null;
 
-        _emitDeepClone = typePair.IsDeepClone;
-
         var sb = new SourceStringBuilder();
 
         var needsCollections = typePair.PropertyMatches.Any(m =>
@@ -238,7 +236,7 @@ internal static class MappingCodeEmitter
         {
             var match = typePair.PropertyMatches[i];
             var comma = i < typePair.PropertyMatches.Length - 1 ? "," : "";
-            var assignment = EmitPropertyAssignment(match, typePair.AllowNullCollections);
+            var assignment = EmitPropertyAssignment(match, typePair.AllowNullCollections, typePair.IsDeepClone);
             sb.AppendLine($"{match.DestPropertyName} = {assignment}{comma}");
         }
     }
@@ -265,7 +263,7 @@ internal static class MappingCodeEmitter
             if (match.IsInitOnly && match.ConditionExpression is null && match.PreConditionExpression is null
                 && !match.DestPropertyName.Contains("."))
             {
-                initOnlyProps.Add((match, EmitPropertyAssignment(match, typePair.AllowNullCollections)));
+                initOnlyProps.Add((match, EmitPropertyAssignment(match, typePair.AllowNullCollections, typePair.IsDeepClone)));
             }
         }
 
@@ -361,7 +359,7 @@ internal static class MappingCodeEmitter
             if (match.IsInitOnly && !match.DestPropertyName.Contains("."))
                 continue;
 
-            var assignment = EmitPropertyAssignment(match, typePair.AllowNullCollections);
+            var assignment = EmitPropertyAssignment(match, typePair.AllowNullCollections, typePair.IsDeepClone);
             bool hasPreCondition = match.PreConditionExpression is not null;
             bool hasCondition = match.ConditionExpression is not null;
 
@@ -427,7 +425,7 @@ internal static class MappingCodeEmitter
         sb.AppendLine($"{destVar}.{match.DestPropertyName} = {assignment};");
     }
 
-    private static string EmitPropertyAssignment(PropertyMatchDescriptor match, bool allowNullCollections = false)
+    private static string EmitPropertyAssignment(PropertyMatchDescriptor match, bool allowNullCollections = false, bool emitDeepClone = false)
     {
         // MemberValueResolver takes priority
         if (match.MemberValueResolverTypeName is not null)
@@ -448,9 +446,10 @@ internal static class MappingCodeEmitter
                 : resolverExpr;
         }
 
-        // A path through a navigation that is null gives what a null source member gives (SourcePaths).
-        var converted = SourcePaths.Guarded("source", match.SourcePropertyName, match.SourcePropertyType,
-            access => EmitConversionExpression(match, access, allowNullCollections));
+        // A path through a navigation that is null yields the destination's null-navigation fallback.
+        var converted = SourcePaths.Guarded("source", match.SourcePropertyName,
+            EmitNullNavigationFallback(match, allowNullCollections),
+            access => EmitConversionExpression(match, access, allowNullCollections, emitDeepClone));
 
         // NullSubstitute wraps the normal assignment
         return match.NullSubstituteExpression is not null
@@ -481,16 +480,29 @@ internal static class MappingCodeEmitter
         sb.CloseBrace();
     }
 
-    private static bool _emitDeepClone;
+    internal static string EmitNullNavigationFallback(PropertyMatchDescriptor match, bool allowNullCollections = false)
+    {
+        switch (match.ConversionKind)
+        {
+            case ConversionKind.Collection:
+                return EmitCollectionNullFallback(match, allowNullCollections);
+            case ConversionKind.Dictionary:
+                return allowNullCollections
+                    ? "null"
+                    : $"new global::System.Collections.Generic.Dictionary<{match.DictKeyType ?? "object"}, {match.DictValueType ?? "object"}>()";
+            default:
+                return $"default({match.DestPropertyType})";
+        }
+    }
 
-    private static string EmitConversionExpression(PropertyMatchDescriptor match, string sourceAccess, bool allowNullCollections = false)
+    internal static string EmitConversionExpression(PropertyMatchDescriptor match, string sourceAccess, bool allowNullCollections = false, bool emitDeepClone = false)
     {
         switch (match.ConversionKind)
         {
             case ConversionKind.Direct:
             case ConversionKind.ImplicitCast:
                 // Deep clone: for reference types that are same-typed, recursively clone
-                if (_emitDeepClone && !IsValueType(match.SourcePropertyType)
+                if (emitDeepClone && !IsValueType(match.SourcePropertyType)
                     && string.Equals(match.SourcePropertyType, match.DestPropertyType, StringComparison.Ordinal))
                 {
                     var simpleName = GetSimpleName(match.DestPropertyType);
@@ -523,7 +535,7 @@ internal static class MappingCodeEmitter
                 return $"{sourceAccess} is not null ? {sourceAccess}.MapTo{destSimpleName}() : default";
 
             case ConversionKind.Collection:
-                return EmitCollectionAssignment(match, sourceAccess, allowNullCollections);
+                return EmitCollectionAssignment(match, sourceAccess, allowNullCollections, emitDeepClone);
 
             case ConversionKind.Dictionary:
                 return EmitDictionaryAssignment(match, sourceAccess, allowNullCollections);
@@ -597,14 +609,30 @@ internal static class MappingCodeEmitter
         return sb.ToString();
     }
 
-    private static string EmitCollectionAssignment(PropertyMatchDescriptor match, string sourceAccess, bool allowNullCollections = false)
+    private static string EmitCollectionNullFallback(PropertyMatchDescriptor match, bool allowNullCollections)
+    {
+        if (allowNullCollections)
+        {
+            return "null";
+        }
+
+        var elem = match.DestElementType ?? match.SourceElementType;
+        return match.DestCollectionKind switch
+        {
+            CollectionKind.Array => $"global::System.Array.Empty<{elem}>()",
+            CollectionKind.HashSet => $"new global::System.Collections.Generic.HashSet<{elem}>()",
+            _ => $"new global::System.Collections.Generic.List<{elem}>()",
+        };
+    }
+
+    private static string EmitCollectionAssignment(PropertyMatchDescriptor match, string sourceAccess, bool allowNullCollections = false, bool emitDeepClone = false)
     {
         var srcElem = match.SourceElementType;
         var dstElem = match.DestElementType;
         bool sameElement = string.Equals(srcElem, dstElem, StringComparison.Ordinal);
 
         string selectExpr;
-        if (_emitDeepClone && sameElement && dstElem is not null && !IsValueType(dstElem))
+        if (emitDeepClone && sameElement && dstElem is not null && !IsValueType(dstElem))
         {
             // Deep clone: recursively clone each element even though types are identical
             var dstElemSimple = GetSimpleName(dstElem);
@@ -620,26 +648,7 @@ internal static class MappingCodeEmitter
             selectExpr = $"{sourceAccess}.Select(x => x.MapTo{dstElemSimple}())";
         }
 
-        string nullFallback;
-        if (allowNullCollections)
-        {
-            nullFallback = "null";
-        }
-        else
-        {
-            switch (match.DestCollectionKind)
-            {
-                case CollectionKind.Array:
-                    nullFallback = $"global::System.Array.Empty<{dstElem ?? srcElem}>()";
-                    break;
-                case CollectionKind.HashSet:
-                    nullFallback = $"new global::System.Collections.Generic.HashSet<{dstElem ?? srcElem}>()";
-                    break;
-                default:
-                    nullFallback = $"new global::System.Collections.Generic.List<{dstElem ?? srcElem}>()";
-                    break;
-            }
-        }
+        var nullFallback = EmitCollectionNullFallback(match, allowNullCollections);
 
         switch (match.DestCollectionKind)
         {

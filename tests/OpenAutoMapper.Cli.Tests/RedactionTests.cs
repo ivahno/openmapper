@@ -70,6 +70,28 @@ public sealed class RedactionTests
         sink.ToString().Should().Be("pass: ***\nnext Pwd=***;x");
     }
 
+    [Theory]
+    [InlineData("-c=Server=db.example;User Id=app;Password=ShortFlagSecret!")]
+    [InlineData("-c:Server=db.example;User Id=app;Password=ShortFlagSecret!")]
+    public void Short_connection_flag_forms_and_escaped_quote_passwords_are_redacted(string arg)
+    {
+        var redactor = new Redactor();
+        redactor.AddArguments(["sql", "scaffold", arg]);
+
+        redactor.Redact("failed for ShortFlagSecret!").Should().Be("failed for ***");
+    }
+
+    [Fact]
+    public void Escaped_double_quote_password_is_redacted_completely()
+    {
+        const string secret = "pa\"ss;word";
+        const string cs = "Server=db.example;User Id=app;Password=\"pa\"\"ss;word\";TrustServerCertificate=true";
+        var redactor = new Redactor();
+        redactor.AddConnectionString(cs);
+
+        redactor.Redact($"raw={cs} plain={secret}").Should().NotContain("word").And.NotContain(secret);
+    }
+
     internal static async Task<(int Exit, string Output)> Run(IReadOnlyList<string> args, CliServices? services = null)
     {
         var output = new StringWriter();
@@ -123,6 +145,19 @@ public sealed class ConnectionResolverTests : IDisposable
         var resolve = () => ConnectionResolver.Resolve(new ConnectionOptions(null, _directory, "Db", null), new Redactor(), TextWriter.Null, _ => null, _directory);
 
         resolve.Should().Throw<CliException>().WithMessage("No connection string 'Db' in App.csproj's appsettings, user secrets or ConnectionStrings__Db.");
+    }
+
+    [Theory]
+    [InlineData("../outside")]
+    [InlineData("nested/secret")]
+    [InlineData(@"nested\secret")]
+    public void UserSecretsId_with_path_traversal_is_rejected(string badId)
+    {
+        File.WriteAllText(Path.Combine(_directory, "App.csproj"), $"<Project><PropertyGroup><UserSecretsId>{badId}</UserSecretsId></PropertyGroup></Project>");
+
+        var resolve = () => ConnectionResolver.Resolve(new ConnectionOptions(null, _directory, "Db", null), new Redactor(), TextWriter.Null, _ => null, _directory);
+
+        resolve.Should().Throw<CliException>().WithMessage("Invalid UserSecretsId*");
     }
 }
 

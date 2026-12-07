@@ -30,7 +30,7 @@ internal static class DoctorCommand
         var framework = options.Framework ?? await Dotnet.FrameworkAsync(project, run, cancellationToken).ConfigureAwait(false);
         // -t:Build is needed: without a named target, -getItem reports items after evaluation only, which misses the
         // analyzers that packages and project references add during the build (the ones this checks).
-        var build = await run("dotnet", ["build", project, "-t:Build", "-f", framework, "-nologo", "-nodeReuse:false", "-getItem:Analyzer", "-getProperty:ProjectAssetsFile"], directory, cancellationToken).ConfigureAwait(false);
+        var (build, jsonOutput) = await Dotnet.RunForResultAsync(run, ["build", project, "-t:Build", "-f", framework, "-nologo", "-nodeReuse:false", "-getItem:Analyzer", "-getProperty:ProjectAssetsFile"], directory, cancellationToken).ConfigureAwait(false);
         if (build.ExitCode != 0)
         {
             error.WriteLine($"error: building {Path.GetFileName(project)} ({framework}) failed, so its analyzers can't be listed:");
@@ -42,12 +42,12 @@ internal static class DoctorCommand
         string? assetsFile;
         try
         {
-            (analyzers, assetsFile) = ParseBuild(build.Output);
+            (analyzers, assetsFile) = ParseBuild(jsonOutput);
         }
         catch (JsonException)
         {
             error.WriteLine("error: the build printed something other than the analyzer list it was asked for:");
-            error.WriteLine(Tail(build.Output));
+            error.WriteLine(Tail(jsonOutput));
             return 2;
         }
 

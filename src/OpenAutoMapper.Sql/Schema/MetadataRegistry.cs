@@ -63,8 +63,12 @@ public static class MetadataRegistry
                 Schema: (string)a.Positional[0]!,
                 Table: (string)a.Positional[1]!,
                 Column: new MetadataColumn((string)a.Positional[2]!, (string)a.Positional[3]!, a.Flag("IsNullable"))))
-            .GroupBy(c => (c.Schema, c.Table))
-            .Select(g => new TableMetadata(g.Key.Schema, g.Key.Table, g.Select(c => c.Column).ToList()))
+            .GroupBy(c => (Schema: c.Schema.ToUpperInvariant(), Table: c.Table.ToUpperInvariant()))
+            .Select(g =>
+            {
+                var first = g.First();
+                return new TableMetadata(first.Schema, first.Table, g.Select(c => c.Column).ToList());
+            })
             .OrderBy(t => t.Name, StringComparer.Ordinal)
             .ToList();
 

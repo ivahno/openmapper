@@ -148,9 +148,12 @@ internal static class CSharpWriter
     {
         foreach (var column in skipped)
         {
-            text.Append(indent).Append("// Column ").Append(Names.Quote(column.Name)).Append(" (").Append(column.StoreType).Append(") has no supported C# type and was skipped.\n");
+            text.Append(indent).Append("// Column ").Append(SingleLine(Names.Quote(column.Name))).Append(" (").Append(SingleLine(column.StoreType)).Append(") has no supported C# type and was skipped.\n");
         }
     }
+
+    private static string SingleLine(string text) =>
+        string.Join(" ", text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
 
     private static string Type(string clr, bool nullable, WriterOptions options)
     {

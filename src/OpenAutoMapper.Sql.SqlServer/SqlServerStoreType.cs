@@ -32,7 +32,7 @@ public readonly record struct SqlServerStoreType(SqlDbType Type, int Size, byte 
         }
 
         var text = storeType.Trim().ToLowerInvariant();
-        string name = text;
+        var name = text;
         string[] args = [];
         var open = text.IndexOf('(', StringComparison.Ordinal);
         if (open >= 0)
@@ -46,63 +46,94 @@ public readonly record struct SqlServerStoreType(SqlDbType Type, int Size, byte 
             args = text[(open + 1)..^1].Split(',', StringSplitOptions.TrimEntries);
         }
 
-        int Arg(int index, int fallback) =>
-            args.Length > index
-                ? string.Equals(args[index], "max", StringComparison.Ordinal) ? -1 : int.Parse(args[index], CultureInfo.InvariantCulture)
-                : fallback;
-
-        try
+        bool TryArg(int index, int fallback, out int value, bool allowMax = false)
         {
-            SqlServerStoreType? parsed = name switch
+            if (args.Length <= index)
             {
-                "bigint" => new SqlServerStoreType(SqlDbType.BigInt, 0, 0, 0),
-                "int" => new SqlServerStoreType(SqlDbType.Int, 0, 0, 0),
-                "smallint" => new SqlServerStoreType(SqlDbType.SmallInt, 0, 0, 0),
-                "tinyint" => new SqlServerStoreType(SqlDbType.TinyInt, 0, 0, 0),
-                "bit" => new SqlServerStoreType(SqlDbType.Bit, 0, 0, 0),
-                "decimal" or "numeric" => new SqlServerStoreType(SqlDbType.Decimal, 0, (byte)Arg(0, 18), (byte)Arg(1, 0)),
-                "money" => new SqlServerStoreType(SqlDbType.Money, 0, 0, 0),
-                "smallmoney" => new SqlServerStoreType(SqlDbType.SmallMoney, 0, 0, 0),
-                "float" => new SqlServerStoreType(SqlDbType.Float, 0, 0, 0),
-                "real" => new SqlServerStoreType(SqlDbType.Real, 0, 0, 0),
-                "date" => new SqlServerStoreType(SqlDbType.Date, 0, 0, 0),
-                "datetime" => new SqlServerStoreType(SqlDbType.DateTime, 0, 0, 0),
-                "smalldatetime" => new SqlServerStoreType(SqlDbType.SmallDateTime, 0, 0, 0),
-                "datetime2" => new SqlServerStoreType(SqlDbType.DateTime2, 0, 0, (byte)Arg(0, 7)),
-                "datetimeoffset" => new SqlServerStoreType(SqlDbType.DateTimeOffset, 0, 0, (byte)Arg(0, 7)),
-                "time" => new SqlServerStoreType(SqlDbType.Time, 0, 0, (byte)Arg(0, 7)),
-                "char" => new SqlServerStoreType(SqlDbType.Char, Arg(0, 1), 0, 0),
-                "varchar" => new SqlServerStoreType(SqlDbType.VarChar, Arg(0, 1), 0, 0),
-                "nchar" => new SqlServerStoreType(SqlDbType.NChar, Arg(0, 1), 0, 0),
-                "nvarchar" => new SqlServerStoreType(SqlDbType.NVarChar, Arg(0, 1), 0, 0),
-                "text" => new SqlServerStoreType(SqlDbType.Text, 0, 0, 0),
-                "ntext" => new SqlServerStoreType(SqlDbType.NText, 0, 0, 0),
-                "binary" => new SqlServerStoreType(SqlDbType.Binary, Arg(0, 1), 0, 0),
-                "varbinary" => new SqlServerStoreType(SqlDbType.VarBinary, Arg(0, 1), 0, 0),
-                "image" => new SqlServerStoreType(SqlDbType.Image, 0, 0, 0),
-                "uniqueidentifier" => new SqlServerStoreType(SqlDbType.UniqueIdentifier, 0, 0, 0),
-                "rowversion" or "timestamp" => new SqlServerStoreType(SqlDbType.Timestamp, 0, 0, 0),
-                "xml" => new SqlServerStoreType(SqlDbType.Xml, 0, 0, 0),
-                "sql_variant" => new SqlServerStoreType(SqlDbType.Variant, 0, 0, 0),
-                _ => null,
-            };
-
-            if (parsed is not { } value)
-            {
-                return false;
+                value = fallback;
+                return true;
             }
 
-            result = value;
-            return true;
-        }
-        catch (FormatException)
-        {
-            return false;
-        }
-        catch (OverflowException)
-        {
-            return false;
+            if (allowMax && string.Equals(args[index], "max", StringComparison.Ordinal))
+            {
+                value = -1;
+                return true;
+            }
+
+            return int.TryParse(args[index], NumberStyles.None, CultureInfo.InvariantCulture, out value);
         }
 
+        switch (name)
+        {
+            case "bigint": result = new SqlServerStoreType(SqlDbType.BigInt, 0, 0, 0); return true;
+            case "int": result = new SqlServerStoreType(SqlDbType.Int, 0, 0, 0); return true;
+            case "smallint": result = new SqlServerStoreType(SqlDbType.SmallInt, 0, 0, 0); return true;
+            case "tinyint": result = new SqlServerStoreType(SqlDbType.TinyInt, 0, 0, 0); return true;
+            case "bit": result = new SqlServerStoreType(SqlDbType.Bit, 0, 0, 0); return true;
+            case "decimal":
+            case "numeric":
+                if (args.Length > 2
+                    || !TryArg(0, 18, out var precision)
+                    || !TryArg(1, 0, out var decScale)
+                    || precision is < 1 or > 38
+                    || decScale < 0
+                    || decScale > precision)
+                {
+                    return false;
+                }
+
+                result = new SqlServerStoreType(SqlDbType.Decimal, 0, (byte)precision, (byte)decScale);
+                return true;
+            case "money": result = new SqlServerStoreType(SqlDbType.Money, 0, 0, 0); return true;
+            case "smallmoney": result = new SqlServerStoreType(SqlDbType.SmallMoney, 0, 0, 0); return true;
+            case "float": result = new SqlServerStoreType(SqlDbType.Float, 0, 0, 0); return true;
+            case "real": result = new SqlServerStoreType(SqlDbType.Real, 0, 0, 0); return true;
+            case "date": result = new SqlServerStoreType(SqlDbType.Date, 0, 0, 0); return true;
+            case "datetime": result = new SqlServerStoreType(SqlDbType.DateTime, 0, 0, 0); return true;
+            case "smalldatetime": result = new SqlServerStoreType(SqlDbType.SmallDateTime, 0, 0, 0); return true;
+            case "datetime2":
+            case "datetimeoffset":
+            case "time":
+                if (args.Length > 1 || !TryArg(0, 7, out var timeScale) || timeScale is < 0 or > 7)
+                {
+                    return false;
+                }
+
+                var timeType = name == "datetime2" ? SqlDbType.DateTime2 : name == "time" ? SqlDbType.Time : SqlDbType.DateTimeOffset;
+                result = new SqlServerStoreType(timeType, 0, 0, (byte)timeScale);
+                return true;
+            case "char":
+            case "varchar":
+            case "nchar":
+            case "nvarchar":
+            case "binary":
+            case "varbinary":
+                var allowMax = name is "varchar" or "nvarchar" or "varbinary";
+                if (args.Length > 1 || !TryArg(0, 1, out var size, allowMax: allowMax) || size == 0)
+                {
+                    return false;
+                }
+
+                var sizedType = name switch
+                {
+                    "char" => SqlDbType.Char,
+                    "varchar" => SqlDbType.VarChar,
+                    "nchar" => SqlDbType.NChar,
+                    "nvarchar" => SqlDbType.NVarChar,
+                    "binary" => SqlDbType.Binary,
+                    _ => SqlDbType.VarBinary,
+                };
+                result = new SqlServerStoreType(sizedType, size, 0, 0);
+                return true;
+            case "text": result = new SqlServerStoreType(SqlDbType.Text, 0, 0, 0); return true;
+            case "ntext": result = new SqlServerStoreType(SqlDbType.NText, 0, 0, 0); return true;
+            case "image": result = new SqlServerStoreType(SqlDbType.Image, 0, 0, 0); return true;
+            case "uniqueidentifier": result = new SqlServerStoreType(SqlDbType.UniqueIdentifier, 0, 0, 0); return true;
+            case "rowversion":
+            case "timestamp": result = new SqlServerStoreType(SqlDbType.Timestamp, 0, 0, 0); return true;
+            case "xml": result = new SqlServerStoreType(SqlDbType.Xml, 0, 0, 0); return true;
+            case "sql_variant": result = new SqlServerStoreType(SqlDbType.Variant, 0, 0, 0); return true;
+            default: return false;
+        }
     }
 }

@@ -52,16 +52,42 @@ internal sealed class SqlServerCatalog(SqlServerSession session)
         return result;
     }
 
-    public async Task<CatalogTable> TableAsync(string schema, string name, bool isView, CancellationToken cancellationToken)
+    public async Task<Dictionary<(string Schema, string Name), Dictionary<string, (bool Key, bool Identity, bool Computed, string Type)>>> AllColumnFlagsAsync(CancellationToken cancellationToken)
+    {
+        var result = new Dictionary<(string Schema, string Name), Dictionary<string, (bool Key, bool Identity, bool Computed, string Type)>>(ObjectKeyComparer.Instance);
+        using var command = session.CreateCommand(
+            "SELECT s.name, o.name, c.name, CAST(CASE WHEN EXISTS (SELECT 1 FROM sys.index_columns AS ic JOIN sys.indexes AS i ON i.object_id = ic.object_id AND i.index_id = ic.index_id " +
+            "WHERE i.is_primary_key = 1 AND ic.object_id = c.object_id AND ic.column_id = c.column_id) THEN 1 ELSE 0 END AS bit), c.is_identity, c.is_computed, TYPE_NAME(c.user_type_id) " +
+            "FROM sys.columns AS c JOIN sys.objects AS o ON o.object_id = c.object_id JOIN sys.schemas AS s ON s.schema_id = o.schema_id " +
+            "WHERE o.type IN ('U', 'V') AND o.is_ms_shipped = 0;");
+        using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            var key = (reader.GetString(0), reader.GetString(1));
+            if (!result.TryGetValue(key, out var tableFlags))
+            {
+                tableFlags = new Dictionary<string, (bool, bool, bool, string)>(StringComparer.OrdinalIgnoreCase);
+                result[key] = tableFlags;
+            }
+
+            tableFlags[reader.GetString(2)] = (reader.GetBoolean(3), reader.GetBoolean(4), reader.GetBoolean(5), reader.IsDBNull(6) ? "" : reader.GetString(6));
+        }
+
+        return result;
+    }
+
+    public async Task<CatalogTable> TableAsync(string schema, string name, bool isView, CancellationToken cancellationToken, Dictionary<string, (bool Key, bool Identity, bool Computed, string Type)>? preloadedFlags = null)
     {
         var described = await _describer.DescribeTableAsync(schema, name, cancellationToken).ConfigureAwait(false)
             ?? throw new CliException($"{schema}.{name} doesn't exist.");
-        var flags = new Dictionary<string, (bool Key, bool Identity, bool Computed, string Type)>(StringComparer.OrdinalIgnoreCase);
-        using (var command = session.CreateCommand(
-            "SELECT c.name, CAST(CASE WHEN EXISTS (SELECT 1 FROM sys.index_columns AS ic JOIN sys.indexes AS i ON i.object_id = ic.object_id AND i.index_id = ic.index_id " +
-            "WHERE i.is_primary_key = 1 AND ic.object_id = c.object_id AND ic.column_id = c.column_id) THEN 1 ELSE 0 END AS bit), c.is_identity, c.is_computed, TYPE_NAME(c.user_type_id) " +
-            "FROM sys.columns AS c WHERE c.object_id = OBJECT_ID(@name);"))
+        var flags = preloadedFlags;
+        if (flags is null)
         {
+            flags = new Dictionary<string, (bool Key, bool Identity, bool Computed, string Type)>(StringComparer.OrdinalIgnoreCase);
+            using var command = session.CreateCommand(
+                "SELECT c.name, CAST(CASE WHEN EXISTS (SELECT 1 FROM sys.index_columns AS ic JOIN sys.indexes AS i ON i.object_id = ic.object_id AND i.index_id = ic.index_id " +
+                "WHERE i.is_primary_key = 1 AND ic.object_id = c.object_id AND ic.column_id = c.column_id) THEN 1 ELSE 0 END AS bit), c.is_identity, c.is_computed, TYPE_NAME(c.user_type_id) " +
+                "FROM sys.columns AS c WHERE c.object_id = OBJECT_ID(@name);");
             command.Parameters.Add(SqlServerParameters.NVarChar("@name", Names.Quote(schema) + "." + Names.Quote(name), 600));
             using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
             while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
@@ -78,6 +104,20 @@ internal sealed class SqlServerCatalog(SqlServerSession session)
             return new CatalogColumn(c.Name, type, c.IsNullable, !isView && f.Key, !isView && f.Identity, type.Equals("timestamp", StringComparison.OrdinalIgnoreCase), f.Computed);
         }).ToList();
         return new CatalogTable(schema, name, isView, columns);
+    }
+
+    private sealed class ObjectKeyComparer : IEqualityComparer<(string Schema, string Name)>
+    {
+        public static readonly ObjectKeyComparer Instance = new();
+
+        public bool Equals((string Schema, string Name) x, (string Schema, string Name) y) =>
+            string.Equals(x.Schema, y.Schema, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(x.Name, y.Name, StringComparison.OrdinalIgnoreCase);
+
+        public int GetHashCode((string Schema, string Name) obj) =>
+            HashCode.Combine(
+                StringComparer.OrdinalIgnoreCase.GetHashCode(obj.Schema),
+                StringComparer.OrdinalIgnoreCase.GetHashCode(obj.Name));
     }
 
     /// <summary>The procedure's parameters and first result set; null result when SQL Server can't describe it and it wasn't run.</summary>

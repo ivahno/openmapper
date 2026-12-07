@@ -124,7 +124,7 @@ internal static class VerifyCommand
         {
             // -t:Build is needed: without a named target, -getProperty/-getItem report after evaluation and nothing is built
             // (and ReferencePath, filled during the build, is empty).
-            var result = await run("dotnet", ["build", project, "-t:Build", "-c", options.Configuration, "-f", framework, "-nologo", "-nodeReuse:false", "-getProperty:TargetPath", "-getItem:ReferencePath"], Path.GetDirectoryName(project)!, cancellationToken).ConfigureAwait(false);
+            var (result, jsonOutput) = await Dotnet.RunForResultAsync(run, ["build", project, "-t:Build", "-c", options.Configuration, "-f", framework, "-nologo", "-nodeReuse:false", "-getProperty:TargetPath", "-getItem:ReferencePath"], Path.GetDirectoryName(project)!, cancellationToken).ConfigureAwait(false);
             if (result.ExitCode != 0)
             {
                 throw new CliException($"Can't build {Path.GetFileName(project)}:\n{Dotnet.Tail(result.Output + result.Error)}");
@@ -132,7 +132,7 @@ internal static class VerifyCommand
 
             try
             {
-                using var json = Dotnet.ParseJson(result.Output);
+                using var json = Dotnet.ParseJson(jsonOutput);
                 path = json.RootElement.GetProperty("Properties").GetProperty("TargetPath").GetString();
                 references = json.RootElement.TryGetProperty("Items", out var items) && items.TryGetProperty("ReferencePath", out var list)
                     ? list.EnumerateArray().Select(r => r.TryGetProperty("FullPath", out var full) ? full.GetString()! : r.GetProperty("Identity").GetString()!).ToList()
@@ -140,7 +140,7 @@ internal static class VerifyCommand
             }
             catch (Exception exception) when (exception is JsonException or KeyNotFoundException or InvalidOperationException)
             {
-                throw new CliException($"Can't read the build output of {Path.GetFileName(project)}; MSBuild printed:\n{Dotnet.Tail(result.Output)}");
+                throw new CliException($"Can't read the build output of {Path.GetFileName(project)}; MSBuild printed:\n{Dotnet.Tail(jsonOutput)}");
             }
         }
 
@@ -173,8 +173,9 @@ internal static class VerifyCommand
             candidates = Directory.EnumerateFiles(directory, "*.dll");
         }
 
-        var queries = new List<RegisteredQuery>(QueryRegistry.ReadFile(build.Path));
-        var tables = MetadataRegistry.ReadFile(build.Path).Select(t => new TableSource(t, Path.GetFileName(build.Path))).ToList();
+        var primary = SqlAssemblyMetadata.ReadFile(build.Path);
+        var queries = new List<RegisteredQuery>(primary.Queries);
+        var tables = primary.Tables.Select(t => new TableSource(t, Path.GetFileName(build.Path))).ToList();
         foreach (var candidate in candidates
             .Where(f => !string.Equals(Path.GetFullPath(f), Path.GetFullPath(build.Path), StringComparison.OrdinalIgnoreCase))
             .Distinct(StringComparer.OrdinalIgnoreCase)
@@ -182,10 +183,11 @@ internal static class VerifyCommand
         {
             try
             {
-                queries.AddRange(QueryRegistry.ReadFile(candidate));
-                if (MetadataRegistry.HasMetadataMarker(candidate))
+                var info = SqlAssemblyMetadata.ReadFile(candidate);
+                queries.AddRange(info.Queries);
+                if (info.HasMetadataMarker)
                 {
-                    tables.AddRange(MetadataRegistry.ReadFile(candidate).Select(t => new TableSource(t, Path.GetFileName(candidate))));
+                    tables.AddRange(info.Tables.Select(t => new TableSource(t, Path.GetFileName(candidate))));
                 }
             }
             catch (BadImageFormatException)

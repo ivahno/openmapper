@@ -210,3 +210,102 @@ public class IncludeMembersNullTests
         summary.City.Should().BeNull();
     }
 }
+
+public enum Priority
+{
+    Normal = 0,
+    High = 1,
+}
+
+public class Dispatch
+{
+    public DispatchMeta? Meta { get; set; }
+}
+
+public class DispatchMeta
+{
+    public string Priority { get; set; } = "Normal";
+
+    public Uri Endpoint { get; set; } = new("https://example.org");
+
+    public List<string> Tags { get; set; } = [];
+}
+
+public class DispatchSummary
+{
+    [SourceMember("Meta.Priority")]
+    public Priority Priority { get; set; }
+
+    [SourceMember("Meta.Endpoint")]
+    public string Endpoint { get; set; } = "";
+
+    [SourceMember("Meta.Tags")]
+    public List<string> Tags { get; set; } = [];
+}
+
+public class DispatchProfile : Profile
+{
+    public DispatchProfile() => CreateMap<Dispatch, DispatchSummary>();
+}
+
+public class NullNavigationConversionTests
+{
+    private static readonly IMapper _mapper = new MapperConfiguration(cfg => cfg.AddProfile<DispatchProfile>()).CreateMapper();
+
+    [Fact]
+    public void Null_navigation_with_enum_parse_ToString_and_collection_does_not_throw()
+    {
+        var summary = _mapper.Map<DispatchSummary>(new Dispatch { Meta = null });
+        var direct = new Dispatch { Meta = null }.MapToDispatchSummary();
+        var updated = new DispatchSummary { Priority = Priority.High, Endpoint = "old", Tags = ["stale"] };
+        _mapper.Map(new Dispatch { Meta = null }, updated);
+
+        summary.Priority.Should().Be(Priority.Normal);
+        summary.Endpoint.Should().BeNull();
+        summary.Tags.Should().BeEmpty();
+
+        direct.Priority.Should().Be(Priority.Normal);
+        direct.Endpoint.Should().BeNull();
+        direct.Tags.Should().BeEmpty();
+
+        updated.Priority.Should().Be(Priority.Normal);
+        updated.Endpoint.Should().BeNull();
+        updated.Tags.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Populated_navigation_runs_parse_ToString_and_collection_conversions()
+    {
+        var source = new Dispatch
+        {
+            Meta = new DispatchMeta
+            {
+                Priority = "High",
+                Endpoint = new Uri("https://example.org/hook"),
+                Tags = ["a", "b"],
+            },
+        };
+
+        var summary = _mapper.Map<DispatchSummary>(source);
+
+        summary.Priority.Should().Be(Priority.High);
+        summary.Endpoint.Should().Be("https://example.org/hook");
+        summary.Tags.Should().Equal("a", "b");
+    }
+
+    [Fact]
+    public void Collection_root_mapping_handles_lists_and_arrays_directly()
+    {
+        var list = new List<Dispatch> { new() { Meta = new DispatchMeta { Priority = "High" } }, new() };
+
+        var mappedList = _mapper.Map<List<DispatchSummary>>(list);
+        var mappedArray = _mapper.Map<DispatchSummary[]>(list);
+        var mappedFromArray = _mapper.Map<DispatchSummary[]>(list.ToArray());
+        var emptyArray = _mapper.Map<DispatchSummary[]>(Array.Empty<Dispatch>());
+
+        mappedList.Select(x => x.Priority).Should().Equal(Priority.High, Priority.Normal);
+        mappedArray.Select(x => x.Priority).Should().Equal(Priority.High, Priority.Normal);
+        mappedFromArray.Select(x => x.Priority).Should().Equal(Priority.High, Priority.Normal);
+        emptyArray.Should().BeEmpty();
+    }
+}

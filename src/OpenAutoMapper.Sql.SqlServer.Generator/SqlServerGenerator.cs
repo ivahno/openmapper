@@ -78,16 +78,23 @@ public sealed class SqlServerGenerator : IIncrementalGenerator
 
         // Parse and bind per SQL text and metadata only: a method's location moves whenever text above it
         // changes, and that must not re-parse its SQL (an edit to one literal re-parses only that one).
+        // Project (Method, BoundSql) before RegisterSourceOutput so editing one SQL literal does not re-emit
+        // unaffected methods, and index BoundSql by SQL text for O(1) lookup.
         var bound = methods
             .Select(static (m, _) => m.Sql)
             .WithTrackingName("SqlBindKeys")
             .Combine(metadata)
             .Select(static (pair, _) => SqlBinder.BindSafely(pair.Left, pair.Right))
             .WithTrackingName("SqlBind")
-            .Collect();
+            .Collect()
+            .Select(static (items, _) => new BoundSqlIndex(new EquatableArray<BoundSql>(items)));
 
-        context.RegisterSourceOutput(methods.Combine(bound), static (spc, pair) =>
-            SqlEmitter.Emit(spc, pair.Left, pair.Right.FirstOrDefault(b => b.Sql == pair.Left.Sql) ?? BoundSql.Failed(pair.Left.Sql, "no bind result")));
+        var emitInputs = methods
+            .Combine(bound)
+            .Select(static (pair, _) => (Method: pair.Left, Bind: pair.Right.Find(pair.Left.Sql)))
+            .WithTrackingName("SqlEmitInput");
+
+        context.RegisterSourceOutput(emitInputs, static (spc, pair) => SqlEmitter.Emit(spc, pair.Method, pair.Bind));
         context.RegisterSourceOutput(readers, static (spc, method) => SqlEmitter.Emit(spc, method, BoundSql.Reader));
     }
 
@@ -105,24 +112,43 @@ public sealed class SqlServerGenerator : IIncrementalGenerator
 
     private static MetadataModel ReadReferencedMetadata(Compilation compilation)
     {
+        var metadataSymbol = compilation.GetTypeByMetadataName(SqlMetadataAttribute);
+        if (metadataSymbol is null)
+        {
+            return MetadataModel.Empty;
+        }
+
+        var columnSymbol = compilation.GetTypeByMetadataName(SqlColumnAttribute);
+        var defaultSchemaSymbol = compilation.GetTypeByMetadataName(SqlDefaultSchemaAttribute);
+        var comparer = SymbolEqualityComparer.Default;
+
         var columns = new List<ColumnModel>();
         string? schema = null;
         foreach (var assembly in compilation.SourceModule.ReferencedAssemblySymbols)
         {
             var attributes = assembly.GetAttributes();
-            if (!attributes.Any(a => a.AttributeClass?.ToDisplayString() == SqlMetadataAttribute))
+            var hasMarker = false;
+            foreach (var attribute in attributes)
+            {
+                if (comparer.Equals(attribute.AttributeClass, metadataSymbol))
+                {
+                    hasMarker = true;
+                    break;
+                }
+            }
+
+            if (!hasMarker)
             {
                 continue;
             }
 
             foreach (var attribute in attributes)
             {
-                var name = attribute.AttributeClass?.ToDisplayString();
-                if (name == SqlColumnAttribute && ReadColumn(attribute) is { } column)
+                if (columnSymbol is not null && comparer.Equals(attribute.AttributeClass, columnSymbol) && ReadColumn(attribute) is { } column)
                 {
                     columns.Add(column);
                 }
-                else if (name == SqlDefaultSchemaAttribute && attribute.ConstructorArguments.FirstOrDefault().Value is string s)
+                else if (defaultSchemaSymbol is not null && comparer.Equals(attribute.AttributeClass, defaultSchemaSymbol) && attribute.ConstructorArguments.FirstOrDefault().Value is string s)
                 {
                     schema ??= s;
                 }
@@ -420,16 +446,17 @@ public sealed class SqlServerGenerator : IIncrementalGenerator
 
             foreach (var parameter in constructor.Parameters)
             {
-                members.Add(Member(parameter.Name, parameter.Type));
+                var ignored = parameter.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == SqlIgnoreAttribute);
+                members.Add(Member(parameter.Name, parameter.Type, ignored, parameter.HasExplicitDefaultValue));
             }
 
             return new ElementModel(row.WithNullableAnnotation(NullableAnnotation.NotAnnotated).ToDisplayString(_typeFormat), true, true, EquatableArray<MemberModel>.From(members), ClrKind.Unsupported, false);
         }
 
-        private static MemberModel Member(string name, ITypeSymbol type)
+        private static MemberModel Member(string name, ITypeSymbol type, bool isIgnored = false, bool hasDefaultValue = false)
         {
             var (kind, typeName, nullable, known, _) = Classify(type);
-            return new MemberModel(name, kind, typeName, nullable, known);
+            return new MemberModel(name, kind, typeName, nullable, known, isIgnored, hasDefaultValue);
         }
 
         /// <summary>Kind, non-nullable type name, nullability, whether nullability is known, enum underlying type.</summary>

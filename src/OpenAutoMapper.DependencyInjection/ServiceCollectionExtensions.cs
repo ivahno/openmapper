@@ -12,6 +12,31 @@ namespace Microsoft.Extensions.DependencyInjection;
 public static class OpenAutoMapperServiceCollectionExtensions
 {
     /// <summary>
+    /// Adds OpenAutoMapper services with explicit profile/mapping configuration (trim- and Native AOT-safe; no assembly scanning).
+    /// </summary>
+    public static IServiceCollection AddAutoMapper(
+        this IServiceCollection services,
+        Action<IMapperConfigurationExpression> configAction)
+    {
+        return AddOpenAutoMapper(services, configAction);
+    }
+
+    /// <summary>
+    /// Adds OpenAutoMapper services with explicit profile/mapping configuration (trim- and Native AOT-safe; no assembly scanning).
+    /// </summary>
+    public static IServiceCollection AddOpenAutoMapper(
+        this IServiceCollection services,
+        Action<IMapperConfigurationExpression> configAction)
+    {
+        ArgumentNullException.ThrowIfNull(configAction);
+        var config = new MapperConfiguration(configAction);
+        services.AddSingleton<IConfigurationProvider>(config);
+        services.AddSingleton<MapperConfiguration>(config);
+        services.AddSingleton<IMapper>(sp => config.CreateMapper(sp.GetService!));
+        return services;
+    }
+
+    /// <summary>
     /// Adds OpenAutoMapper services to the specified <see cref="IServiceCollection" />.
     /// Drop-in replacement for AutoMapper's AddAutoMapper().
     /// </summary>
@@ -50,6 +75,22 @@ public static class OpenAutoMapperServiceCollectionExtensions
     public static IServiceCollection AddOpenAutoMapper(this IServiceCollection services, params Assembly[] assemblies)
     {
         return AddOpenAutoMapper(services, null, assemblies);
+    }
+
+    /// <summary>
+    /// Adds a keyed OpenAutoMapper configuration with explicit profile/mapping configuration (trim- and Native AOT-safe).
+    /// </summary>
+    public static IServiceCollection AddKeyedOpenAutoMapper(
+        this IServiceCollection services,
+        string serviceKey,
+        Action<IMapperConfigurationExpression> configAction)
+    {
+        ArgumentNullException.ThrowIfNull(configAction);
+        var config = new MapperConfiguration(configAction);
+        services.AddKeyedSingleton<IConfigurationProvider>(serviceKey, config);
+        services.AddKeyedSingleton<MapperConfiguration>(serviceKey, config);
+        services.AddKeyedSingleton<IMapper>(serviceKey, (sp, _) => config.CreateMapper(sp.GetService!));
+        return services;
     }
 
     /// <summary>

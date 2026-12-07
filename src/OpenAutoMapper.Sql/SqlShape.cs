@@ -22,23 +22,43 @@ public static class SqlShape
         ArgumentNullException.ThrowIfNull(reader);
         ArgumentNullException.ThrowIfNull(expectedColumns);
 
-        var ordinals = new int[expectedColumns.Count];
-        for (var i = 0; i < expectedColumns.Count; i++)
+        var count = expectedColumns.Count;
+        if (count == 0)
         {
-            ordinals[i] = -1;
-            for (var field = 0; field < reader.FieldCount; field++)
+            return Array.Empty<int>();
+        }
+
+        var fieldCount = reader.FieldCount;
+        var ordinals = new int[count];
+        Dictionary<string, int>? lookup = null;
+
+        for (var i = 0; i < count; i++)
+        {
+            var expected = expectedColumns[i];
+
+            // Fast path: columns are already in the expected position (zero extra allocations, O(N)).
+            if (i < fieldCount && string.Equals(reader.GetName(i), expected, StringComparison.OrdinalIgnoreCase))
             {
-                if (string.Equals(reader.GetName(field), expectedColumns[i], StringComparison.OrdinalIgnoreCase))
+                ordinals[i] = i;
+                continue;
+            }
+
+            // Build the field-name index once on the first out-of-order column so GetName() is never called O(M*N) times.
+            if (lookup is null)
+            {
+                lookup = new Dictionary<string, int>(fieldCount, StringComparer.OrdinalIgnoreCase);
+                for (var field = 0; field < fieldCount; field++)
                 {
-                    ordinals[i] = field;
-                    break;
+                    lookup.TryAdd(reader.GetName(field), field);
                 }
             }
 
-            if (ordinals[i] < 0)
+            if (!lookup.TryGetValue(expected, out var ordinal))
             {
-                throw new ShapeMismatchException(query, expectedColumns.Count, reader.FieldCount, expectedColumns[i], null);
+                throw new ShapeMismatchException(query, count, fieldCount, expected, null);
             }
+
+            ordinals[i] = ordinal;
         }
 
         return ordinals;

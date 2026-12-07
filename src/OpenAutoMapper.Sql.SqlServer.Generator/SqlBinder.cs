@@ -481,21 +481,18 @@ internal static class SqlBinder
                 return false;
             }
 
-            foreach (var c in Metadata.Columns.Items)
+            if (Metadata.TryGetColumn(source.Schema, source.Table, name, out var column) && column is not null)
             {
-                if (Same(c.Schema, source.Schema) && Same(c.Table, source.Table) && Same(c.Column, name))
-                {
-                    type = c.StoreType;
-                    nullable = c.IsNullable;
-                    return true;
-                }
+                type = column.StoreType;
+                nullable = column.IsNullable;
+                return true;
             }
 
             return false;
         }
 
         public bool TableExists(string schema, string table) =>
-            Metadata.Columns.Items.Any(c => Same(c.Schema, schema) && Same(c.Table, table));
+            Metadata.TableExists(schema, table);
 
         public void NoteVariable(string name)
         {

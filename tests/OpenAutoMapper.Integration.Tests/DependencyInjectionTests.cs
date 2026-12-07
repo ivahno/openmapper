@@ -97,6 +97,18 @@ public class DependencyInjectionTests
         config.Should().NotBeNull();
     }
 
+    [Fact]
+    public void AddAutoMapper_And_AddOpenAutoMapper_WithoutAssemblies_AreTrimSafe()
+    {
+        var services = new ServiceCollection();
+        services.AddAutoMapper(cfg => cfg.CreateMap<SimpleSource, SimpleDest>());
+        services.BuildServiceProvider().GetService<MapperConfiguration>().Should().NotBeNull();
+
+        var services2 = new ServiceCollection();
+        services2.AddOpenAutoMapper(cfg => cfg.CreateMap<SimpleSource, SimpleDest>());
+        services2.BuildServiceProvider().GetService<MapperConfiguration>().Should().NotBeNull();
+    }
+
     public class SimpleSource
     {
         public int Id { get; set; }

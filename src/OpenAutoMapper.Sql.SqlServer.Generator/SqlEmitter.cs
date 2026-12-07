@@ -131,21 +131,22 @@ internal static class SqlEmitter
                     continue;
                 }
 
-                var rows = parameter.Kind switch
+                var escapedType = Escape(parameter.SqlParamStoreType);
+                var tvpCall = parameter.Kind switch
                 {
-                    ClrKind.TableOfInt32 => $"global::OpenAutoMapper.Sql.SqlServer.SqlServerTvp.Ints({valueName})",
-                    ClrKind.TableOfInt64 => $"global::OpenAutoMapper.Sql.SqlServer.SqlServerTvp.BigInts({valueName})",
-                    ClrKind.TableOfGuid => $"global::OpenAutoMapper.Sql.SqlServer.SqlServerTvp.Guids({valueName})",
-                    ClrKind.TableOfRecords => valueName,
+                    ClrKind.TableOfInt32 => $"global::OpenAutoMapper.Sql.SqlServer.SqlServerParameters.StructuredInts(\"{sqlName}\", \"{escapedType}\", {valueName})",
+                    ClrKind.TableOfInt64 => $"global::OpenAutoMapper.Sql.SqlServer.SqlServerParameters.StructuredBigInts(\"{sqlName}\", \"{escapedType}\", {valueName})",
+                    ClrKind.TableOfGuid => $"global::OpenAutoMapper.Sql.SqlServer.SqlServerParameters.StructuredGuids(\"{sqlName}\", \"{escapedType}\", {valueName})",
+                    ClrKind.TableOfRecords => $"global::OpenAutoMapper.Sql.SqlServer.SqlServerParameters.Structured(\"{sqlName}\", \"{escapedType}\", {valueName})",
                     _ => null,
                 };
-                if (rows is null)
+                if (tvpCall is null)
                 {
                     report(SqlDiagnostics.UnsupportedParameterType, new[] { method.QueryName, parameter.Name, "table-valued parameters take IEnumerable<int>, IEnumerable<long>, IEnumerable<Guid> or IEnumerable<SqlDataRecord>" });
                     continue;
                 }
 
-                code.Add($"__command.Parameters.Add(global::OpenAutoMapper.Sql.SqlServer.SqlServerParameters.Structured(\"{sqlName}\", \"{Escape(parameter.SqlParamStoreType)}\", {rows}));");
+                code.Add($"__command.Parameters.Add({tvpCall});");
                 registry.Add((sqlName, parameter.SqlParamStoreType, true, true));
                 continue;
             }
@@ -223,6 +224,7 @@ internal static class SqlEmitter
 
     private static string? BuildReader(MethodModel method, BoundSql bind, Action<DiagnosticDescriptor, string[]> report, List<string> columns, List<(string Name, string Type, string Target, string Nullability)> registry, ref ReturnKind mode)
     {
+        var usesOrdinals = false;
         var element = method.Element;
         if (element is null)
         {
@@ -250,6 +252,7 @@ internal static class SqlEmitter
 
         if (!element.IsRow)
         {
+            string? scalarStoreType = null;
             if (bind.Shape == ResultShape.Known)
             {
                 if (bind.Columns.Count != 1)
@@ -258,22 +261,22 @@ internal static class SqlEmitter
                     return null;
                 }
 
+                scalarStoreType = bind.Columns[0].StoreType;
                 CheckColumn(method, bind.Columns[0], element.ScalarKind, element.TypeName, element.ScalarNullable, true, null, "result", report);
-                registry.Add((bind.Columns[0].Name, bind.Columns[0].StoreType ?? "", Target(element.ScalarKind, element.ScalarNullable), Nullability(bind.Columns[0].Nullable)));
+                registry.Add((bind.Columns[0].Name, scalarStoreType ?? "", Target(element.ScalarKind, element.ScalarNullable), Nullability(bind.Columns[0].Nullable)));
             }
             else
             {
                 registry.Add(("", "", Target(element.ScalarKind, element.ScalarNullable), ""));
             }
 
-            // Scalars read the first column by position through the same typed reads as rows (a plain
-            // ExecuteScalar cast fails for DateOnly, TimeOnly or a tinyint enum). A NULL in a
-            // non-nullable value-type single scalar gives default, like ExecuteScalar; declare T? to tell them apart.
-            return $"static (__reader, __o) => {Read(element.ScalarKind, element.TypeName, element.ScalarNullable, "0", defaultOnNull: mode == ReturnKind.Scalar)}";
+            // Scalars read column 0 directly without resolving column names or allocating an ordinal array.
+            return $"static __reader => {Read(element.ScalarKind, element.TypeName, element.ScalarNullable, "0", scalarStoreType, defaultOnNull: mode == ReturnKind.Scalar)}";
         }
 
         var members = element.Members.Items;
-        List<(MemberModel Member, int Ordinal)> bindings = new();
+        var bindableMembers = members.Where(m => !m.IsIgnored).ToList();
+        List<(MemberModel Member, int Ordinal, string? StoreType)> bindings = new();
         if (bind.Shape == ResultShape.Known)
         {
             foreach (var column in bind.Columns)
@@ -290,7 +293,7 @@ internal static class SqlEmitter
                     continue;
                 }
 
-                var member = members.FirstOrDefault(m => string.Equals(m.Name, column.Name, StringComparison.OrdinalIgnoreCase));
+                var member = bindableMembers.FirstOrDefault(m => string.Equals(m.Name, column.Name, StringComparison.OrdinalIgnoreCase));
                 if (member is null)
                 {
                     report(SqlDiagnostics.ColumnWithoutMember, new[] { method.QueryName, column.Name, element.TypeName });
@@ -298,14 +301,14 @@ internal static class SqlEmitter
                 }
 
                 CheckColumn(method, column, member.Kind, member.TypeName, member.IsNullable, member.NullableKnown, null, member.Name, report);
-                bindings.Add((member, columns.Count));
+                bindings.Add((member, columns.Count, column.StoreType));
                 columns.Add(column.Name);
                 registry.Add((column.Name, column.StoreType ?? "", Target(member.Kind, member.IsNullable), Nullability(column.Nullable)));
             }
 
             // With '*' or an unnamed expression the full column list isn't known; those are reported already.
             var complete = !bind.HasStar && bind.Columns.All(c => c.UnnamedExpression is null);
-            foreach (var member in complete ? members : Enumerable.Empty<MemberModel>())
+            foreach (var member in complete ? bindableMembers : Enumerable.Empty<MemberModel>())
             {
                 if (!bind.Columns.Any(c => string.Equals(c.Name, member.Name, StringComparison.OrdinalIgnoreCase)))
                 {
@@ -315,9 +318,10 @@ internal static class SqlEmitter
         }
         else
         {
-            // Procedure results aren't known at build time: map members by name, checked at runtime
+            // Procedure and [SqlReader] results aren't known at build time: map members by name, checked at runtime
             // (missing columns throw ShapeMismatchException) and by the schema check in tests.
-            foreach (var member in members)
+            usesOrdinals = true;
+            foreach (var member in bindableMembers)
             {
                 if (member.Kind == ClrKind.Unsupported)
                 {
@@ -325,24 +329,41 @@ internal static class SqlEmitter
                     continue;
                 }
 
-                bindings.Add((member, columns.Count));
+                bindings.Add((member, columns.Count, null));
                 columns.Add(member.Name);
                 registry.Add((member.Name, "", Target(member.Kind, member.IsNullable), ""));
             }
         }
 
+        string OrdinalExpr(int ordinal) => usesOrdinals ? $"__o[{ordinal}]" : ordinal.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        var lambdaParams = usesOrdinals ? "(__reader, __o)" : "__reader";
+
         if (element.UseConstructor)
         {
-            var arguments = members.Select(m =>
+            var omitIgnoredWithDefaults = members.Any(m => m.IsIgnored && m.HasDefaultValue);
+            var arguments = new List<string>(members.Length);
+            foreach (var m in members)
             {
+                if (m.IsIgnored)
+                {
+                    if (!omitIgnoredWithDefaults)
+                    {
+                        arguments.Add("default!");
+                    }
+
+                    continue;
+                }
+
                 var bound = bindings.FirstOrDefault(b => b.Member.Equals(m));
-                return bound.Member is null ? "default!" : Read(m.Kind, m.TypeName, m.IsNullable, $"__o[{bound.Ordinal}]");
-            });
-            return $"static (__reader, __o) => new {element.TypeName}({string.Join(", ", arguments)})";
+                var expr = bound.Member is null ? "default!" : Read(m.Kind, m.TypeName, m.IsNullable, OrdinalExpr(bound.Ordinal), bound.StoreType);
+                arguments.Add(omitIgnoredWithDefaults ? $"{Identifier(m.Name)}: {expr}" : expr);
+            }
+
+            return $"static {lambdaParams} => new {element.TypeName}({string.Join(", ", arguments)})";
         }
 
-        var initializers = bindings.Select(b => $"{b.Member.Name} = {Read(b.Member.Kind, b.Member.TypeName, b.Member.IsNullable, $"__o[{b.Ordinal}]")}");
-        return $"static (__reader, __o) => new {element.TypeName} {{ {string.Join(", ", initializers)} }}";
+        var initializers = bindings.Select(b => $"{b.Member.Name} = {Read(b.Member.Kind, b.Member.TypeName, b.Member.IsNullable, OrdinalExpr(b.Ordinal), b.StoreType)}");
+        return $"static {lambdaParams} => new {element.TypeName} {{ {string.Join(", ", initializers)} }}";
     }
 
     private static void CheckColumn(MethodModel method, ResultColumn column, ClrKind kind, string typeName, bool memberNullable, bool nullableKnown, string? enumUnderlying, string memberName, Action<DiagnosticDescriptor, string[]> report)
@@ -378,7 +399,7 @@ internal static class SqlEmitter
         }
     }
 
-    private static string Read(ClrKind kind, string typeName, bool nullable, string ordinal, bool defaultOnNull = false)
+    private static string Read(ClrKind kind, string typeName, bool nullable, string ordinal, string? storeType = null, bool defaultOnNull = false)
     {
         var read = kind switch
         {
@@ -398,13 +419,30 @@ internal static class SqlEmitter
             ClrKind.TimeOnly => $"__reader.GetFieldValue<global::System.TimeOnly>({ordinal})",
             ClrKind.Guid => $"__reader.GetGuid({ordinal})",
             ClrKind.Bytes => $"__reader.GetFieldValue<byte[]>({ordinal})",
-            ClrKind.Enum => $"({typeName})global::System.Convert.ToInt64(__reader.GetValue({ordinal}), global::System.Globalization.CultureInfo.InvariantCulture)",
+            ClrKind.Enum => ReadEnum(typeName, ordinal, storeType),
             _ => "default!",
         };
 
         return nullable ? $"__reader.IsDBNull({ordinal}) ? null : {read}"
             : defaultOnNull ? $"__reader.IsDBNull({ordinal}) ? default : {read}"
             : read;
+    }
+
+    private static string ReadEnum(string typeName, string ordinal, string? storeType)
+    {
+        if (storeType is not null && StoreType.TryParse(storeType, out var parsed))
+        {
+            return parsed.Name switch
+            {
+                "tinyint" => $"({typeName})__reader.GetByte({ordinal})",
+                "smallint" => $"({typeName})__reader.GetInt16({ordinal})",
+                "int" => $"({typeName})__reader.GetInt32({ordinal})",
+                "bigint" => $"({typeName})__reader.GetInt64({ordinal})",
+                _ => $"({typeName})global::System.Convert.ToInt64(__reader.GetValue({ordinal}), global::System.Globalization.CultureInfo.InvariantCulture)",
+            };
+        }
+
+        return $"({typeName})global::System.Convert.ToInt64(__reader.GetValue({ordinal}), global::System.Globalization.CultureInfo.InvariantCulture)";
     }
 
     // '\n' on every OS, so generated code (and its snapshots) is the same everywhere.
@@ -483,24 +521,31 @@ internal static class SqlEmitter
         }
         else
         {
+            var commandSql = mode == ReturnKind.RowCount ? sql + "\nSELECT @@ROWCOUNT;" : sql;
             Line(sb, method.IsReader
                 ? $"{body}var __command = {Identifier(method.SessionParameter)};"
-                : $"{body}var __command = {Identifier(method.SessionParameter)}.CreateCommand({Literal(sql)});");
+                : parameters.Count > 0
+                    ? $"{body}var __command = (global::Microsoft.Data.SqlClient.SqlCommand){Identifier(method.SessionParameter)}.CreateCommand({Literal(commandSql)});"
+                    : $"{body}var __command = {Identifier(method.SessionParameter)}.CreateCommand({Literal(commandSql)});");
             foreach (var line in parameters)
             {
                 Line(sb, $"{body}{line}");
             }
 
             var ct = Identifier(method.CancellationParameter);
-            var columnsArgument = columns.Count > 0 ? columnsField : "global::System.Array.Empty<string>()";
             var name = Literal(method.QueryName);
+            var hasColumns = columns.Count > 0;
             var call = mode switch
             {
                 ReturnKind.Execute => $"{Execution}.ExecuteAsync(__command, {ct})",
-                ReturnKind.Scalar => $"{Execution}.QueryFirstOrDefaultAsync<{method.ElementType}>(__command, {columnsArgument}, {name}, {reader}, {ct})",
-                ReturnKind.RowCount => $"global::OpenAutoMapper.Sql.SqlServer.SqlServerExecution.RowCountAsync((global::Microsoft.Data.SqlClient.SqlCommand)__command, {ct})",
-                ReturnKind.FirstOrDefault => $"{Execution}.QueryFirstOrDefaultAsync<{method.ElementType}>(__command, {columnsArgument}, {name}, {reader}, {ct})",
-                ReturnKind.List => $"{Execution}.QueryListAsync<{method.ElementType}>(__command, {columnsArgument}, {name}, {reader}, {ct})",
+                ReturnKind.Scalar => $"{Execution}.QueryFirstOrDefaultAsync<{method.ElementType}>(__command, {reader}, {ct})",
+                ReturnKind.RowCount => $"{Execution}.ScalarAsync<int>(__command, {ct})",
+                ReturnKind.FirstOrDefault => hasColumns
+                    ? $"{Execution}.QueryFirstOrDefaultAsync<{method.ElementType}>(__command, {columnsField}, {name}, {reader}, {ct})"
+                    : $"{Execution}.QueryFirstOrDefaultAsync<{method.ElementType}>(__command, {reader}, {ct})",
+                ReturnKind.List => hasColumns
+                    ? $"{Execution}.QueryListAsync<{method.ElementType}>(__command, {columnsField}, {name}, {reader}, {ct})"
+                    : $"{Execution}.QueryListAsync<{method.ElementType}>(__command, {reader}, {ct})",
                 _ => "throw new global::System.NotSupportedException()",
             };
             Line(sb, $"{body}return {call};");

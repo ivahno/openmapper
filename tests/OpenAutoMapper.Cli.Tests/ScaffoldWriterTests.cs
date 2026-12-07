@@ -114,6 +114,21 @@ public sealed class ScaffoldWriterTests
         stub.Should().Contain("'Select @count = count(*) From #current' in procedure");
     }
 
+    [Fact]
+    public void Skipped_columns_with_line_breaks_stay_inside_a_single_comment()
+    {
+        var columns = new[]
+        {
+            new CatalogColumn("Id", "int", false),
+            new CatalogColumn("Geo\r\nEvil()", "custom\ntype", true),
+        };
+
+        var code = CSharpWriter.RowType("Place", "A row of table [dbo].[Place]", columns, new WriterOptions("Shop.Data", false, true));
+
+        CSharpSyntaxTree.ParseText(code).GetDiagnostics().Should().BeEmpty();
+        code.Should().Contain("// Column [Geo Evil()] (custom type) has no supported C# type and was skipped.");
+    }
+
     [Theory]
     [InlineData(false, true)]
     [InlineData(true, true)]

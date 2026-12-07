@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.RegularExpressions;
+using Microsoft.Data.SqlClient;
 
 namespace OpenAutoMapper.Cli.Infrastructure;
 
@@ -11,6 +12,7 @@ namespace OpenAutoMapper.Cli.Infrastructure;
 internal sealed partial class Redactor
 {
     private const string Mask = "***";
+    private readonly object _gate = new();
     private readonly List<string> _secrets = [];
 
     /// <summary>Registers anything in the arguments that looks like a connection string or a password.</summary>
@@ -26,6 +28,10 @@ internal sealed partial class Redactor
             else if (arg.StartsWith("--connection=", StringComparison.Ordinal) || arg.StartsWith("--connection:", StringComparison.Ordinal))
             {
                 AddConnectionString(arg.Substring("--connection=".Length));
+            }
+            else if (arg.StartsWith("-c=", StringComparison.Ordinal) || arg.StartsWith("-c:", StringComparison.Ordinal))
+            {
+                AddConnectionString(arg.Substring(3));
             }
             else if (PasswordPattern().IsMatch(arg))
             {
@@ -43,6 +49,21 @@ internal sealed partial class Redactor
         }
 
         Add(connectionString);
+        try
+        {
+            var parsed = new SqlConnectionStringBuilder(connectionString);
+            if (!string.IsNullOrEmpty(parsed.Password))
+            {
+                Add(parsed.Password);
+                // Also register the escaped double-quote representation in case it appears raw in output.
+                Add(parsed.Password.Replace("\"", "\"\"", StringComparison.Ordinal));
+            }
+        }
+        catch (ArgumentException)
+        {
+            // Malformed connection string: regex fallback below still masks Password=/Pwd= fragments.
+        }
+
         foreach (Match match in PasswordPattern().Matches(connectionString))
         {
             Add(match.Groups["value"].Value.Trim().Trim('"', '\''));
@@ -51,7 +72,13 @@ internal sealed partial class Redactor
 
     public string Redact(string text)
     {
-        foreach (var secret in _secrets)
+        string[] snapshot;
+        lock (_gate)
+        {
+            snapshot = _secrets.ToArray();
+        }
+
+        foreach (var secret in snapshot)
         {
             text = text.Replace(secret, Mask, StringComparison.Ordinal);
         }
@@ -61,14 +88,22 @@ internal sealed partial class Redactor
 
     private void Add(string secret)
     {
-        if (secret.Length >= 3 && !_secrets.Contains(secret))
+        if (secret.Length < 3)
         {
-            _secrets.Add(secret);
-            _secrets.Sort((a, b) => b.Length.CompareTo(a.Length)); // longest first: a password inside a connection string
+            return;
+        }
+
+        lock (_gate)
+        {
+            if (!_secrets.Contains(secret))
+            {
+                _secrets.Add(secret);
+                _secrets.Sort((a, b) => b.Length.CompareTo(a.Length)); // longest first: a password inside a connection string
+            }
         }
     }
 
-    [GeneratedRegex("(?<key>password|pwd)\\s*=\\s*(?<value>\"[^\"]*\"|'[^']*'|[^;]*)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex("(?<key>password|pwd)\\s*=\\s*(?<value>\"(?:[^\"]|\"\")*\"|'(?:[^']|'')*'|[^;]*)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex PasswordPattern();
 }
 

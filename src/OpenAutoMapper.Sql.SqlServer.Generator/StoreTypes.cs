@@ -80,7 +80,7 @@ internal readonly struct StoreType
             case "decimal":
             case "numeric":
                 sqlDbType = "Decimal";
-                if (Arg(0, 18) is not { } p || Arg(1, 0) is not { } s) return false;
+                if (args.Length > 2 || Arg(0, 18) is not { } p || Arg(1, 0) is not { } s || p < 1 || p > 38 || s < 0 || s > p) return false;
                 precision = p; scale = s;
                 break;
             case "money": sqlDbType = "Money"; break;
@@ -94,7 +94,7 @@ internal readonly struct StoreType
             case "datetimeoffset":
             case "time":
                 sqlDbType = name == "datetime2" ? "DateTime2" : name == "time" ? "Time" : "DateTimeOffset";
-                if (Arg(0, 7) is not { } sc) return false;
+                if (args.Length > 1 || Arg(0, 7) is not { } sc || sc < 0 || sc > 7) return false;
                 scale = sc;
                 break;
             case "char":
@@ -112,7 +112,7 @@ internal readonly struct StoreType
                     "binary" => "Binary",
                     _ => "VarBinary",
                 };
-                if (Arg(0, 1) is not { } sz) return false;
+                if (args.Length > 1 || Arg(0, 1) is not { } sz || sz == 0 || (sz == -1 && name is "char" or "nchar" or "binary")) return false;
                 size = sz;
                 break;
             case "text": sqlDbType = "Text"; break;

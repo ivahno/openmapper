@@ -166,6 +166,89 @@ public sealed class CompletionTests
     }
 
     [Fact]
+    public void Editing_one_file_does_not_re_emit_queries_in_another_file()
+    {
+        var fileA = GeneratorHarness.Usings + """
+
+            namespace Probe;
+
+            public static partial class QA
+            {
+                [Sql("SELECT Sku FROM dbo.Item WHERE ItemId = @id;")]
+                public static partial Task<string?> A(ISqlSession s, int id, CancellationToken ct);
+            }
+            """;
+        var fileB = GeneratorHarness.Usings + """
+
+            namespace Probe;
+
+            public static partial class QB
+            {
+                [Sql("SELECT COUNT(*) FROM dbo.Item;")]
+                public static partial Task<int> B(ISqlSession s, CancellationToken ct);
+            }
+            """;
+        var first = GeneratorHarness.Run(GeneratorHarness.Metadata, fileA, fileB);
+        var edited = first.Input.ReplaceSyntaxTree(
+            first.Input.SyntaxTrees.ElementAt(1),
+            CSharpSyntaxTree.ParseText(fileA.Replace("WHERE ItemId = @id;", "WHERE ItemId >= @id;", StringComparison.Ordinal), new CSharpParseOptions(LanguageVersion.Latest), path: "Source1.cs"));
+
+        var result = first.Driver.RunGenerators(edited).GetRunResult().Results.Single();
+
+        var outputs = result.TrackedOutputSteps.SelectMany(s => s.Value).SelectMany(s => s.Outputs).Select(o => o.Reason).ToList();
+        outputs.Should().Contain(IncrementalStepRunReason.Cached);
+        outputs.Count(r => r == IncrementalStepRunReason.Modified).Should().Be(1);
+    }
+
+    [Fact]
+    public void SqlIgnore_on_positional_record_parameters_is_honored()
+    {
+        var source = GeneratorHarness.Usings + """
+
+            namespace Probe;
+
+            public sealed record TaggedItem(int ItemId, string Sku, [SqlIgnore] string Extra = "default");
+
+            public static partial class Q
+            {
+                [Sql("SELECT ItemId, Sku FROM dbo.Item WHERE ItemId = @id;")]
+                public static partial Task<TaggedItem?> Find(ISqlSession s, int id, CancellationToken ct);
+            }
+            """;
+
+        var run = GeneratorHarness.Run(GeneratorHarness.Metadata, source);
+
+        Clean(run);
+        var generated = run.GeneratedSources.Single();
+        generated.Should().Contain("new global::Probe.TaggedItem(ItemId: __reader.GetInt32(0), Sku: __reader.GetString(1))");
+    }
+
+    [Fact]
+    public void Enum_columns_with_known_integer_store_types_read_without_boxing()
+    {
+        var source = GeneratorHarness.Usings + """
+
+            namespace Probe;
+
+            public enum ItemKind { Normal = 1, Special = 2 }
+
+            public sealed record EnumRow(ItemKind ItemId);
+
+            public static partial class Q
+            {
+                [Sql("SELECT ItemId FROM dbo.Item;")]
+                public static partial Task<IReadOnlyList<EnumRow>> Kinds(ISqlSession s, CancellationToken ct);
+            }
+            """;
+
+        var run = GeneratorHarness.Run(GeneratorHarness.Metadata, source);
+
+        Clean(run);
+        var generated = run.GeneratedSources.Single();
+        generated.Should().Contain("(global::Probe.ItemKind)__reader.GetInt32(0)").And.NotContain("Convert.ToInt64");
+    }
+
+    [Fact]
     public void The_mapper_and_SQL_generators_build_together_without_clashes()
     {
         var source = Wrap(Members) + """
