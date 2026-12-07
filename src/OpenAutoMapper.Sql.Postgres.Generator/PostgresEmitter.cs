@@ -330,8 +330,14 @@ internal static class PostgresEmitter
                 registry.Add(new RegistryColumn("", "", Target(element.ScalarKind, element.ScalarNullable), ""));
             }
 
-            // A scalar reads column 0; NULL (or no row) is the type's default, as with ExecuteScalar.
-            return $"static __reader => {Read(element.ScalarKind, element.TypeName, "0", type, element.ScalarNullable ? NullRead.Null : NullRead.Default, query, "")}";
+            // A single scalar reads column 0 and NULL (or no row) is the type's default, as with ExecuteScalar. Each element
+            // of a list of scalars is read as a member is: NULL only into a nullable element, unless the column can't be NULL.
+            var onNull = element.ScalarNullable ? NullRead.Null
+                : mode == ReturnKind.Scalar ? NullRead.Default
+                : described?.Columns[0].Nullable == false ? NullRead.Never
+                : NullRead.Throw;
+            var columnName = described?.Columns[0].Name ?? "";
+            return $"static __reader => {Read(element.ScalarKind, element.TypeName, "0", type, onNull, query, columnName)}";
         }
 
         var members = element.Members.Items;

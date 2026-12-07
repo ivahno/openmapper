@@ -90,6 +90,16 @@ public static partial class Queries
     [Sql("select item_id, sku, notes from shop.item_summary order by item_id")]
     public static partial Task<IReadOnlyList<Summary>> SummariesAsync(this ISqlSession session, CancellationToken cancellationToken);
 
+    // Lists of scalars: each element read as a member is (NOT NULL read as it is, NULL only into a nullable element).
+    [Sql("select sku from shop.item order by sku")]
+    public static partial Task<IReadOnlyList<string>> SkusAsync(this ISqlSession session, CancellationToken cancellationToken);
+
+    [Sql("select name from shop.item order by item_id")]
+    public static partial Task<IReadOnlyList<string?>> NamesAsync(this ISqlSession session, CancellationToken cancellationToken);
+
+    [Sql("select upper(name) from shop.item order by item_id")]
+    public static partial Task<IReadOnlyList<string>> UpperNamesStrictAsync(this ISqlSession session, CancellationToken cancellationToken);
+
     [Sql("select attrs ->> 'color' from shop.item where sku = @sku")]
     public static partial Task<string?> ColorAsync(this ISqlSession session, string sku, CancellationToken cancellationToken);
 

@@ -41,6 +41,10 @@ using OpenAutoMapper.Sql;
     ColumnNames = new string[] { @"pg_advisory_xact_lock" },
     ColumnTypes = new string[] { @"void" },
     ColumnNullability = new string[] { @"" })]
+[assembly: SqlDescribed(@"OpenAutoMapper.Sql.Postgres.IntegrationTests.Data.Queries.NamesAsync", @"bef0354a9bf9610c",
+    ColumnNames = new string[] { @"name" },
+    ColumnTypes = new string[] { @"text" },
+    ColumnNullability = new string[] { @"null" })]
 [assembly: SqlDescribed(@"OpenAutoMapper.Sql.Postgres.IntegrationTests.Data.Queries.NotesAsync", @"6a7529a052c3b82c",
     ColumnNames = new string[] { @"sku", @"body" },
     ColumnTypes = new string[] { @"character varying", @"text" },
@@ -61,6 +65,10 @@ using OpenAutoMapper.Sql;
     ColumnNames = new string[] { @"xmin" },
     ColumnTypes = new string[] { @"xid" },
     ColumnNullability = new string[] { @"not null" })]
+[assembly: SqlDescribed(@"OpenAutoMapper.Sql.Postgres.IntegrationTests.Data.Queries.SkusAsync", @"788cab926bb259b0",
+    ColumnNames = new string[] { @"sku" },
+    ColumnTypes = new string[] { @"character varying" },
+    ColumnNullability = new string[] { @"not null" })]
 [assembly: SqlDescribed(@"OpenAutoMapper.Sql.Postgres.IntegrationTests.Data.Queries.SummariesAsync", @"31eaeae313ae5f35",
     ColumnNames = new string[] { @"item_id", @"sku", @"notes" },
     ColumnTypes = new string[] { @"bigint", @"character varying", @"bigint" },
@@ -69,6 +77,10 @@ using OpenAutoMapper.Sql;
     ColumnNames = new string[] { },
     ColumnTypes = new string[] { },
     ColumnNullability = new string[] { })]
+[assembly: SqlDescribed(@"OpenAutoMapper.Sql.Postgres.IntegrationTests.Data.Queries.UpperNamesStrictAsync", @"a7768a2049458581",
+    ColumnNames = new string[] { @"upper" },
+    ColumnTypes = new string[] { @"text" },
+    ColumnNullability = new string[] { @"" })]
 [assembly: SqlDescribed(@"OpenAutoMapper.Sql.Postgres.IntegrationTests.Data.Queries.UpsertAsync", @"79759693430dce43",
     ColumnNames = new string[] { @"item_id", @"version" },
     ColumnTypes = new string[] { @"bigint", @"xid" },

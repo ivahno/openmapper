@@ -256,4 +256,32 @@ public sealed class GeneratorTests
 
         Run(Queries(body)).GeneratorDiagnostics.Should().Contain(d => d.Id == "OMSQL001" && d.GetMessage(System.Globalization.CultureInfo.InvariantCulture).Contains("read it differently"));
     }
+
+    // Found porting a real store: a list of non-nullable strings wrote `IsDBNull ? default : ...`, a null into string
+    // (CS8603, an error under TreatWarningsAsErrors). A list's element is read as a member is.
+    [Fact]
+    public void A_list_of_scalars_reads_each_element_as_a_member()
+    {
+        const string sql = "select data::text from shop.item where sku = @sku";
+        var body = $$"""
+                [Sql("{{sql}}")]
+                public static partial Task<IReadOnlyList<string>> DataAsync(this ISqlSession session, string sku, CancellationToken cancellationToken);
+
+                [Sql("select sku from shop.item")]
+                public static partial Task<IReadOnlyList<string>> SkusAsync(this ISqlSession session, CancellationToken cancellationToken);
+
+                [Sql("select name from shop.item")]
+                public static partial Task<IReadOnlyList<string?>> NamesAsync(this ISqlSession session, CancellationToken cancellationToken);
+            """;
+        var description = Describe("Shop.Q.SkusAsync", "select sku from shop.item", [], ("sku", "character varying", "not null"));
+
+        var run = Run(Queries(body), Usings + "\n" + description);
+
+        run.CompilationErrors.Should().BeEmpty();
+        run.Output.GetDiagnostics().Where(d => d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Warning && d.Location.SourceTree?.FilePath.EndsWith(".g.cs", System.StringComparison.Ordinal) == true)
+            .Should().BeEmpty("generated code is warning-free under nullable");
+        run.GeneratedSources.Single(c => c.Contains("DataAsync")).Should().Contain("SqlShape.NullColumn<string>", "an unknown column into a non-nullable element is checked");
+        run.GeneratedSources.Single(c => c.Contains("SkusAsync")).Should().Contain("static __reader => __reader.GetFieldValue<string>(0)", "a NOT NULL column is read as it is");
+        run.GeneratedSources.Single(c => c.Contains("NamesAsync")).Should().Contain("__reader.IsDBNull(0) ? null : __reader.GetFieldValue<string>(0)");
+    }
 }

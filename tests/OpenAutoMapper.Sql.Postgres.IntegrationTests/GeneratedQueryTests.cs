@@ -104,6 +104,15 @@ public sealed class GeneratedQueryTests(PostgresFixture fixture)
     });
 
     [PgFact]
+    public async Task Lists_of_scalars() => await InTransaction(async session =>
+    {
+        (await session.SkusAsync(_none)).Should().Equal("SKU-1", "SKU-2", "SKU-3");
+        (await session.NamesAsync(_none)).Should().Equal("Kettle", null, "Toaster");
+        var act = () => session.UpperNamesStrictAsync(_none);
+        (await act.Should().ThrowAsync<UnexpectedNullException>()).Which.Column.Should().Be("upper", "an expression can be NULL: the element is checked");
+    });
+
+    [PgFact]
     public async Task Several_statements_run_as_one_batch() => await InTransaction(async session =>
     {
         (await session.RenameAsync("Renamed", "SKU-2", _none)).Should().Be("Renamed");
