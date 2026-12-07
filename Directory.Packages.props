@@ -45,7 +45,7 @@
     <PackageVersion Include="FluentAssertions" Version="8.11.0" />
 
     <!-- oam CLI argument parsing -->
-    <PackageVersion Include="System.CommandLine" Version="2.0.9" />
+    <PackageVersion Include="System.CommandLine" Version="3.0.0" />
     <!-- Verify (snapshot testing) -->
     <PackageVersion Include="Verify.Xunit" Version="31.12.5" />
     <PackageVersion Include="Verify.SourceGenerators" Version="2.5.0" />
