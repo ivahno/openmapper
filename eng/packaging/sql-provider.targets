@@ -1,0 +1,35 @@
+<Project>
+  <!--
+    Packed as buildTransitive/OpenAutoMapper.Sql.SqlServer.targets and buildTransitive/OpenAutoMapper.Sql.Postgres.targets
+    (beside compiler-check.targets, which it imports); in this repository Directory.Build.targets imports it for every
+    project. Both packages carry the same file, so a project referencing both defines the same targets twice, harmlessly.
+  -->
+  <Import Project="$(MSBuildThisFileDirectory)compiler-check.targets" Condition="'$(_OpenAutoMapperCompilerCheckImported)' != 'true'" />
+  <PropertyGroup>
+    <_OpenAutoMapperCompilerCheckImported>true</_OpenAutoMapperCompilerCheckImported>
+  </PropertyGroup>
+
+  <!--
+    Which SQL generators the compiler runs (ADR 0003 D5): read from the analyzer list itself just before the compiler's
+    options are written, so it is right however a generator arrived (package, project reference, Analyzer item) and
+    whatever flowed transitively without one. An [Sql] method on ISqlSession belongs to the one generator that runs;
+    with both it needs a provider's session type (OMSQL022).
+  -->
+  <Target Name="_OpenAutoMapperDetectSqlGenerators" BeforeTargets="GenerateMSBuildEditorConfigFileShouldRun">
+    <PropertyGroup>
+      <OamSqlServerGenerator Condition="'@(Analyzer->WithMetadataValue('Filename', 'OpenAutoMapper.Sql.SqlServer.Generator'))' != ''">true</OamSqlServerGenerator>
+      <OamSqlPostgresGenerator Condition="'@(Analyzer->WithMetadataValue('Filename', 'OpenAutoMapper.Sql.Postgres.Generator'))' != ''">true</OamSqlPostgresGenerator>
+    </PropertyGroup>
+    <ItemGroup>
+      <CompilerVisibleProperty Include="OamSqlServerGenerator;OamSqlPostgresGenerator" Exclude="@(CompilerVisibleProperty)" />
+    </ItemGroup>
+  </Target>
+
+  <!--
+    oam sql prepare and verify build with OamSqlPrepare=true: a query not described yet (OMSQL021) must not stop the build
+    that describes it, while every other warning a project treats as an error still is one.
+  -->
+  <PropertyGroup Condition="'$(OamSqlPrepare)' == 'true'">
+    <WarningsNotAsErrors>$(WarningsNotAsErrors);OMSQL021</WarningsNotAsErrors>
+  </PropertyGroup>
+</Project>

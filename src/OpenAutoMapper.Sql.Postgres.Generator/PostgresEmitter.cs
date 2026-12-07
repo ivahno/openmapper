@@ -5,6 +5,7 @@ using System.Linq;
 using System.Text;
 using Microsoft.CodeAnalysis;
 using OpenAutoMapper.Sql.Generators;
+using static OpenAutoMapper.Sql.Generators.EmitText;
 
 namespace OpenAutoMapper.Sql.Postgres.Generator;
 
@@ -68,8 +69,8 @@ internal static class PostgresEmitter
         {
             var readerColumns = new List<string>();
             var readerMode = method.ReturnKind;
-            var reader = BuildReader(method, null, null, report, readerColumns, new List<(string, string, string, string)>(), ref readerMode);
-            return hasErrors() ? Stub(method) : Render(method, method.Sql, new List<string>(), new(), readerColumns, new(), reader, readerMode, "");
+            var reader = BuildReader(method, null, null, report, readerColumns, new List<RegistryColumn>(), ref readerMode);
+            return hasErrors() ? Stub(method) : Render(method, method.Sql, method.Sql, new List<string>(), new List<RegistryParameter>(), readerColumns, new List<RegistryColumn>(), reader, readerMode, "");
         }
 
         if (!method.SqlIsLiteral)
@@ -77,7 +78,14 @@ internal static class PostgresEmitter
             report(SqlDiagnostics.NonLiteralSql, new[] { method.QueryName });
         }
 
-        var statements = PgSqlText.Scan(method.Sql);
+        var scan = PgSqlText.Scan(method.Sql);
+        foreach (var ambiguity in scan.Ambiguities)
+        {
+            // Npgsql decides which placeholders it binds and PostgreSQL what runs: they must read the SQL alike.
+            report(SqlDiagnostics.ParseError, new[] { method.QueryName, "Npgsql and PostgreSQL read it differently " + ambiguity + "; add a space or rewrite that part" });
+        }
+
+        var statements = scan.Statements;
         if (statements.Count == 0)
         {
             report(SqlDiagnostics.InvalidMethod, new[] { method.QueryName, "its SQL is empty" });
@@ -85,8 +93,8 @@ internal static class PostgresEmitter
         }
 
         var parameterCode = new List<string>();
-        var registryParameters = new List<(string Name, string Type, string IsTable, string IsExplicit)>();
-        BindParameters(method, statements, report, parameterCode, registryParameters);
+        var registryParameters = new List<RegistryParameter>();
+        var commandSql = BindParameters(method, statements, report, parameterCode, registryParameters);
 
         var key = DescriptionKey(method.Sql, registryParameters.Select(p => p.Name + ":" + p.Type));
         var described = description is not null && description.Key == key ? description : null;
@@ -108,7 +116,7 @@ internal static class PostgresEmitter
         }
 
         var columns = new List<string>();
-        var registryColumns = new List<(string Name, string Type, string Target, string Nullability)>();
+        var registryColumns = new List<RegistryColumn>();
         string? readerCode = null;
         var mode = method.ReturnKind;
         if (mode is not ReturnKind.Execute and not ReturnKind.None)
@@ -131,10 +139,15 @@ internal static class PostgresEmitter
             report(SqlDiagnostics.NotDescribed, new[] { method.QueryName, description is null ? "has no description" : "changed since it was described" });
         }
 
-        return Render(method, method.Sql, parameterCode, registryParameters, columns, registryColumns, readerCode, mode, key);
+        return Render(method, method.Sql, commandSql, parameterCode, registryParameters, columns, registryColumns, readerCode, mode, key);
     }
 
-    private static void BindParameters(MethodModel method, List<PgSqlText.Statement> statements, Action<DiagnosticDescriptor, string[]> report, List<string> code, List<(string Name, string Type, string IsTable, string IsExplicit)> registry)
+    /// <summary>
+    /// The parameters' code and registry entries; returns the SQL the command sends. A single statement is sent with
+    /// positional placeholders ($1, unnamed parameters), rewritten here once instead of by Npgsql on every execution;
+    /// several statements keep their names (Npgsql splits them).
+    /// </summary>
+    private static string BindParameters(MethodModel method, List<PgSqlText.Statement> statements, Action<DiagnosticDescriptor, string[]> report, List<string> code, List<RegistryParameter> registry)
     {
         // As Npgsql: @name and :name are placeholders when a parameter of that name (any case) exists; an @name
         // without one stays in the SQL, where PostgreSQL reads '@' as an operator, so it's reported (a misspelling).
@@ -153,6 +166,7 @@ internal static class PostgresEmitter
             }
         }
 
+        var created = new Dictionary<string, (string Type, string Settings, string Value)>(StringComparer.OrdinalIgnoreCase);
         foreach (var parameter in method.Parameters.Items)
         {
             if (!used.Contains(parameter.Name))
@@ -161,7 +175,6 @@ internal static class PostgresEmitter
                 continue;
             }
 
-            var name = Literal(parameter.Name);
             var value = Identifier(parameter.Name);
             var nullable = parameter.IsNullable;
             string clrType;
@@ -170,20 +183,19 @@ internal static class PostgresEmitter
             switch (parameter.Kind)
             {
                 case ClrKind.Unsupported:
-                case ClrKind.TableOfInt32 or ClrKind.TableOfInt64 or ClrKind.TableOfGuid or ClrKind.TableOfRecords:
                     report(SqlDiagnostics.UnsupportedParameterType, new[] { method.QueryName, parameter.Name, parameter.TypeName });
                     continue;
 
                 case ClrKind.Enum:
-                {
-                    // Sent as its underlying integer (byte as smallint, which PostgreSQL has instead of a one-byte integer).
-                    var storage = parameter.EnumUnderlying == "byte" ? "short" : parameter.EnumUnderlying ?? "int";
-                    clrType = storage + (nullable ? "?" : "");
-                    dbType = storage switch { "short" => "Smallint", "long" => "Bigint", _ => "Integer" };
-                    pgName = storage switch { "short" => "smallint", "long" => "bigint", _ => "integer" };
-                    value = nullable ? $"({storage}?){value}" : $"({storage}){value}";
-                    break;
-                }
+                    {
+                        // Sent as its underlying integer (byte as smallint, which PostgreSQL has instead of a one-byte integer).
+                        var storage = parameter.EnumUnderlying == "byte" ? "short" : parameter.EnumUnderlying ?? "int";
+                        clrType = storage + (nullable ? "?" : "");
+                        dbType = storage switch { "short" => "Smallint", "long" => "Bigint", _ => "Integer" };
+                        pgName = storage switch { "short" => "smallint", "long" => "bigint", _ => "integer" };
+                        value = nullable ? $"({storage}?){value}" : $"({storage}){value}";
+                        break;
+                    }
 
                 case ClrKind.Byte:
                     clrType = nullable ? "short?" : "short";
@@ -193,53 +205,51 @@ internal static class PostgresEmitter
                     break;
 
                 case ClrKind.Array:
-                {
-                    var element = PgTypes.Scalar(parameter.ElementKind);
-                    var elementName = PgTypes.ScalarName(parameter.ElementKind);
-                    if (elementName is null)
                     {
-                        report(SqlDiagnostics.UnsupportedParameterType, new[] { method.QueryName, parameter.Name, parameter.TypeName });
-                        continue;
-                    }
+                        // PostgresRules only makes arrays of element kinds PgTypes knows.
+                        var element = PgTypes.Scalar(parameter.ElementKind);
+                        var elementName = PgTypes.ScalarName(parameter.ElementKind)!;
 
-                    // Npgsql writes arrays and List<T>; other sequences are copied to an array once.
-                    var isArrayOrList = parameter.TypeName.EndsWith("[]", StringComparison.Ordinal) || parameter.TypeName.StartsWith("global::System.Collections.Generic.List<", StringComparison.Ordinal);
-                    if (isArrayOrList)
-                    {
-                        clrType = parameter.TypeName + (nullable && method.NullableEnabled ? "?" : "");
-                    }
-                    else
-                    {
-                        var elementType = ElementTypeName(parameter.TypeName);
-                        clrType = elementType + "[]" + (nullable && method.NullableEnabled ? "?" : "");
-                        value = nullable ? $"{value} is null ? null : global::System.Linq.Enumerable.ToArray({value})" : $"global::System.Linq.Enumerable.ToArray({value})";
-                    }
+                        // Npgsql writes arrays and IList<T>; another sequence (IReadOnlyList<T>, IEnumerable<T>) is passed as the
+                        // IList<T> it usually is, and copied to an array only when it isn't one.
+                        var isArrayOrList = parameter.TypeName.EndsWith("[]", StringComparison.Ordinal) || parameter.TypeName.StartsWith("global::System.Collections.Generic.List<", StringComparison.Ordinal);
+                        if (isArrayOrList)
+                        {
+                            clrType = parameter.TypeName + (nullable && method.NullableEnabled ? "?" : "");
+                        }
+                        else
+                        {
+                            var elementType = ElementTypeName(parameter.TypeName);
+                            var list = $"global::System.Collections.Generic.IList<{elementType}>";
+                            clrType = list + (nullable && method.NullableEnabled ? "?" : "");
+                            var copy = $"{value} as {list} ?? global::System.Linq.Enumerable.ToArray({value})";
+                            value = nullable ? $"{value} is null ? null : {copy}" : copy;
+                        }
 
-                    dbType = element is { } e ? $"Array | {DbType}.{e.DbType}" : null;
-                    pgName = elementName.Length == 0 ? "" : elementName + "[]";
-                    break;
-                }
+                        dbType = element is { } e ? $"Array | {DbType}.{e.DbType}" : null;
+                        pgName = elementName.Length == 0 ? "" : elementName + "[]";
+                        break;
+                    }
 
                 default:
-                {
-                    var scalar = PgTypes.Scalar(parameter.Kind);
-                    var isValueType = parameter.Kind is not (ClrKind.String or ClrKind.Bytes);
-                    clrType = parameter.TypeName + (nullable && (isValueType || method.NullableEnabled) ? "?" : "");
-                    dbType = scalar?.DbType;
-                    pgName = scalar?.Name ?? "";
-                    if (parameter.Kind == ClrKind.DateTimeOffset)
                     {
-                        // timestamptz stores an instant; Npgsql refuses a non-zero offset, the instant is the same in UTC.
-                        value = nullable ? $"{value}?.ToUniversalTime()" : $"{value}.ToUniversalTime()";
-                    }
+                        var scalar = PgTypes.Scalar(parameter.Kind);
+                        var isValueType = parameter.Kind is not (ClrKind.String or ClrKind.Bytes);
+                        clrType = parameter.TypeName + (nullable && (isValueType || method.NullableEnabled) ? "?" : "");
+                        dbType = scalar?.DbType;
+                        pgName = scalar?.Name ?? "";
+                        if (parameter.Kind == ClrKind.DateTimeOffset)
+                        {
+                            // timestamptz stores an instant; Npgsql refuses a non-zero offset, the instant is the same in UTC.
+                            value = nullable ? $"{value}?.ToUniversalTime()" : $"{value}.ToUniversalTime()";
+                        }
 
-                    break;
-                }
+                        break;
+                    }
             }
 
             var explicitType = parameter.SqlParamStoreType;
             var settings = new StringBuilder();
-            settings.Append("ParameterName = ").Append(name).Append(", ");
             if (explicitType is not null)
             {
                 settings.Append("DataTypeName = ").Append(Literal(explicitType)).Append(", ");
@@ -250,12 +260,35 @@ internal static class PostgresEmitter
                 settings.Append("NpgsqlDbType = ").Append(DbType).Append('.').Append(dbType).Append(", ");
             }
 
-            code.Add($"__command.Parameters.Add(new global::Npgsql.NpgsqlParameter<{clrType}> {{ {settings}TypedValue = {value} }});");
-            registry.Add((parameter.Name, pgName, "false", explicitType is null ? "false" : "true"));
+            created[parameter.Name] = (clrType, settings.ToString(), value);
+            registry.Add(new RegistryParameter(parameter.Name, pgName, false, explicitType is not null));
         }
+
+        string Add(string clrType, string settings, string value) =>
+            $"__command.Parameters.Add(new global::Npgsql.NpgsqlParameter<{clrType}> {{ {settings}TypedValue = {value} }});";
+
+        if (statements.Count == 1)
+        {
+            var (positional, order) = PgSqlText.ToPositional(method.Sql, statements[0], created.Keys);
+            foreach (var name in order)
+            {
+                var (clrType, settings, value) = created[name];
+                code.Add(Add(clrType, settings, value));
+            }
+
+            return positional;
+        }
+
+        foreach (var parameter in method.Parameters.Items.Where(p => created.ContainsKey(p.Name)))
+        {
+            var (clrType, settings, value) = created[parameter.Name];
+            code.Add(Add(clrType, "ParameterName = " + Literal(parameter.Name) + ", " + settings, value));
+        }
+
+        return method.Sql;
     }
 
-    private static string? BuildReader(MethodModel method, DescriptionModel? described, bool? returnsRows, Action<DiagnosticDescriptor, string[]> report, List<string> columns, List<(string Name, string Type, string Target, string Nullability)> registry, ref ReturnKind mode)
+    private static string? BuildReader(MethodModel method, DescriptionModel? described, bool? returnsRows, Action<DiagnosticDescriptor, string[]> report, List<string> columns, List<RegistryColumn> registry, ref ReturnKind mode)
     {
         var element = method.Element;
         if (element is null)
@@ -290,11 +323,11 @@ internal static class PostgresEmitter
                 var column = described.Columns[0];
                 type = column.Type;
                 CheckColumn(method, column, element.ScalarKind, ClrKind.Unsupported, element.TypeName, element.ScalarNullable, true, "result", report);
-                registry.Add((column.Name, column.Type, Target(element.ScalarKind, element.ScalarNullable), Nullability(column.Nullable)));
+                registry.Add(new RegistryColumn(column.Name, column.Type, Target(element.ScalarKind, element.ScalarNullable), Nullability(column.Nullable)));
             }
             else
             {
-                registry.Add(("", "", Target(element.ScalarKind, element.ScalarNullable), ""));
+                registry.Add(new RegistryColumn("", "", Target(element.ScalarKind, element.ScalarNullable), ""));
             }
 
             // A scalar reads column 0; NULL (or no row) is the type's default, as with ExecuteScalar.
@@ -331,7 +364,7 @@ internal static class PostgresEmitter
                 CheckColumn(method, column, member.Kind, member.ElementKind, member.TypeName, member.IsNullable, member.NullableKnown, member.Name, report);
                 bindings.Add((member, columns.Count, column.Type, column.Nullable));
                 columns.Add(column.Name);
-                registry.Add((column.Name, column.Type, Target(member.Kind, member.IsNullable), Nullability(column.Nullable)));
+                registry.Add(new RegistryColumn(column.Name, column.Type, Target(member.Kind, member.IsNullable), Nullability(column.Nullable)));
             }
 
             foreach (var member in bindable)
@@ -347,7 +380,7 @@ internal static class PostgresEmitter
             // Not described: members map to columns by name, resolved once per result and checked when it runs.
             foreach (var member in bindable)
             {
-                if (member.Kind == ClrKind.Unsupported || member.Kind == ClrKind.Array && PgTypes.ScalarName(member.ElementKind) is null)
+                if (member.Kind == ClrKind.Unsupported)
                 {
                     report(SqlDiagnostics.TypeMismatch, new[] { method.QueryName, member.Name, "?", member.Name, member.TypeName });
                     continue;
@@ -355,13 +388,13 @@ internal static class PostgresEmitter
 
                 bindings.Add((member, columns.Count, null, null));
                 columns.Add(member.Name);
-                registry.Add((member.Name, "", Target(member.Kind, member.IsNullable), ""));
+                registry.Add(new RegistryColumn(member.Name, "", Target(member.Kind, member.IsNullable), ""));
             }
         }
 
         string Ordinal(int ordinal) => byName ? $"__o[{ordinal}]" : ordinal.ToString(CultureInfo.InvariantCulture);
         string ReadMember(MemberModel m, int ordinal, string? type, bool? columnNullable) =>
-            Read(m.Kind, m.TypeName, Ordinal(ordinal), type, m.IsNullable ? NullRead.Null : columnNullable == false ? NullRead.Never : NullRead.Throw, query, m.Name, m.ElementKind);
+            Read(m.Kind, m.TypeName, Ordinal(ordinal), type, m.IsNullable ? NullRead.Null : columnNullable == false ? NullRead.Never : NullRead.Throw, query, m.Name);
         var lambdaParams = byName ? "(__reader, __o)" : "__reader";
 
         if (element.UseConstructor)
@@ -396,11 +429,37 @@ internal static class PostgresEmitter
     /// A column meets a member when their names are equal ignoring case, or ignoring case and underscores
     /// (snake_case item_id meets ItemId), as SqlShape.ResolveOrdinals does when it runs.
     /// </summary>
-    internal static bool SameName(string column, string member) =>
-        string.Equals(column, member, StringComparison.OrdinalIgnoreCase)
-        || string.Equals(column.Replace("_", ""), member.Replace("_", ""), StringComparison.OrdinalIgnoreCase);
+    internal static bool SameName(string column, string member)
+    {
+        int i = 0, j = 0;
+        while (true)
+        {
+            while (i < column.Length && column[i] == '_')
+            {
+                i++;
+            }
 
-    private static void CheckColumn(MethodModel method, DescribedColumn column, ClrKind kind, ClrKind elementKind, string typeName, bool memberNullable, bool nullableKnown, string memberName, Action<DiagnosticDescriptor, string[]> report)
+            while (j < member.Length && member[j] == '_')
+            {
+                j++;
+            }
+
+            if (i == column.Length || j == member.Length)
+            {
+                return i == column.Length && j == member.Length;
+            }
+
+            if (char.ToUpperInvariant(column[i]) != char.ToUpperInvariant(member[j]))
+            {
+                return false;
+            }
+
+            i++;
+            j++;
+        }
+    }
+
+    private static void CheckColumn(MethodModel method, DescriptionColumn column, ClrKind kind, ClrKind elementKind, string typeName, bool memberNullable, bool nullableKnown, string memberName, Action<DiagnosticDescriptor, string[]> report)
     {
         if (kind == ClrKind.Unsupported || !PgTypes.Fits(column.Type, kind, elementKind))
         {
@@ -429,13 +488,13 @@ internal static class PostgresEmitter
         Throw,
     }
 
-    private static string Read(ClrKind kind, string typeName, string ordinal, string? columnType, NullRead onNull, string query, string column, ClrKind elementKind = ClrKind.Unsupported)
+    private static string Read(ClrKind kind, string typeName, string ordinal, string? columnType, NullRead onNull, string query, string column)
     {
         var read = kind switch
         {
             // Undescribed, an enum is read as int (its column's integer type when described).
-            ClrKind.Enum => $"({typeName})__reader.GetFieldValue<{PgTypes.EnumStorage(columnType) ?? "int"}>({ordinal})",
-            ClrKind.Byte => $"(byte)__reader.GetFieldValue<short>({ordinal})",
+            ClrKind.Enum => $"checked(({typeName})__reader.GetFieldValue<{PgTypes.EnumStorage(columnType) ?? "int"}>({ordinal}))",
+            ClrKind.Byte => $"checked((byte)__reader.GetFieldValue<short>({ordinal}))",
             _ => $"__reader.GetFieldValue<{typeName}>({ordinal})",
         };
 
@@ -448,33 +507,17 @@ internal static class PostgresEmitter
         };
     }
 
-    private static string Render(MethodModel method, string sql, List<string> parameters, List<(string Name, string Type, string IsTable, string IsExplicit)> registryParameters, List<string> columns, List<(string Name, string Type, string Target, string Nullability)> registryColumns, string? reader, ReturnKind mode, string key)
+    private const string GeneratedCode = "[global::System.CodeDom.Compiler.GeneratedCode(\"OpenAutoMapper.Sql.Postgres.Generator\", \"1.2.0\")]";
+
+    private static string Stub(MethodModel method) => EmitText.Stub(method, GeneratedCode);
+
+    private static string Render(MethodModel method, string sql, string commandSql, List<string> parameters, List<RegistryParameter> registryParameters, List<string> columns, List<RegistryColumn> registryColumns, string? reader, ReturnKind mode, string key)
     {
         var sb = new StringBuilder();
-        Line(sb, "// <auto-generated/>");
-        Line(sb, method.NullableEnabled ? "#nullable enable" : "#nullable disable");
+        Header(sb, method);
         if (!method.IsReader)
         {
-            var returns = mode switch
-            {
-                ReturnKind.FirstOrDefault => "row",
-                ReturnKind.List => "rows",
-                ReturnKind.Scalar => "scalar",
-                ReturnKind.RowCount => "rowcount",
-                _ => "none",
-            };
-            sb.Append("[assembly: global::OpenAutoMapper.Sql.SqlQueryAttribute(").Append(Literal(method.QueryName)).Append(", ").Append(Literal(sql))
-                .Append(", Returns = \"").Append(returns).Append('"')
-                .Append(", ParameterNames = ").Append(StringArray(registryParameters.Select(p => p.Name)))
-                .Append(", ParameterTypes = ").Append(StringArray(registryParameters.Select(p => p.Type)))
-                .Append(", ParameterIsTable = new bool[] { ").Append(string.Join(", ", registryParameters.Select(p => p.IsTable))).Append(" }")
-                .Append(", ParameterIsExplicit = new bool[] { ").Append(string.Join(", ", registryParameters.Select(p => p.IsExplicit))).Append(" }")
-                .Append(", ColumnNames = ").Append(StringArray(registryColumns.Select(c => c.Name)))
-                .Append(", ColumnTypes = ").Append(StringArray(registryColumns.Select(c => c.Type)))
-                .Append(", ColumnTargets = ").Append(StringArray(registryColumns.Select(c => c.Target)))
-                .Append(", ColumnNullability = ").Append(StringArray(registryColumns.Select(c => c.Nullability)))
-                .Append(", Provider = \"postgres\", DescriptionKey = \"").Append(key).Append('"')
-                .Append(")]\n");
+            Registry(sb, method, sql, mode, registryParameters, registryColumns, $", Provider = \"postgres\", DescriptionKey = \"{key}\"");
         }
 
         sb.Append('\n');
@@ -486,15 +529,15 @@ internal static class PostgresEmitter
             sb.Append('\n');
         }
 
-        Line(sb, $"{indent}[global::System.CodeDom.Compiler.GeneratedCode(\"OpenAutoMapper.Sql.Postgres.Generator\", \"1.2.0\")]");
+        Line(sb, $"{indent}{GeneratedCode}");
         Line(sb, $"{indent}{method.Signature}");
         Line(sb, $"{indent}{{");
         var body = indent + "    ";
         Line(sb, method.IsReader
             ? $"{body}var __command = {Identifier(method.SessionParameter)};"
             : parameters.Count > 0
-                ? $"{body}var __command = (global::Npgsql.NpgsqlCommand){Identifier(method.SessionParameter)}.CreateCommand({Literal(sql)});"
-                : $"{body}var __command = {Identifier(method.SessionParameter)}.CreateCommand({Literal(sql)});");
+                ? $"{body}var __command = (global::Npgsql.NpgsqlCommand){Identifier(method.SessionParameter)}.CreateCommand({Literal(commandSql)});"
+                : $"{body}var __command = {Identifier(method.SessionParameter)}.CreateCommand({Literal(commandSql)});");
         foreach (var line in parameters)
         {
             Line(sb, $"{body}{line}");
@@ -519,56 +562,6 @@ internal static class PostgresEmitter
         Line(sb, $"{indent}}}");
         Close(sb, method, indent);
         return sb.ToString();
-    }
-
-    private static string Stub(MethodModel method)
-    {
-        var sb = new StringBuilder();
-        Line(sb, "// <auto-generated/>");
-        Line(sb, method.NullableEnabled ? "#nullable enable" : "#nullable disable");
-        sb.Append('\n');
-        var indent = Open(sb, method);
-        Line(sb, $"{indent}[global::System.CodeDom.Compiler.GeneratedCode(\"OpenAutoMapper.Sql.Postgres.Generator\", \"1.2.0\")]");
-        Line(sb, $"{indent}{method.Signature}");
-        Line(sb, $"{indent}{{");
-        Line(sb, $"{indent}    throw new global::System.InvalidOperationException(\"The SQL of {Escape(method.QueryName)} has build errors (OMSQL diagnostics).\");");
-        Line(sb, $"{indent}}}");
-        Close(sb, method, indent);
-        return sb.ToString();
-    }
-
-    private static string Open(StringBuilder sb, MethodModel method)
-    {
-        var indent = "";
-        if (method.Namespace is not null)
-        {
-            Line(sb, $"namespace {method.Namespace}");
-            Line(sb, "{");
-            indent = "    ";
-        }
-
-        foreach (var declaration in method.TypeDeclarations.Items)
-        {
-            Line(sb, $"{indent}{declaration}");
-            Line(sb, $"{indent}{{");
-            indent += "    ";
-        }
-
-        return indent;
-    }
-
-    private static void Close(StringBuilder sb, MethodModel method, string indent)
-    {
-        foreach (var _ in method.TypeDeclarations.Items)
-        {
-            indent = indent.Substring(4);
-            Line(sb, $"{indent}}}");
-        }
-
-        if (method.Namespace is not null)
-        {
-            Line(sb, "}");
-        }
     }
 
     /// <summary>
@@ -606,25 +599,4 @@ internal static class PostgresEmitter
         var open = typeName.IndexOf('<');
         return open < 0 ? typeName.TrimEnd('[', ']') : typeName.Substring(open + 1, typeName.Length - open - 2);
     }
-
-    private static string Nullability(bool? nullable) => nullable switch
-    {
-        true => "null",
-        false => "not null",
-        _ => "",
-    };
-
-    private static string Target(ClrKind kind, bool nullable) => kind + (nullable ? "?" : "");
-
-    private static void Line(StringBuilder sb, string text) => sb.Append(text).Append('\n');
-
-    private static string StringArray(IEnumerable<string> values) => "new string[] { " + string.Join(", ", values.Select(Literal)) + " }";
-
-    private static string Literal(string value) => "@\"" + value.Replace("\"", "\"\"") + "\"";
-
-    private static string Escape(string value) => value.Replace("\\", "\\\\").Replace("\"", "\\\"");
-
-    private static string Identifier(string name) => Microsoft.CodeAnalysis.CSharp.SyntaxFacts.GetKeywordKind(name) != Microsoft.CodeAnalysis.CSharp.SyntaxKind.None ? "@" + name : name;
-
-    private static string Sanitize(string value) => new string(value.Select(c => char.IsLetterOrDigit(c) ? c : '_').ToArray());
 }

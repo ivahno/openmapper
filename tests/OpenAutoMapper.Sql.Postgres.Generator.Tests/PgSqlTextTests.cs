@@ -7,7 +7,7 @@ namespace OpenAutoMapper.Sql.Postgres.Generator.Tests;
 /// <summary>The scan must read placeholders exactly as Npgsql does (ADR 0003 D4), or a parameter is checked that Npgsql won't send.</summary>
 public sealed class PgSqlTextTests
 {
-    private static string[] Names(string sql) => PgSqlText.Scan(sql).SelectMany(s => s.Placeholders).Select(p => p.Prefix + p.Name).ToArray();
+    private static string[] Names(string sql) => PgSqlText.Scan(sql).Statements.SelectMany(s => s.Placeholders).Select(p => p.Prefix + p.Name).ToArray();
 
     [Theory]
     [InlineData("select * from t where a = @a and b = :b", new[] { "@a", ":b" })]
@@ -25,7 +25,7 @@ public sealed class PgSqlTextTests
     [Fact]
     public void Splits_statements_at_top_level_semicolons_only()
     {
-        var statements = PgSqlText.Scan("insert into t values (@a); select ';' as x; ; do $$ begin perform 1; end $$;");
+        var statements = PgSqlText.Scan("insert into t values (@a); select ';' as x; ; do $$ begin perform 1; end $$;").Statements;
         statements.Should().HaveCount(3);
         statements[0].ReturnsRows.Should().BeFalse();
         statements[1].ReturnsRows.Should().BeTrue();
@@ -43,7 +43,7 @@ public sealed class PgSqlTextTests
     [InlineData("delete from t where id = @id returning *", true)]
     [InlineData("call p(@a)", false)]
     public void Knows_whether_a_statement_returns_rows(string sql, bool rows) =>
-        PgSqlText.Scan(sql).Single().ReturnsRows.Should().Be(rows);
+        PgSqlText.Scan(sql).Statements.Single().ReturnsRows.Should().Be(rows);
 
     [Theory]
     [InlineData("select a.x from a left join b on b.id = a.id", true)]
@@ -54,5 +54,31 @@ public sealed class PgSqlTextTests
     [InlineData("select a, count(*) from t group by grouping sets ((a), ())", true)]
     [InlineData("select 'left join' from t", false)]
     public void Knows_when_table_columns_may_be_null(string sql, bool mayNull) =>
-        PgSqlText.Scan(sql).Single().MayNullTableColumns.Should().Be(mayNull);
+        PgSqlText.Scan(sql).Statements.Single().MayNullTableColumns.Should().Be(mayNull);
+
+    [Theory]
+    [InlineData("select 1 -- c\rwhere x = @a", new[] { "@a" })]
+    [InlineData("select E'a'\n'\\'' , @a", new[] { "@a" })]
+    [InlineData("select E'a' '@b', @a", new[] { "@a" })]
+    public void Reads_comments_and_escaped_strings_as_Npgsql_does(string sql, string[] expected) =>
+        Names(sql).Should().Equal(expected);
+
+    [Fact]
+    public void Npgsql_s_own_misreading_is_found_not_followed_silently()
+    {
+        // Npgsql starts E'…' after a digit (x1e'\' swallows @a), PostgreSQL reads a name and a plain string.
+        var scan = PgSqlText.Scan("select x1e'\\', @a");
+        scan.Statements.SelectMany(s => s.Placeholders).Should().BeEmpty("that is how Npgsql reads it");
+        scan.Ambiguities.Should().ContainSingle().Which.Should().Contain("escaped string");
+    }
+
+    [Fact]
+    public void Rewrites_to_positional_placeholders_as_Npgsql_numbers_them()
+    {
+        const string sql = "select a from t where a = @b and c = @a and d = @B and e = @x; ";
+        var scan = PgSqlText.Scan(sql);
+        var (text, order) = PgSqlText.ToPositional(sql, scan.Statements.Single(), ["a", "b"]);
+        text.Should().Be("select a from t where a = $1 and c = $2 and d = $1 and e = @x");
+        order.Should().Equal("b", "a");
+    }
 }

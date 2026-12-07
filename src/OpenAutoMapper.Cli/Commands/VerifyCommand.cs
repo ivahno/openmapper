@@ -139,9 +139,9 @@ internal static class VerifyCommand
         else
         {
             // -t:Build is needed: without a named target, -getProperty/-getItem report after evaluation and nothing is built
-            // (and ReferencePath, filled during the build, is empty). Warnings stay warnings: a query not described yet
-            // (OMSQL021) must not stop the build that oam sql prepare needs to describe it; only metadata is read.
-            var (result, jsonOutput) = await Dotnet.RunForResultAsync(run, ["build", project, "-t:Build", "-c", options.Configuration, "-f", framework, "-nologo", "-nodeReuse:false", "-p:TreatWarningsAsErrors=false", "-getProperty:TargetPath", "-getItem:ReferencePath"], Path.GetDirectoryName(project)!, cancellationToken).ConfigureAwait(false);
+            // (and ReferencePath, filled during the build, is empty). OamSqlPrepare keeps a query not described yet (OMSQL021)
+            // a warning, so it doesn't stop the build that oam sql prepare needs to describe it; nothing else changes.
+            var (result, jsonOutput) = await Dotnet.RunForResultAsync(run, ["build", project, "-t:Build", "-c", options.Configuration, "-f", framework, "-nologo", "-nodeReuse:false", "-p:OamSqlPrepare=true", "-getProperty:TargetPath", "-getItem:ReferencePath"], Path.GetDirectoryName(project)!, cancellationToken).ConfigureAwait(false);
             if (result.ExitCode != 0)
             {
                 throw new CliException($"Can't build {Path.GetFileName(project)}:\n{Dotnet.Tail(result.Output + result.Error)}");

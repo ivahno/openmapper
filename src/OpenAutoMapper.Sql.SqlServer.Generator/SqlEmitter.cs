@@ -5,6 +5,7 @@ using System.Text;
 using Microsoft.CodeAnalysis;
 
 using OpenAutoMapper.Sql.Generators;
+using static OpenAutoMapper.Sql.Generators.EmitText;
 
 namespace OpenAutoMapper.Sql.SqlServer.Generator;
 
@@ -31,7 +32,7 @@ internal static class SqlEmitter
             // ADR 0001 D5: always a body, so the build shows OMSQL002 and not CS8795 as well. It throws.
             if (method.CanStub)
             {
-                context.AddSource(method.HintName, Render(method, true, method.Sql, new List<string>(), new List<(string, string, bool, bool)>(), new List<string>(), new List<(string, string, string, string)>(), null, method.ReturnKind));
+                context.AddSource(method.HintName, Stub(method, GeneratedCode));
             }
 
             return;
@@ -52,7 +53,7 @@ internal static class SqlEmitter
             // A generator bug must not take down every other method: report it, keep this one compiling.
             diagnostics.Clear();
             Report(SqlDiagnostics.GeneratorFailure, method.QueryName, exception.GetType().Name + ": " + exception.Message);
-            source = Render(method, true, method.Sql, new List<string>(), new List<(string, string, bool, bool)>(), new List<string>(), new List<(string, string, string, string)>(), null, method.ReturnKind);
+            source = Stub(method, GeneratedCode);
         }
 
         foreach (var diagnostic in diagnostics)
@@ -81,14 +82,14 @@ internal static class SqlEmitter
         }
 
         var parameterCode = new List<string>();
-        var registryParameters = new List<(string Name, string Type, bool IsTable, bool IsExplicit)>();
+        var registryParameters = new List<RegistryParameter>();
         if (bind.ParseError is null)
         {
             BindParameters(method, bind, Report, parameterCode, registryParameters);
         }
 
         var columns = new List<string>();
-        var registryColumns = new List<(string Name, string Type, string Target, string Nullability)>();
+        var registryColumns = new List<RegistryColumn>();
         string? reader = null;
         var mode = method.ReturnKind;
         if (bind.ParseError is null && mode is not ReturnKind.Execute and not ReturnKind.None)
@@ -104,7 +105,7 @@ internal static class SqlEmitter
         return Render(method, diagnostics.Count > 0, bind.RewrittenSql ?? method.Sql, parameterCode, registryParameters, columns, registryColumns, reader, mode);
     }
 
-    private static void BindParameters(MethodModel method, BoundSql bind, Action<DiagnosticDescriptor, string[]> report, List<string> code, List<(string Name, string Type, bool IsTable, bool IsExplicit)> registry)
+    private static void BindParameters(MethodModel method, BoundSql bind, Action<DiagnosticDescriptor, string[]> report, List<string> code, List<RegistryParameter> registry)
     {
         var declared = new HashSet<string>(method.Parameters.Items.Select(p => "@" + p.Name), StringComparer.OrdinalIgnoreCase);
         foreach (var sqlParameter in bind.Parameters)
@@ -149,7 +150,7 @@ internal static class SqlEmitter
                 }
 
                 code.Add($"__command.Parameters.Add({tvpCall});");
-                registry.Add((sqlName, parameter.SqlParamStoreType, true, true));
+                registry.Add(new RegistryParameter(sqlName, parameter.SqlParamStoreType, true, true));
                 continue;
             }
 
@@ -220,11 +221,11 @@ internal static class SqlEmitter
             }
 
             code.Add($"__command.Parameters.Add(new {SqlParameter}(\"{sqlName}\", {SqlDbType}.{store.SqlDbType}) {{ {settings}Value = {value} }});");
-            registry.Add((sqlName, storeText, false, parameter.SqlParamStoreType is not null));
+            registry.Add(new RegistryParameter(sqlName, storeText, false, parameter.SqlParamStoreType is not null));
         }
     }
 
-    private static string? BuildReader(MethodModel method, BoundSql bind, Action<DiagnosticDescriptor, string[]> report, List<string> columns, List<(string Name, string Type, string Target, string Nullability)> registry, ref ReturnKind mode)
+    private static string? BuildReader(MethodModel method, BoundSql bind, Action<DiagnosticDescriptor, string[]> report, List<string> columns, List<RegistryColumn> registry, ref ReturnKind mode)
     {
         var usesOrdinals = false;
         var element = method.Element;
@@ -265,11 +266,11 @@ internal static class SqlEmitter
 
                 scalarStoreType = bind.Columns[0].StoreType;
                 CheckColumn(method, bind.Columns[0], element.ScalarKind, element.TypeName, element.ScalarNullable, true, null, "result", report);
-                registry.Add((bind.Columns[0].Name, scalarStoreType ?? "", Target(element.ScalarKind, element.ScalarNullable), Nullability(bind.Columns[0].Nullable)));
+                registry.Add(new RegistryColumn(bind.Columns[0].Name, scalarStoreType ?? "", Target(element.ScalarKind, element.ScalarNullable), Nullability(bind.Columns[0].Nullable)));
             }
             else
             {
-                registry.Add(("", "", Target(element.ScalarKind, element.ScalarNullable), ""));
+                registry.Add(new RegistryColumn("", "", Target(element.ScalarKind, element.ScalarNullable), ""));
             }
 
             // Scalars read column 0 directly without resolving column names or allocating an ordinal array.
@@ -305,7 +306,7 @@ internal static class SqlEmitter
                 CheckColumn(method, column, member.Kind, member.TypeName, member.IsNullable, member.NullableKnown, null, member.Name, report);
                 bindings.Add((member, columns.Count, column.StoreType));
                 columns.Add(column.Name);
-                registry.Add((column.Name, column.StoreType ?? "", Target(member.Kind, member.IsNullable), Nullability(column.Nullable)));
+                registry.Add(new RegistryColumn(column.Name, column.StoreType ?? "", Target(member.Kind, member.IsNullable), Nullability(column.Nullable)));
             }
 
             // With '*' or an unnamed expression the full column list isn't known; those are reported already.
@@ -333,7 +334,7 @@ internal static class SqlEmitter
 
                 bindings.Add((member, columns.Count, null));
                 columns.Add(member.Name);
-                registry.Add((member.Name, "", Target(member.Kind, member.IsNullable), ""));
+                registry.Add(new RegistryColumn(member.Name, "", Target(member.Kind, member.IsNullable), ""));
             }
         }
 
@@ -447,134 +448,65 @@ internal static class SqlEmitter
         return $"({typeName})global::System.Convert.ToInt64(__reader.GetValue({ordinal}), global::System.Globalization.CultureInfo.InvariantCulture)";
     }
 
-    // '\n' on every OS, so generated code (and its snapshots) is the same everywhere.
-    private static void Line(StringBuilder sb, string text) => sb.Append(text).Append('\n');
+    private const string GeneratedCode = "[global::System.CodeDom.Compiler.GeneratedCode(\"OpenAutoMapper.Sql.SqlServer.Generator\", \"1.1.0\")]";
 
-    private static string Nullability(bool? nullable) => nullable switch
+    private static string Render(MethodModel method, bool stub, string sql, List<string> parameters, List<RegistryParameter> registryParameters, List<string> columns, List<RegistryColumn> registryColumns, string? reader, ReturnKind mode)
     {
-        true => "null",
-        false => "not null",
-        _ => "",
-    };
-
-    private static string Target(ClrKind kind, bool nullable) => kind + (nullable ? "?" : "");
-
-    private static string Render(MethodModel method, bool stub, string sql, List<string> parameters, List<(string Name, string Type, bool IsTable, bool IsExplicit)> registryParameters, List<string> columns, List<(string Name, string Type, string Target, string Nullability)> registryColumns, string? reader, ReturnKind mode)
-    {
-        var sb = new StringBuilder();
-        Line(sb, "// <auto-generated/>");
-
-        // The consumer's nullable context: a #nullable enable file would make an oblivious
-        // Task<Row> declaration non-nullable and warn on the row-or-null implementation.
-        Line(sb, method.NullableEnabled ? "#nullable enable" : "#nullable disable");
-        if (!stub && !method.IsReader)
+        if (stub)
         {
-            var returns = mode switch
-            {
-                ReturnKind.FirstOrDefault => "row",
-                ReturnKind.List => "rows",
-                ReturnKind.Scalar => "scalar",
-                ReturnKind.RowCount => "rowcount",
-                _ => "none",
-            };
-            sb.Append("[assembly: global::OpenAutoMapper.Sql.SqlQueryAttribute(").Append(Literal(method.QueryName)).Append(", ").Append(Literal(sql))
-                .Append(", Returns = \"").Append(returns).Append('"')
-                .Append(", ParameterNames = ").Append(StringArray(registryParameters.Select(p => p.Name)))
-                .Append(", ParameterTypes = ").Append(StringArray(registryParameters.Select(p => p.Type)))
-                .Append(", ParameterIsTable = new bool[] { ").Append(string.Join(", ", registryParameters.Select(p => p.IsTable ? "true" : "false"))).Append(" }")
-                .Append(", ParameterIsExplicit = new bool[] { ").Append(string.Join(", ", registryParameters.Select(p => p.IsExplicit ? "true" : "false"))).Append(" }")
-                .Append(", ColumnNames = ").Append(StringArray(registryColumns.Select(c => c.Name)))
-                .Append(", ColumnTypes = ").Append(StringArray(registryColumns.Select(c => c.Type)))
-                .Append(", ColumnTargets = ").Append(StringArray(registryColumns.Select(c => c.Target)))
-                .Append(", ColumnNullability = ").Append(StringArray(registryColumns.Select(c => c.Nullability)))
-                .Append(")]\n");
+            return Stub(method, GeneratedCode);
+        }
+
+        var sb = new StringBuilder();
+        Header(sb, method);
+        if (!method.IsReader)
+        {
+            Registry(sb, method, sql, mode, registryParameters, registryColumns);
         }
 
         sb.Append('\n');
-        var indent = "";
-        if (method.Namespace is not null)
-        {
-            Line(sb, $"namespace {method.Namespace}");
-            Line(sb, "{");
-            indent = "    ";
-        }
-
-        foreach (var declaration in method.TypeDeclarations.Items)
-        {
-            Line(sb, $"{indent}{declaration}");
-            Line(sb, $"{indent}{{");
-            indent += "    ";
-        }
-
+        var indent = Open(sb, method);
         var columnsField = "__oam_columns_" + Sanitize(method.HintName);
-        if (!stub && columns.Count > 0)
+        if (columns.Count > 0)
         {
             Line(sb, $"{indent}private static readonly string[] {columnsField} = new string[] {{ {string.Join(", ", columns.Select(Literal))} }};");
             sb.Append('\n');
         }
 
-        Line(sb, $"{indent}[global::System.CodeDom.Compiler.GeneratedCode(\"OpenAutoMapper.Sql.SqlServer.Generator\", \"1.1.0\")]");
+        Line(sb, $"{indent}{GeneratedCode}");
         Line(sb, $"{indent}{method.Signature}");
         Line(sb, $"{indent}{{");
         var body = indent + "    ";
-        if (stub)
+        var commandSql = mode == ReturnKind.RowCount ? sql + "\nSELECT @@ROWCOUNT;" : sql;
+        Line(sb, method.IsReader
+            ? $"{body}var __command = {Identifier(method.SessionParameter)};"
+            : parameters.Count > 0
+                ? $"{body}var __command = (global::Microsoft.Data.SqlClient.SqlCommand){Identifier(method.SessionParameter)}.CreateCommand({Literal(commandSql)});"
+                : $"{body}var __command = {Identifier(method.SessionParameter)}.CreateCommand({Literal(commandSql)});");
+        foreach (var line in parameters)
         {
-            Line(sb, $"{body}throw new global::System.InvalidOperationException(\"The SQL of {Escape(method.QueryName)} has build errors (OMSQL diagnostics).\");");
-        }
-        else
-        {
-            var commandSql = mode == ReturnKind.RowCount ? sql + "\nSELECT @@ROWCOUNT;" : sql;
-            Line(sb, method.IsReader
-                ? $"{body}var __command = {Identifier(method.SessionParameter)};"
-                : parameters.Count > 0
-                    ? $"{body}var __command = (global::Microsoft.Data.SqlClient.SqlCommand){Identifier(method.SessionParameter)}.CreateCommand({Literal(commandSql)});"
-                    : $"{body}var __command = {Identifier(method.SessionParameter)}.CreateCommand({Literal(commandSql)});");
-            foreach (var line in parameters)
-            {
-                Line(sb, $"{body}{line}");
-            }
-
-            var ct = Identifier(method.CancellationParameter);
-            var name = Literal(method.QueryName);
-            var hasColumns = columns.Count > 0;
-            var call = mode switch
-            {
-                ReturnKind.Execute => $"{Execution}.ExecuteAsync(__command, {ct})",
-                ReturnKind.Scalar => $"{Execution}.QueryFirstOrDefaultAsync<{method.ElementType}>(__command, {reader}, {ct})",
-                ReturnKind.RowCount => $"{Execution}.ScalarAsync<int>(__command, {ct})",
-                ReturnKind.FirstOrDefault => hasColumns
-                    ? $"{Execution}.QueryFirstOrDefaultAsync<{method.ElementType}>(__command, {columnsField}, {name}, {reader}, {ct})"
-                    : $"{Execution}.QueryFirstOrDefaultAsync<{method.ElementType}>(__command, {reader}, {ct})",
-                ReturnKind.List => hasColumns
-                    ? $"{Execution}.QueryListAsync<{method.ElementType}>(__command, {columnsField}, {name}, {reader}, {ct})"
-                    : $"{Execution}.QueryListAsync<{method.ElementType}>(__command, {reader}, {ct})",
-                _ => "throw new global::System.NotSupportedException()",
-            };
-            Line(sb, $"{body}return {call};");
+            Line(sb, $"{body}{line}");
         }
 
+        var ct = Identifier(method.CancellationParameter);
+        var name = Literal(method.QueryName);
+        var hasColumns = columns.Count > 0;
+        var call = mode switch
+        {
+            ReturnKind.Execute => $"{Execution}.ExecuteAsync(__command, {ct})",
+            ReturnKind.Scalar => $"{Execution}.QueryFirstOrDefaultAsync<{method.ElementType}>(__command, {reader}, {ct})",
+            ReturnKind.RowCount => $"{Execution}.ScalarAsync<int>(__command, {ct})",
+            ReturnKind.FirstOrDefault => hasColumns
+                ? $"{Execution}.QueryFirstOrDefaultAsync<{method.ElementType}>(__command, {columnsField}, {name}, {reader}, {ct})"
+                : $"{Execution}.QueryFirstOrDefaultAsync<{method.ElementType}>(__command, {reader}, {ct})",
+            ReturnKind.List => hasColumns
+                ? $"{Execution}.QueryListAsync<{method.ElementType}>(__command, {columnsField}, {name}, {reader}, {ct})"
+                : $"{Execution}.QueryListAsync<{method.ElementType}>(__command, {reader}, {ct})",
+            _ => "throw new global::System.NotSupportedException()",
+        };
+        Line(sb, $"{body}return {call};");
         Line(sb, $"{indent}}}");
-        foreach (var _ in method.TypeDeclarations.Items)
-        {
-            indent = indent.Substring(4);
-            Line(sb, $"{indent}}}");
-        }
-
-        if (method.Namespace is not null)
-        {
-            Line(sb, "}");
-        }
-
+        Close(sb, method, indent);
         return sb.ToString();
     }
-
-    private static string StringArray(IEnumerable<string> values) => "new string[] { " + string.Join(", ", values.Select(Literal)) + " }";
-
-    private static string Literal(string value) => "@\"" + value.Replace("\"", "\"\"") + "\"";
-
-    private static string Escape(string value) => value.Replace("\\", "\\\\").Replace("\"", "\\\"");
-
-    private static string Identifier(string name) => Microsoft.CodeAnalysis.CSharp.SyntaxFacts.GetKeywordKind(name) != Microsoft.CodeAnalysis.CSharp.SyntaxKind.None ? "@" + name : name;
-
-    private static string Sanitize(string value) => new string(value.Select(c => char.IsLetterOrDigit(c) ? c : '_').ToArray());
 }

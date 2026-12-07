@@ -12,6 +12,10 @@ internal sealed class PostgresRules : IProviderRules
 
     public string CommandTypeDisplay => "NpgsqlCommand";
 
+    public bool UnsignedIntegers => true;
+
+    public SessionKind Session => SessionKind.Postgres;
+
     /// <summary>
     /// <c>T[]</c> and <c>List&lt;T&gt;</c> of a scalar Npgsql writes and reads as an array; a parameter may also be an
     /// <c>IReadOnlyList&lt;T&gt;</c>, <c>IReadOnlyCollection&lt;T&gt;</c> or <c>IEnumerable&lt;T&gt;</c> (copied to an array).
@@ -31,7 +35,7 @@ internal sealed class PostgresRules : IProviderRules
             return null;
         }
 
-        var (kind, _, _, _, _) = MethodReader.Classify(element);
+        var (kind, _, _, _, _) = MethodReader.Classify(element, unsignedIntegers: true);
         return PgTypes.ScalarName(kind) is null || kind is ClrKind.Bytes or ClrKind.Enum ? null : (ClrKind.Array, kind);
     }
 }

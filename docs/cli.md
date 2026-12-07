@@ -7,8 +7,8 @@ nav_order: 11
 # The oam Tool
 
 `oam` (package `OpenAutoMapper.Cli`) supports [SQL Mapping](sql.md) the way `dotnet ef` supports EF Core: it writes
-the table metadata and row types from a database, checks them and a built project against a database, and checks a
-project's wiring.
+the table metadata and row types from a database, describes a project's PostgreSQL queries, checks them and a built
+project against a database, and checks a project's wiring. It works with SQL Server and PostgreSQL.
 
 ```sh
 dotnet tool install -g OpenAutoMapper.Cli     # or as a local tool: dotnet new tool-manifest; dotnet tool install OpenAutoMapper.Cli
@@ -23,6 +23,7 @@ packages agree with each other).
 | [`oam sql scaffold`](#oam-sql-scaffold) | Write table metadata and row types from a database, or check the metadata against it. |
 | [`oam sql proc-template`](#oam-sql-proc-template) | Write a result type for a procedure or a statement. |
 | [`oam sql verify`](#oam-sql-verify) | Check a built project's queries and metadata against a database. |
+| [`oam sql prepare`](#oam-sql-prepare) | PostgreSQL: describe a project's queries into `SqlDescriptions.cs`, which the build checks them against. |
 | [`oam doctor`](#oam-doctor) | Check a project's OpenAutoMapper wiring. |
 
 ## Connections
@@ -35,12 +36,18 @@ The `sql` commands take the connection string one of three ways:
 | `--project <path> --connection-name <name>` | The project's configuration, as the app sees it: `appsettings.json`, `appsettings.Development.json`, user secrets (`UserSecretsId`), and `ConnectionStrings__<name>` environment variables; later wins. |
 | `--connection <string>` | The string itself. Discouraged: it ends up in shell history. |
 
-Connection strings and passwords are never printed, including in errors from the parser, SqlClient or the build.
+The provider is taken from the project's queries (`verify`, `prepare`) or from the connection string (`Host=` is
+PostgreSQL); `--provider sqlserver|postgres` says it explicitly.
+
+Connection strings and passwords are never printed, including in errors from the parser, SqlClient, Npgsql or the
+build.
 Response files (`@file`) are not read, so an argument that starts with `@` stays as written.
 
 ## oam sql scaffold
 
-Writes `[assembly: SqlColumn]` table metadata and a row type per table, view or procedure result.
+Writes `[assembly: SqlColumn]` table metadata and a row type per table, view or procedure result. Against PostgreSQL it
+writes row types for tables and views only, with PostgreSQL's types (`text[]` as `string[]`, `timestamptz` as
+`DateTimeOffset`, `xid` as `uint`); the PostgreSQL generator needs no table metadata.
 
 ```sh
 oam sql scaffold --connection-env MY_DB --records --namespace Shop.Data --output Data
@@ -119,13 +126,40 @@ assemblies is an error.
 Exit codes: 0 everything matches, 1 drift (or duplicate metadata), 2 couldn't check (no connection, nothing
 registered, or queries left unchecked without `--allow-inconclusive`).
 
+## oam sql prepare
+
+PostgreSQL only. Builds the project, asks PostgreSQL to describe each of its `[Sql]` queries (PostgreSQL parses the
+SQL and reports its result; nothing runs) with the parameter types the generated code sends, and writes
+`SqlDescriptions.cs` into the project: what the build checks the queries against (see [PostgreSQL](postgres.md)).
+
+```sh
+oam sql prepare --project src/Shop --connection-env SHOP_DEV_DB            # after changing a query or the schema
+oam sql prepare --project src/Shop --connection-env SHOP_TEST_DB --check   # in CI
+```
+
+| Option | Meaning |
+|---|---|
+| `--project`, `--framework`, `--configuration`, `--no-build`, `--assembly` | As for `verify`. |
+| `--output <file>` | The descriptions file (default `SqlDescriptions.cs` in the project's directory; required with `--assembly`). |
+| `--check` | Write nothing: exit 1 when the file is missing a query, stale, or not what the database reports. |
+| `--force` | Replace the file even if `oam sql prepare` didn't write it (it refuses otherwise). |
+
+The file is ordered by query name, so a changed column type or NULL-ability shows in a diff. When a query doesn't
+describe, nothing is written (the database's error is printed). The build it runs keeps OMSQL021 a warning, so a
+query not described yet doesn't stop it under `TreatWarningsAsErrors`; every other warning a project treats as an
+error still is one.
+
+Exit codes: 0 written (or up to date), 1 a query doesn't describe (the database's error is printed) or `--check`
+found the file out of date, 2 an error.
+
 ## oam doctor
 
 Builds a project and checks its wiring:
 
 - each generator is an analyzer exactly once (twice means every generated type is duplicated);
 - the SQL generator is the merged one from `OpenAutoMapper.Sql.SqlServer` (it carries its own T-SQL parser, so
-  another analyzer's copy of the parser can't replace it);
+  another analyzer's copy of the parser can't replace it), and the PostgreSQL generator comes from
+  `OpenAutoMapper.Sql.Postgres`; with both, `[Sql]` methods need a provider's session type;
 - all OpenAutoMapper packages have one version;
 - table metadata isn't declared twice.
 
@@ -144,4 +178,5 @@ It exits 0 when it found no problems.
 - run: dotnet oam sql verify --project src/Shop --configuration Release --connection-env SHOP_TEST_DB
 ```
 
-Point it at a database built from your migrations; mark it as a fixture if some queries need `--fixture`.
+Point it at a database built from your migrations; mark it as a fixture if some queries need `--fixture`. For
+PostgreSQL, add `dotnet oam sql prepare --project src/Shop --connection-env SHOP_TEST_DB --check`.

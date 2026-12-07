@@ -2,9 +2,6 @@
   <!-- SQL Server integration tests (Category=SqlIntegration). They run only with
        OAM_SQL_INTEGRATION=1 and Docker (the Linux CI lane); elsewhere they skip with a reason.
        net8.0 exercises SqlClient 7.1.x, net11.0 SqlClient 8.x (ADR 0001 D1). -->
-  <!-- As the package does: says the SQL Server generator runs (ADR 0003 D5). -->
-  <Import Project="$(MSBuildThisFileDirectory)../../eng/packaging/sqlserver-generator.props" />
-
   <PropertyGroup>
     <TargetFrameworks>net8.0;net11.0</TargetFrameworks>
     <IsPackable>false</IsPackable>

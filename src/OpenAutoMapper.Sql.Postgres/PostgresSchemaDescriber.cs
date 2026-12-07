@@ -37,6 +37,11 @@ public sealed class PostgresSchemaDescriber : ISqlSchemaDescriber
 
     private readonly PostgresSession _session;
 
+    // Type names and column facts don't change while one describer works through a project's queries: each is asked
+    // of the catalog once (half the round trips of oam sql prepare over many queries).
+    private readonly Dictionary<uint, string> _typeNames = new();
+    private readonly Dictionary<(uint Table, short Column), (bool NotNull, bool IsTable)> _facts = new();
+
     public PostgresSchemaDescriber(PostgresSession session)
     {
         _session = session ?? throw new ArgumentNullException(nameof(session));
@@ -46,7 +51,7 @@ public sealed class PostgresSchemaDescriber : ISqlSchemaDescriber
     public async Task<QueryDescription> DescribeAsync(RegisteredQuery query, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(query);
-        var mayNull = PgSqlText.Scan(query.Sql).Any(s => s.MayNullTableColumns);
+        var mayNull = PgSqlText.Scan(query.Sql).Statements.Any(s => s.MayNullTableColumns);
 
         List<NpgsqlDbColumn>? columns = null;
         var resultSets = 0;
@@ -156,9 +161,15 @@ public sealed class PostgresSchemaDescriber : ISqlSchemaDescriber
     /// <inheritdoc />
     public bool ParameterTypesAgree(string given, string inferred) => SameType(given, inferred);
 
-    private async Task<Dictionary<uint, string>> TypeNamesAsync(uint[] oids, CancellationToken cancellationToken)
+    private async Task<Dictionary<uint, string>> TypeNamesAsync(uint[] wanted, CancellationToken cancellationToken)
     {
-        var names = new Dictionary<uint, string>();
+        var names = _typeNames;
+        var oids = wanted.Where(o => !names.ContainsKey(o)).ToArray();
+        if (oids.Length == 0)
+        {
+            return names;
+        }
+
         var command = (NpgsqlCommand)_session.CreateCommand(TypeNamesSql);
         await using (command.ConfigureAwait(false))
         {
@@ -178,12 +189,13 @@ public sealed class PostgresSchemaDescriber : ISqlSchemaDescriber
 
     private async Task<Dictionary<(uint Table, short Column), (bool NotNull, bool IsTable)>> ColumnFactsAsync(List<NpgsqlDbColumn> columns, CancellationToken cancellationToken)
     {
+        var facts = _facts;
         var keys = columns
             .Where(c => c.TableOID != 0 && c.ColumnAttributeNumber > 0)
             .Select(c => (Table: c.TableOID, Column: c.ColumnAttributeNumber!.Value))
             .Distinct()
+            .Where(k => !facts.ContainsKey(k))
             .ToList();
-        var facts = new Dictionary<(uint, short), (bool, bool)>();
         if (keys.Count == 0)
         {
             return facts;

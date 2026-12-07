@@ -2,6 +2,7 @@
 layout: default
 title: SQL Mapping
 nav_order: 10
+has_children: true
 ---
 
 # SQL Mapping
@@ -17,10 +18,12 @@ reflection. It doesn't track changes, generate SQL or migrate schemas.
 |---|---|
 | `OpenAutoMapper.Sql` | The provider-neutral core: `[Sql]`, `[SqlParam]`, `[SqlReader]`, `[SqlIgnore]`, the table metadata attributes, `ISqlSession`, the execution helpers the generated code calls. |
 | `OpenAutoMapper.Sql.SqlServer` | SQL Server: the generator (with its T-SQL parser merged in), `SqlServerSession`, typed parameters, table-valued parameters, transient-error classification. Depends on Microsoft.Data.SqlClient. |
+| `OpenAutoMapper.Sql.Postgres` | PostgreSQL: the generator (it reads what PostgreSQL describes, see [PostgreSQL](postgres.md)), `PostgresSession`, the describer. Depends on Npgsql. |
 | `OpenAutoMapper.Sql.Testing` | Schema checks: every query and every metadata table compared with a real database, one test each. |
 | `OpenAutoMapper.Cli` | The `oam` tool: scaffolding, schema checks from the command line, wiring checks. See [The oam Tool](cli.md). |
 
-SQL Server is the first provider; a PostgreSQL provider is planned.
+This page shows SQL Server; [PostgreSQL](postgres.md) works the same way from your code, and differs in how the build
+learns what a query returns.
 
 ## Requirements
 

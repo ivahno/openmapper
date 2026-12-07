@@ -2,30 +2,35 @@
 
 using System;
 using System.Collections.Generic;
+using System.Text;
 
 namespace OpenAutoMapper.Sql.Postgres;
 
 /// <summary>
-/// A lexical scan of PostgreSQL text: no parsing, only what the generator and the describer need. It skips string
-/// literals ('…', E'…' with backslash escapes, $tag$…$tag$), quoted identifiers and comments (-- and nested /* */),
-/// finds parameter placeholders exactly as Npgsql does (@name and :name, not after another @ or :), splits statements
-/// at top-level semicolons, and records each statement's top-level keywords. Shared (linked source) by the generator
-/// and the runtime describer, so both read SQL the same way (ADR 0003).
+/// A lexical scan of PostgreSQL text that reads placeholders, literals, comments and statements exactly as Npgsql
+/// does, since Npgsql decides which @name and :name it binds: a port of the state machine of Npgsql 10.0.3's
+/// SqlQueryParser (PostgreSQL License, see THIRD-PARTY-NOTICES.md). Beyond Npgsql it records each statement's keywords
+/// outside parentheses, and the places where Npgsql and PostgreSQL read the text differently, so a placeholder can't
+/// hide from one of them. Shared (linked source) by the generator and the runtime describer.
 /// </summary>
 internal static class PgSqlText
 {
-    /// <summary>A placeholder: its name and the character that introduced it ('@' or ':').</summary>
+    /// <summary>A placeholder: the character that introduced it ('@' or ':'), its name, and where it is in the SQL.</summary>
     public readonly struct Placeholder
     {
-        public Placeholder(char prefix, string name)
+        public Placeholder(char prefix, string name, int start)
         {
             Prefix = prefix;
             Name = name;
+            Start = start;
         }
 
         public char Prefix { get; }
 
         public string Name { get; }
+
+        /// <summary>The index of the prefix character; the placeholder is <c>Name.Length + 1</c> characters long.</summary>
+        public int Start { get; }
     }
 
     /// <summary>One statement: its placeholders and its keywords outside parentheses, lower case, in order.</summary>
@@ -35,16 +40,18 @@ internal static class PgSqlText
 
         public List<string> TopLevelWords { get; } = new();
 
+        /// <summary>Where the statement is in the SQL: from <see cref="Start"/> up to (not including) <see cref="End"/>, its ';'.</summary>
+        public int Start { get; internal set; }
+
+        public int End { get; internal set; }
+
         /// <summary>
         /// Whether a column taken straight from a NOT NULL table column can still be NULL: an outer join (LEFT, RIGHT or
         /// FULL JOIN) or ROLLUP, CUBE or GROUPING SETS anywhere in the statement, subqueries and CTEs included.
         /// </summary>
         public bool MayNullTableColumns { get; internal set; }
 
-        /// <summary>Whether the statement has any text besides comments and whitespace.</summary>
-        public bool IsEmpty => TopLevelWords.Count == 0 && Placeholders.Count == 0 && !_hasOther;
-
-        internal bool _hasOther;
+        internal bool HasText { get; set; }
 
         /// <summary>
         /// Whether the statement returns rows: SELECT, VALUES, TABLE, SHOW, EXPLAIN, FETCH; INSERT, UPDATE, DELETE or
@@ -86,210 +93,600 @@ internal static class PgSqlText
         }
     }
 
-    /// <summary>Scans <paramref name="sql"/> into statements (empty ones dropped).</summary>
-    public static List<Statement> Scan(string sql)
+    /// <summary>The statements (empty ones dropped) and the places where Npgsql and PostgreSQL read the text differently.</summary>
+    public sealed class Result
     {
-        var statements = new List<Statement>();
-        var current = new Statement();
-        var depth = 0;
+        public List<Statement> Statements { get; } = new();
+
+        /// <summary>"near character N: reason", one per place; the SQL must be rewritten there (a space usually does).</summary>
+        public List<string> Ambiguities { get; } = new();
+    }
+
+    public static Result Scan(string sql)
+    {
+        var result = new Result();
+        var end = sql.Length;
         var i = 0;
-        var n = sql.Length;
-        var last = '\0';
-        string? previousWord = null;
+        var ch = '\0';
+        var lastChar = '\0';
+        var parenthesisLevel = 0;
+        var blockCommentLevel = 0;
+        int dollarTagStart = 0, dollarTagEnd = 0, literalStart = 0, commentStart = 0, openLiteral = -1;
 
-        while (i < n)
+        // What the port finds, in order; statements are built from it afterwards, so nothing here changes how the
+        // state machine (Npgsql's) moves through the text.
+        var placeholders = new List<Placeholder>();
+        var boundaries = new List<int>();
+        var code = sql.ToCharArray();
+
+        void Ambiguous(int at, string reason) => result.Ambiguities.Add($"near character {at + 1}: {reason}");
+
+        // Literals, comments and placeholders become spaces in the code the keywords are read from.
+        void Blank(int from, int to)
         {
-            var ch = sql[i];
-
-            // Comments.
-            if (ch == '-' && i + 1 < n && sql[i + 1] == '-')
+            for (var k = Math.Max(0, from); k < Math.Min(to, end); k++)
             {
-                while (i < n && sql[i] != '\n')
+                code[k] = ' ';
+            }
+        }
+
+    None:
+        if (i >= end)
+        {
+            goto Finish;
+        }
+
+        lastChar = ch;
+        ch = sql[i++];
+
+    NoneContinue:
+        while (true)
+        {
+            switch (ch)
+            {
+                case '/':
+                    commentStart = i - 1;
+                    goto BlockCommentBegin;
+                case '-':
+                    goto LineCommentBegin;
+                case '\'':
+                    goto Quoted;
+                case '$':
+                    if (!IsIdentifier(lastChar))
+                    {
+                        goto DollarQuotedStart;
+                    }
+
+                    break;
+                case '"':
+                    goto Quoted;
+                case ':':
+                    if (lastChar != ':')
+                    {
+                        goto NamedParamStart;
+                    }
+
+                    break;
+                case '@':
+                    if (lastChar != '@')
+                    {
+                        goto NamedParamStart;
+                    }
+
+                    break;
+                case ';':
+                    if (parenthesisLevel == 0)
+                    {
+                        boundaries.Add(i - 1);
+                        ch = '\0';
+                        goto None;
+                    }
+
+                    break;
+                case '(':
+                    parenthesisLevel++;
+                    break;
+                case ')':
+                    parenthesisLevel--;
+                    break;
+                case 'e':
+                case 'E':
+                    if (!IsLetter(lastChar))
+                    {
+                        // Npgsql starts E'…' after anything but an ASCII letter; PostgreSQL only where a word can start.
+                        if (i < end && sql[i] == '\'' && (IsIdentifier(lastChar) || lastChar >= 0x100))
+                        {
+                            Ambiguous(i - 1, "Npgsql reads e' as an escaped string here, PostgreSQL as the end of a name followed by a string");
+                        }
+
+                        literalStart = i - 1;
+                        goto EscapedStart;
+                    }
+
+                    break;
+            }
+
+            if (i >= end)
+            {
+                goto Finish;
+            }
+
+            lastChar = ch;
+            ch = sql[i++];
+        }
+
+    NamedParamStart:
+        if (i < end)
+        {
+            lastChar = ch;
+            ch = sql[i];
+            if (IsParamNameChar(ch))
+            {
+                var prefixAt = i - 1;
+                var nameStart = i++;
+                while (i < end && IsParamNameChar(sql[i]))
                 {
                     i++;
                 }
 
-                last = ' ';
-                continue;
-            }
-
-            if (ch == '/' && i + 1 < n && sql[i + 1] == '*')
-            {
-                var level = 1;
-                i += 2;
-                while (i < n && level > 0)
+                placeholders.Add(new Placeholder(sql[prefixAt], sql.Substring(nameStart, i - nameStart), prefixAt));
+                Blank(prefixAt, i);
+                ch = sql[i - 1];
+                if (i >= end)
                 {
-                    if (sql[i] == '/' && i + 1 < n && sql[i + 1] == '*')
-                    {
-                        level++;
-                        i += 2;
-                    }
-                    else if (sql[i] == '*' && i + 1 < n && sql[i + 1] == '/')
-                    {
-                        level--;
-                        i += 2;
-                    }
-                    else
-                    {
-                        i++;
-                    }
+                    goto Finish;
                 }
 
-                last = ' ';
-                continue;
+                lastChar = ch;
+                ch = sql[i++];
+                goto NoneContinue;
             }
 
-            // Escaped string E'…' (backslash escapes; '' also closes and reopens).
-            if ((ch == 'e' || ch == 'E') && !IsAsciiLetter(last) && i + 1 < n && sql[i + 1] == '\'')
-            {
-                i += 2;
-                while (i < n)
-                {
-                    if (sql[i] == '\\')
-                    {
-                        i += 2;
-                        continue;
-                    }
+            i++;
+            goto NoneContinue;
+        }
 
-                    if (sql[i] == '\'')
-                    {
-                        i++;
-                        break;
-                    }
+        goto Finish;
 
-                    i++;
-                }
-
-                current._hasOther = true;
-                last = '\'';
-                continue;
-            }
-
-            // Standard string or quoted identifier ('' and "" are two literals back to back, which is the same).
-            if (ch == '\'' || ch == '"')
+    Quoted:
+        {
+            // Standard strings ('' doubles a quote: two literals back to back scan the same) and quoted identifiers.
+            var quote = ch;
+            literalStart = i - 1;
+            while (i < end && sql[i] != quote)
             {
                 i++;
-                while (i < n && sql[i] != ch)
+            }
+
+            if (i < end)
+            {
+                i++;
+                Blank(literalStart, i);
+                ch = '\0';
+                goto None;
+            }
+
+            Blank(literalStart, end);
+            goto Finish;
+        }
+
+    EscapedStart:
+        if (i < end)
+        {
+            lastChar = ch;
+            ch = sql[i++];
+            if (ch == '\'')
+            {
+                goto Escaped;
+            }
+
+            goto NoneContinue;
+        }
+
+        goto Finish;
+
+    Escaped:
+        openLiteral = literalStart;
+        while (i < end)
+        {
+            ch = sql[i++];
+            if (ch == '\'')
+            {
+                goto MaybeConcatenatedEscaped;
+            }
+
+            if (ch == '\\')
+            {
+                if (i >= end)
                 {
-                    i++;
+                    goto Finish;
                 }
 
                 i++;
-                current._hasOther = true;
-                last = ch;
-                continue;
             }
+        }
 
-            // Dollar-quoted string: $$…$$ or $tag$…$tag$ (not $1, and not after an identifier character).
-            if (ch == '$' && !IsIdentifierChar(last))
+        goto Finish;
+
+    MaybeConcatenatedEscaped:
+        // E'…' continued by another '…' after whitespace with a line break is the same escaped string.
+        while (i < end)
+        {
+            ch = sql[i++];
+            switch (ch)
             {
-                var tagEnd = i + 1;
-                while (tagEnd < n && IsDollarTagChar(sql[tagEnd]) && !(tagEnd == i + 1 && char.IsDigit(sql[tagEnd])))
-                {
-                    tagEnd++;
-                }
-
-                if (tagEnd < n && sql[tagEnd] == '$')
-                {
-                    var tag = sql.Substring(i, tagEnd - i + 1);
-                    var close = sql.IndexOf(tag, tagEnd + 1, StringComparison.Ordinal);
-                    i = close < 0 ? n : close + tag.Length;
-                    current._hasOther = true;
-                    last = '$';
+                case '\r':
+                case '\n':
+                    goto MaybeConcatenatedEscaped2;
+                case ' ':
+                case '\t':
+                case '\f':
                     continue;
-                }
+                default:
+                    Blank(literalStart, i - 1);
+                    openLiteral = -1;
+                    lastChar = '\0';
+                    goto NoneContinue;
             }
+        }
 
-            // Placeholders, as Npgsql reads them: '@' or ':' not preceded by the same character, then name characters.
-            if ((ch == '@' || ch == ':') && last != ch && i + 1 < n && IsParamNameChar(sql[i + 1]))
+        goto Finish;
+
+    MaybeConcatenatedEscaped2:
+        while (i < end)
+        {
+            ch = sql[i++];
+            switch (ch)
             {
-                var start = i + 1;
-                var end = start;
-                while (end < n && IsParamNameChar(sql[end]))
-                {
-                    end++;
-                }
+                case '\'':
+                    goto Escaped;
+                case '-':
+                    if (i >= end)
+                    {
+                        goto Finish;
+                    }
 
-                current.Placeholders.Add(new Placeholder(ch, sql.Substring(start, end - start)));
-                last = sql[end - 1];
-                i = end;
-                continue;
+                    ch = sql[i++];
+                    if (ch == '-')
+                    {
+                        goto MaybeConcatenatedEscapeAfterComment;
+                    }
+
+                    Blank(literalStart, i - 2);
+                    openLiteral = -1;
+                    lastChar = '\0';
+                    goto NoneContinue;
+                case ' ':
+                case '\t':
+                case '\n':
+                case '\r':
+                case '\f':
+                    continue;
+                default:
+                    Blank(literalStart, i - 1);
+                    openLiteral = -1;
+                    lastChar = '\0';
+                    goto NoneContinue;
             }
+        }
 
-            if (ch == ';' && depth == 0)
+        goto Finish;
+
+    MaybeConcatenatedEscapeAfterComment:
+        while (i < end)
+        {
+            ch = sql[i++];
+            if (ch == '\r' || ch == '\n')
             {
-                if (!current.IsEmpty)
-                {
-                    statements.Add(current);
-                }
+                goto MaybeConcatenatedEscaped2;
+            }
+        }
 
-                current = new Statement();
-                previousWord = null;
-                last = ch;
+        goto Finish;
+
+    DollarQuotedStart:
+        if (lastChar >= 0x100)
+        {
+            // PostgreSQL continues the name before the '$'; Npgsql (characters up to U+00FF only) may start a string.
+            Ambiguous(i - 1, "a '$' right after a character above U+00FF: PostgreSQL reads it as part of a name, Npgsql may start a dollar-quoted string");
+        }
+
+        if (i < end)
+        {
+            ch = sql[i];
+            if (ch == '$')
+            {
+                dollarTagStart = dollarTagEnd = i;
                 i++;
-                continue;
+                goto DollarQuoted;
             }
 
-            if (IsWordStart(ch) && !IsIdentifierChar(last))
+            if (IsIdentifierStart(ch))
             {
-                var start = i;
-                while (i < n && IsIdentifierChar(sql[i]))
+                dollarTagStart = i;
+                i++;
+                goto DollarQuotedInFirstDelim;
+            }
+
+            if (ch >= 0x100 && char.IsLetter(ch))
+            {
+                Ambiguous(i, "a dollar-quote tag with a character above U+00FF: PostgreSQL reads a dollar-quoted string, Npgsql doesn't");
+            }
+
+            lastChar = '$';
+            i++;
+            goto NoneContinue;
+        }
+
+        goto Finish;
+
+    DollarQuotedInFirstDelim:
+        while (i < end)
+        {
+            lastChar = ch;
+            ch = sql[i++];
+            if (ch == '$')
+            {
+                dollarTagEnd = i - 1;
+                goto DollarQuoted;
+            }
+
+            if (!IsDollarTagIdentifier(ch))
+            {
+                if (ch >= 0x100 && char.IsLetterOrDigit(ch))
                 {
-                    i++;
+                    Ambiguous(i - 1, "a dollar-quote tag with a character above U+00FF: PostgreSQL reads a dollar-quoted string, Npgsql doesn't");
                 }
 
-                var word = sql.Substring(start, i - start).ToLowerInvariant();
-                if (word == "join" && previousWord is "left" or "right" or "full" or "outer"
-                    || word is "rollup" or "cube" || word == "sets" && previousWord == "grouping")
+                goto NoneContinue;
+            }
+        }
+
+        goto Finish;
+
+    DollarQuoted:
+        {
+            var tag = sql.Substring(dollarTagStart - 1, dollarTagEnd - dollarTagStart + 2);
+            var position = sql.IndexOf(tag, dollarTagEnd + 1, StringComparison.Ordinal);
+            if (position == -1)
+            {
+                Blank(dollarTagStart - 1, end);
+                i = end;
+                goto Finish;
+            }
+
+            i = position + tag.Length;
+            Blank(dollarTagStart - 1, i);
+            ch = '\0';
+            goto None;
+        }
+
+    LineCommentBegin:
+        if (i < end)
+        {
+            ch = sql[i++];
+            if (ch == '-')
+            {
+                goto LineComment;
+            }
+
+            lastChar = '\0';
+            goto NoneContinue;
+        }
+
+        goto Finish;
+
+    LineComment:
+        commentStart = i - 2;
+        while (i < end)
+        {
+            ch = sql[i++];
+            if (ch == '\r' || ch == '\n')
+            {
+                Blank(commentStart, i - 1);
+                goto None;
+            }
+        }
+
+        Blank(commentStart, end);
+        goto Finish;
+
+    BlockCommentBegin:
+        while (i < end)
+        {
+            ch = sql[i++];
+            if (ch == '*')
+            {
+                blockCommentLevel++;
+                goto BlockComment;
+            }
+
+            if (ch != '/')
+            {
+                if (blockCommentLevel > 0)
                 {
-                    current.MayNullTableColumns = true;
+                    goto BlockComment;
+                }
+
+                lastChar = '\0';
+                goto NoneContinue;
+            }
+        }
+
+        goto Finish;
+
+    BlockComment:
+        while (i < end)
+        {
+            ch = sql[i++];
+            switch (ch)
+            {
+                case '*':
+                    goto BlockCommentEnd;
+                case '/':
+                    goto BlockCommentBegin;
+            }
+        }
+
+        goto Finish;
+
+    BlockCommentEnd:
+        while (i < end)
+        {
+            ch = sql[i++];
+            if (ch == '/')
+            {
+                if (--blockCommentLevel > 0)
+                {
+                    goto BlockComment;
+                }
+
+                Blank(commentStart, i);
+                goto None;
+            }
+
+            if (ch != '*')
+            {
+                goto BlockComment;
+            }
+        }
+
+        goto Finish;
+
+    Finish:
+        if (blockCommentLevel > 0)
+        {
+            Blank(commentStart, end);
+        }
+
+        if (openLiteral >= 0)
+        {
+            Blank(openLiteral, end);
+        }
+
+        // Statements and their keywords, from the code with literals, comments and placeholders blanked.
+        boundaries.Add(end);
+        var from = 0;
+        var next = 0;
+        foreach (var boundary in boundaries)
+        {
+            var statement = new Statement { Start = from, End = boundary };
+            while (next < placeholders.Count && placeholders[next].Start < boundary)
+            {
+                statement.Placeholders.Add(placeholders[next++]);
+            }
+
+            ReadWords(code, from, boundary, statement);
+            if (statement.HasText || statement.Placeholders.Count > 0)
+            {
+                result.Statements.Add(statement);
+            }
+
+            from = boundary + 1;
+        }
+
+        return result;
+    }
+
+    private static void ReadWords(char[] code, int from, int to, Statement statement)
+    {
+        var depth = 0;
+        string? previous = null;
+        for (var k = from; k < to; k++)
+        {
+            var c = code[k];
+            if (!char.IsWhiteSpace(c))
+            {
+                statement.HasText = true;
+            }
+
+            if (c == '(')
+            {
+                depth++;
+            }
+            else if (c == ')')
+            {
+                depth = Math.Max(0, depth - 1);
+            }
+            else if (IsWordStart(c) && (k == from || !IsWordChar(code[k - 1]) && code[k - 1] < 0x80))
+            {
+                var start = k;
+                while (k + 1 < to && IsWordChar(code[k + 1]))
+                {
+                    k++;
+                }
+
+                var word = new string(code, start, k - start + 1).ToLowerInvariant();
+                if (word == "join" && previous is "left" or "right" or "full" or "outer"
+                    || word is "rollup" or "cube" || word == "sets" && previous == "grouping")
+                {
+                    statement.MayNullTableColumns = true;
                 }
 
                 if (depth == 0)
                 {
-                    current.TopLevelWords.Add(word);
+                    statement.TopLevelWords.Add(word);
                 }
 
-                previousWord = word;
-                last = sql[i - 1];
+                previous = word;
+            }
+        }
+    }
+
+    /// <summary>
+    /// The SQL with each placeholder that names a parameter (any case) replaced by $n, numbered by first appearance as
+    /// Npgsql numbers them, and the parameter names in that order: what Npgsql would send, rewritten once at build time.
+    /// </summary>
+    public static (string Sql, List<string> Order) ToPositional(string sql, Statement statement, ICollection<string> parameters)
+    {
+        var order = new List<string>();
+        var text = new StringBuilder(statement.End - statement.Start);
+        var copied = statement.Start;
+        foreach (var placeholder in statement.Placeholders)
+        {
+            string? name = null;
+            foreach (var parameter in parameters)
+            {
+                if (string.Equals(parameter, placeholder.Name, StringComparison.OrdinalIgnoreCase))
+                {
+                    name = parameter;
+                    break;
+                }
+            }
+
+            if (name is null)
+            {
                 continue;
             }
 
-            if (ch == '(')
+            var index = order.FindIndex(n => string.Equals(n, name, StringComparison.OrdinalIgnoreCase));
+            if (index < 0)
             {
-                depth++;
-            }
-            else if (ch == ')')
-            {
-                depth = Math.Max(0, depth - 1);
+                order.Add(name);
+                index = order.Count - 1;
             }
 
-            if (!char.IsWhiteSpace(ch))
-            {
-                current._hasOther = true;
-            }
-
-            last = ch;
-            i++;
+            text.Append(sql, copied, placeholder.Start - copied).Append('$').Append(index + 1);
+            copied = placeholder.Start + placeholder.Name.Length + 1;
         }
 
-        if (!current.IsEmpty)
-        {
-            statements.Add(current);
-        }
-
-        return statements;
+        text.Append(sql, copied, statement.End - copied);
+        return (text.ToString(), order);
     }
 
-    private static bool IsWordStart(char ch) => ch is >= 'a' and <= 'z' or >= 'A' and <= 'Z' or '_' || ch >= 128;
+    // Npgsql's character classes (SqlQueryParser), kept as they are: matching Npgsql is the point.
+    private static bool IsLetter(char ch) => (uint)((ch | 0x20) - 'a') <= 'z' - 'a';
 
-    private static bool IsIdentifierChar(char ch) => ch is >= 'a' and <= 'z' or >= 'A' and <= 'Z' or >= '0' and <= '9' or '_' or '$' || ch >= 128;
+    private static bool IsIdentifierStart(char ch) => (uint)((ch | 0x20) - 'a') <= 'z' - 'a' || ch == '_' || (uint)(ch - 128) <= 127u;
 
-    private static bool IsDollarTagChar(char ch) => ch is >= 'a' and <= 'z' or >= 'A' and <= 'Z' or >= '0' and <= '9' or '_' || ch >= 128;
+    private static bool IsDollarTagIdentifier(char ch) => (uint)((ch | 0x20) - 'a') <= 'z' - 'a' || (uint)(ch - '0') <= '9' - '0' || ch == '_' || (uint)(ch - 128) <= 127u;
 
-    // As Npgsql: E'…' starts an escaped string unless the E follows an ASCII letter.
-    private static bool IsAsciiLetter(char ch) => ch is >= 'a' and <= 'z' or >= 'A' and <= 'Z';
+    private static bool IsIdentifier(char ch) => (uint)((ch | 0x20) - 'a') <= 'z' - 'a' || (uint)(ch - '0') <= '9' - '0' || ch == '_' || ch == '$' || (uint)(ch - 128) <= 127u;
 
-    // As Npgsql: letters, digits, '_' and '.'.
     private static bool IsParamNameChar(char ch) => char.IsLetterOrDigit(ch) || ch == '_' || ch == '.';
+
+    // Keyword tracking only.
+    private static bool IsWordStart(char ch) => ch is >= 'a' and <= 'z' or >= 'A' and <= 'Z' or '_';
+
+    private static bool IsWordChar(char ch) => ch is >= 'a' and <= 'z' or >= 'A' and <= 'Z' or >= '0' and <= '9' or '_' or '$';
 }

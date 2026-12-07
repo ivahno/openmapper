@@ -11,14 +11,16 @@ namespace OpenAutoMapper.Cli.Commands;
 /// </summary>
 internal static class PostgresScaffoldCommand
 {
-    private const string RelationsSql =
-        "select n.nspname, c.relname, c.relkind in ('v', 'm') from pg_catalog.pg_class c " +
-        "join pg_catalog.pg_namespace n on n.oid = c.relnamespace " +
+    // Every user relation's columns in one round trip.
+    private const string ColumnsSql =
+        "select n.nspname, c.relname, c.relkind in ('v', 'm'), a.attname, format_type(a.atttypid, a.atttypmod), not a.attnotnull " +
+        "from pg_catalog.pg_class c join pg_catalog.pg_namespace n on n.oid = c.relnamespace " +
+        "join pg_catalog.pg_attribute a on a.attrelid = c.oid and a.attnum > 0 and not a.attisdropped " +
         "where c.relkind in ('r', 'p', 'v', 'm', 'f') and not c.relispartition " +
         "and n.nspname not in ('pg_catalog', 'information_schema') and n.nspname not like 'pg\\_toast%' and n.nspname not like 'pg\\_temp%' " +
-        "order by 1, 2";
+        "order by n.nspname, c.relname, a.attnum";
 
-    public static async Task<int> RunAsync(ScaffoldOptions options, PostgresSession session, TextWriter output, TextWriter error, CancellationToken cancellationToken)
+    public static async Task<int> RunAsync(ScaffoldOptions options, PostgresSession session, TextWriter output, CancellationToken cancellationToken)
     {
         if (options.MetadataOnly || options.VerifyTypes || options.Procedures.Count > 0)
         {
@@ -26,7 +28,8 @@ internal static class PostgresScaffoldCommand
         }
 
         var relations = new List<(string Schema, string Name, bool IsView)>();
-        var command = (NpgsqlCommand)session.CreateCommand(RelationsSql);
+        var columnsOf = new Dictionary<(string Schema, string Name), List<CatalogColumn>>();
+        var command = (NpgsqlCommand)session.CreateCommand(ColumnsSql);
         await using (command.ConfigureAwait(false))
         {
             var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
@@ -34,7 +37,16 @@ internal static class PostgresScaffoldCommand
             {
                 while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
                 {
-                    relations.Add((reader.GetString(0), reader.GetString(1), reader.GetBoolean(2)));
+                    var key = (reader.GetString(0), reader.GetString(1));
+                    var isView = reader.GetBoolean(2);
+                    if (!columnsOf.TryGetValue(key, out var list))
+                    {
+                        columnsOf[key] = list = new List<CatalogColumn>();
+                        relations.Add((key.Item1, key.Item2, isView));
+                    }
+
+                    // A view's columns are never NOT NULL in the catalog, so its members are all nullable.
+                    list.Add(new CatalogColumn(reader.GetString(3), reader.GetString(4), reader.GetBoolean(5) || isView));
                 }
             }
         }
@@ -49,23 +61,13 @@ internal static class PostgresScaffoldCommand
             throw new CliException("Nothing matched the --schema, --table and --view filters.");
         }
 
-        var describer = new PostgresSchemaDescriber(session);
         var writer = new WriterOptions(options.Namespace, options.Records, options.NullableAnnotations, Postgres: true);
         var typeNames = ScaffoldCommand.TypeNames(selected.Select(r => (r.Schema, r.Name)).ToList());
         var files = new List<(string Path, string Text)>();
         foreach (var (schema, name, isView) in selected)
         {
-            var columns = await describer.DescribeTableAsync(schema, name, cancellationToken).ConfigureAwait(false);
-            if (columns is null)
-            {
-                error.WriteLine($"warning: skipped {schema}.{name}: it has no columns.");
-                continue;
-            }
-
-            // A view's columns are never NOT NULL in the catalog, so its members are all nullable.
-            var catalog = columns.Select(c => new CatalogColumn(c.Name, c.StoreType, c.IsNullable || isView)).ToList();
             var type = typeNames[(schema, name)];
-            files.Add((Path.Combine(options.Output, type + ".cs"), CSharpWriter.RowType(type, $"A row of {(isView ? "view" : "table")} {schema}.{name}", catalog, writer)));
+            files.Add((Path.Combine(options.Output, type + ".cs"), CSharpWriter.RowType(type, $"A row of {(isView ? "view" : "table")} {schema}.{name}", columnsOf[(schema, name)], writer)));
         }
 
         var existing = files.Where(f => File.Exists(f.Path)).Select(f => f.Path).ToList();

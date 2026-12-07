@@ -328,6 +328,8 @@ Reported by the SQL Server generator in `OpenAutoMapper.Sql.SqlServer` on `[Sql]
 | OMSQL018 | The generator failed on this method (a generator bug). | Please report it with the SQL. |
 | OMSQL019 | Two result columns have the same name. | Give each a distinct alias. |
 | OMSQL020 | The SQL is a constant, a concatenation or an interpolation instead of a string literal. | Write the SQL as a literal on the attribute (raw `"""` and verbatim `@""` literals work). For SQL built at runtime, use `[SqlReader]`. |
+| OMSQL021 | Warning (PostgreSQL): the query has no description, or its SQL or parameter types changed since it was described, so its result is mapped by name and checked when it runs. | Run `oam sql prepare` and build again (see [PostgreSQL](postgres.md)). |
+| OMSQL022 | A method takes `ISqlSession` and the project has both the SQL Server and the PostgreSQL generator. | Take `SqlServerSession` or `PostgresSession`. |
 
 ## Suppressing Diagnostics
 

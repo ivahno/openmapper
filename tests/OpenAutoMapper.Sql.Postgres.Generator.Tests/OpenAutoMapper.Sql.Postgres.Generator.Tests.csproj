@@ -13,12 +13,6 @@
     <PackageReference Include="coverlet.collector" />
     <PackageReference Include="FluentAssertions" />
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
-    <PackageReference Include="Verify.Xunit" />
-  </ItemGroup>
-
-  <ItemGroup>
-    <Compile Remove="Snapshots/**" />
-    <None Include="Snapshots/**" />
   </ItemGroup>
 
   <ItemGroup>

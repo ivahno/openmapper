@@ -2,9 +2,6 @@
   <!-- OpenAutoMapper.Sql end to end (OM6), published with Native AOT and run against SQL Server in CI.
        Data/SqlMetadata.cs and the row types are `oam sql scaffold` output; Data/ItemTotalsWithTempResult.cs is
        the output of oam sql proc-template with run-on-fixture. `setup` creates the database from the synthetic schema. -->
-  <!-- As the package does: says the SQL Server generator runs (ADR 0003 D5). -->
-  <Import Project="$(MSBuildThisFileDirectory)../../eng/packaging/sqlserver-generator.props" />
-
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <TargetFramework>net11.0</TargetFramework>

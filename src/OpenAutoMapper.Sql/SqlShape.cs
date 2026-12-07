@@ -69,10 +69,9 @@ public static class SqlShape
     private static bool TryWithoutUnderscores(DbDataReader reader, string expected, out int ordinal)
     {
         ordinal = -1;
-        var wanted = expected.Replace("_", "", StringComparison.Ordinal);
         for (var field = 0; field < reader.FieldCount; field++)
         {
-            if (string.Equals(reader.GetName(field).Replace("_", "", StringComparison.Ordinal), wanted, StringComparison.OrdinalIgnoreCase))
+            if (EqualsIgnoringUnderscores(reader.GetName(field), expected))
             {
                 if (ordinal >= 0)
                 {
@@ -85,6 +84,37 @@ public static class SqlShape
         }
 
         return ordinal >= 0;
+    }
+
+    // Case-insensitive comparison that skips '_' on both sides, without allocating.
+    private static bool EqualsIgnoringUnderscores(string a, string b)
+    {
+        int i = 0, j = 0;
+        while (true)
+        {
+            while (i < a.Length && a[i] == '_')
+            {
+                i++;
+            }
+
+            while (j < b.Length && b[j] == '_')
+            {
+                j++;
+            }
+
+            if (i == a.Length || j == b.Length)
+            {
+                return i == a.Length && j == b.Length;
+            }
+
+            if (char.ToUpperInvariant(a[i]) != char.ToUpperInvariant(b[j]))
+            {
+                return false;
+            }
+
+            i++;
+            j++;
+        }
     }
 
     /// <summary>Throws <see cref="UnexpectedNullException"/>; typed so a generated reader can use it in an expression.</summary>

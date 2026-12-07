@@ -13,4 +13,7 @@
     <CentralPackageTransitivePinningEnabled>false</CentralPackageTransitivePinningEnabled>
   </PropertyGroup>
 
+  <!-- As the SQL packages do for consumers (ADR 0003 D5): which SQL generators a project runs, and oam's OMSQL021 exemption. -->
+  <Import Project="$(MSBuildThisFileDirectory)eng/packaging/sql-provider.targets" />
+
 </Project>

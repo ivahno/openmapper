@@ -34,15 +34,16 @@ public sealed class PostgresSession : ISqlSession
 
     DbTransaction? ISqlSession.Transaction => Transaction;
 
-    /// <summary>Creates an <see cref="NpgsqlCommand"/> bound to the connection, transaction and timeout.</summary>
+    /// <summary>
+    /// Creates an <see cref="NpgsqlCommand"/> bound to the connection, transaction and timeout. It comes from the
+    /// connection, which recycles a disposed command (generated methods dispose theirs), so a call allocates less.
+    /// </summary>
     public DbCommand CreateCommand(string sql)
     {
-        var command = new NpgsqlCommand(sql, Connection, Transaction);
-        if (CommandTimeout is { } timeout)
-        {
-            command.CommandTimeout = timeout;
-        }
-
+        var command = Connection.CreateCommand();
+        command.CommandText = sql;
+        command.Transaction = Transaction;
+        command.CommandTimeout = CommandTimeout ?? Connection.CommandTimeout;
         return command;
     }
 }

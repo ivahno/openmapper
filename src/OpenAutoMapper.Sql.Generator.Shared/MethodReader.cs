@@ -17,6 +17,12 @@ internal interface IProviderRules
     /// <summary>The provider's command type, as named in messages ("SqlCommand").</summary>
     string CommandTypeDisplay { get; }
 
+    /// <summary>Whether uint and ulong are scalars (PostgreSQL: xid, xid8); elsewhere they stay unsupported.</summary>
+    bool UnsignedIntegers { get; }
+
+    /// <summary>The provider's own session kind: methods on another provider's session type aren't read at all.</summary>
+    SessionKind Session { get; }
+
     /// <summary>
     /// The kind of a collection parameter (a table-valued or array parameter) or, when <paramref name="result"/>, of a
     /// collection member of a result type, and of its elements; null when the provider doesn't take it.
@@ -49,6 +55,12 @@ internal static class MethodReader
     public static MethodModel? Read(GeneratorAttributeSyntaxContext ctx, bool isReader, IProviderRules rules, CancellationToken cancellationToken)
     {
         if (ctx.TargetSymbol is not IMethodSymbol method)
+        {
+            return null;
+        }
+
+        // Another provider's method (ADR 0003 D5): its generator reads it; reading it here too would double the work.
+        if (method.Parameters.Length > 0 && SessionOf(method.Parameters[0].Type, command: isReader) is { } owner && owner != SessionKind.Neutral && owner != rules.Session)
         {
             return null;
         }
@@ -224,7 +236,7 @@ internal static class MethodReader
         var sqlParam = parameter.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == SqlNames.SqlParamAttribute);
         var storeType = sqlParam?.ConstructorArguments.FirstOrDefault().Value as string;
         var isTable = sqlParam?.NamedArguments.FirstOrDefault(n => n.Key == "IsTableType").Value.Value as bool? ?? false;
-        var (kind, typeName, nullable, _, underlying) = Classify(parameter.Type);
+        var (kind, typeName, nullable, _, underlying) = Classify(parameter.Type, rules.UnsignedIntegers);
         var elementKind = ClrKind.Unsupported;
         if (kind == ClrKind.Unsupported && rules.CollectionKind(parameter.Type, result: false) is { } collection)
         {
@@ -285,7 +297,7 @@ internal static class MethodReader
 
     private static ElementModel? ReadElement(ITypeSymbol type, IProviderRules rules, Action<string> shape)
     {
-        var (kind, typeName, nullable, _, _) = Classify(type);
+        var (kind, typeName, nullable, _, _) = Classify(type, rules.UnsignedIntegers);
         if (kind != ClrKind.Unsupported)
         {
             return new ElementModel(typeName, false, false, EquatableArray<MemberModel>.Empty, kind, nullable);
@@ -342,7 +354,7 @@ internal static class MethodReader
 
     private static MemberModel Member(string name, ITypeSymbol type, IProviderRules rules, bool isIgnored = false, bool hasDefaultValue = false)
     {
-        var (kind, typeName, nullable, known, _) = Classify(type);
+        var (kind, typeName, nullable, known, _) = Classify(type, rules.UnsignedIntegers);
         var elementKind = ClrKind.Unsupported;
         if (kind == ClrKind.Unsupported && rules.CollectionKind(type, result: true) is { } collection)
         {
@@ -353,11 +365,11 @@ internal static class MethodReader
     }
 
     /// <summary>Kind, non-nullable type name, nullability, whether nullability is known, enum underlying type.</summary>
-    internal static (ClrKind Kind, string TypeName, bool Nullable, bool NullableKnown, string? EnumUnderlying) Classify(ITypeSymbol type)
+    internal static (ClrKind Kind, string TypeName, bool Nullable, bool NullableKnown, string? EnumUnderlying) Classify(ITypeSymbol type, bool unsignedIntegers)
     {
         if (type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullableType)
         {
-            var inner = Classify(nullableType.TypeArguments[0]);
+            var inner = Classify(nullableType.TypeArguments[0], unsignedIntegers);
             return (inner.Kind, inner.TypeName, true, true, inner.EnumUnderlying);
         }
 
@@ -396,8 +408,8 @@ internal static class MethodReader
             SpecialType.System_Single => ClrKind.Single,
             SpecialType.System_String => ClrKind.String,
             SpecialType.System_DateTime => ClrKind.DateTime,
-            SpecialType.System_UInt32 => ClrKind.UInt32,
-            SpecialType.System_UInt64 => ClrKind.UInt64,
+            SpecialType.System_UInt32 when unsignedIntegers => ClrKind.UInt32,
+            SpecialType.System_UInt64 when unsignedIntegers => ClrKind.UInt64,
             _ => type.ToDisplayString() switch
             {
                 "System.DateOnly" => ClrKind.DateOnly,

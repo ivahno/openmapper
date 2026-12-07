@@ -64,22 +64,48 @@ separate `PREPARE`/`EXPLAIN EXECUTE` path. For 5.1% of columns that is not worth
   without an outer join), nullable (straight from a nullable column), or unknown (expressions, and every column of
   a statement with `LEFT`/`RIGHT`/`FULL JOIN`). An unknown column may map to a non-nullable member; the reader
   checks it and throws `UnexpectedNullException` (naming the query and column) instead of a driver cast error.
-- **D4 — Parameters are sent as written** (`@name`, resolved by Npgsql) and typed from their C# types
+- **D4 — Parameters are written as Npgsql reads them** (`@name` and `:name`) and typed from their C# types
   (`NpgsqlParameter<T>`, no boxing); `[SqlParam("jsonb")]` sets a type C# can't express. Arrays (`T[]`, `List<T>`,
-  `IReadOnlyList<T>`) replace table-valued parameters (`= any(@ids)`). Rewriting `@name` to `$n` at build time is
-  left out unless a benchmark shows Npgsql's own rewriting costs something measurable.
+  `IReadOnlyList<T>`) replace table-valued parameters (`= any(@ids)`). Npgsql rewrites `@name` to `$n` on every
+  execution, which a review measured at about 1 KB per call (more with long SQL; auto-prepare doesn't avoid it), so the
+  generator rewrites a single statement once, at build time, and sends it positionally; several statements keep their
+  names (Npgsql splits them). The scan that finds placeholders is a port of Npgsql's own (its lexical states and
+  character classes), and SQL that Npgsql and PostgreSQL read differently (a `$` or a dollar-quote tag next to a
+  character above U+00FF, `e'` after a digit or `_`) is a build error: a placeholder hidden from one of them would run
+  as PostgreSQL's `@` (absolute value) operator.
 - **D5 — Provider routing.** A `[Sql]` method belongs to the provider of its session parameter (`SqlServerSession`,
   `PostgresSession`). With `ISqlSession` it belongs to the one SQL generator the project runs; with both it is an
   error (OMSQL022, reported by the PostgreSQL generator with a throwing body) asking for the concrete session type.
-  A generator can't see other generators, and referenced assemblies don't tell (a provider's runtime can arrive
-  transitively without its generator), so each provider package's `buildTransitive` props sets a compiler-visible
-  property (`OamSqlServerGenerator`, `OamSqlPostgresGenerator`) that flows exactly as its generator does.
-  `[SqlQuery]` records the provider.
+  A generator can't see other generators, referenced assemblies don't tell (a provider's runtime can arrive
+  transitively without its generator), and package assets that flow don't either (NuGet keeps a package's analyzers
+  from a library's consumers by default, but not its `buildTransitive` files). So the packages' targets read the
+  compiler's own analyzer list just before its options are written and set compiler-visible properties
+  (`OamSqlServerGenerator`, `OamSqlPostgresGenerator`) from what is really there. `[SqlQuery]` records the provider.
 - **D6 — Package versions.** `OpenAutoMapper.Sql.Postgres` depends on Npgsql 9.0.4 on net8.0 (Microsoft.Extensions
   floor 8.0.2) and Npgsql 10.0.3 on net10.0 and net11.0 (floor 10.0.0). Npgsql 11 needs Microsoft.Extensions 11.0.0
   and has no net8.0 build, so it stays a consumer's choice; Dependabot ignores Npgsql majors.
 - **D7 — Code shared with the SQL Server generator** (method reading, models, the result-member binding) is linked
   source in both generators, which stay separate assemblies; each keeps its own type rules and parameter code.
+
+- **D8 — oam builds for metadata only.** `oam sql prepare` and `verify` build with `OamSqlPrepare=true`, which the
+  packages' targets turn into `WarningsNotAsErrors=OMSQL021`: a query not described yet doesn't stop the build that
+  describes it, and every other warning a project treats as an error still is one.
+
+## Review findings acted on (2026-12-07)
+
+Three independent reviews (security, performance, simplicity) of the first implementation:
+
+- Security: the placeholder scan disagreed with Npgsql on `--` comments ended by `\r` and on continued `E''` strings,
+  which could leave an unbound `@id` in the SQL; replaced by the port above. Narrowing reads (`byte`, enums) are
+  `checked`. `oam sql prepare` replaces only a file it wrote (or with `--force`) and writes nothing when a query fails.
+  The first routing props were packed where they flowed without their generator.
+- Performance: descriptions are read from syntax (re-binding every assembly attribute per edit cost 70–200 ms at
+  1,200 queries); `PostgresSession` takes commands from the connection, which recycles them; the underscore name match
+  allocates nothing; the describer caches type names and column facts per run; an `IReadOnlyList<T>` parameter is
+  passed as the `IList<T>` it usually is.
+- Simplicity: the shared code had made `uint`/`ulong` scalars for SQL Server too (where they would have read 0): now
+  PostgreSQL's only. Text both generators write the same way is one shared file; SQL Server's 42 generated files of the
+  integration tests and the sample are byte-identical to 1.1.0's. The type tables are tested against each other.
 
 ## Consequences
 

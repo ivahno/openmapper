@@ -93,6 +93,10 @@ public static partial class Queries
     [Sql("select attrs ->> 'color' from shop.item where sku = @sku")]
     public static partial Task<string?> ColorAsync(this ISqlSession session, string sku, CancellationToken cancellationToken);
 
+    // Two statements in one batch: the first changes rows, the second returns the one result.
+    [Sql("update shop.item set name = @name where sku = @sku; select name from shop.item where sku = @sku")]
+    public static partial Task<string?> RenameAsync(this ISqlSession session, string name, string sku, CancellationToken cancellationToken);
+
     [Sql("select pg_advisory_xact_lock(hashtextextended(@key, 0))")]
     public static partial Task LockAsync(this ISqlSession session, string key, CancellationToken cancellationToken);
 

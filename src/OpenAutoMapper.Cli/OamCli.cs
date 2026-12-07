@@ -181,7 +181,7 @@ internal static class OamCli
             ScaffoldCommand.Validate(options);
             await using var session = await OpenAsync(parse, cancellationToken).ConfigureAwait(false);
             return session.Session is PostgresSession postgres
-                ? await PostgresScaffoldCommand.RunAsync(options, postgres, output, error, cancellationToken).ConfigureAwait(false)
+                ? await PostgresScaffoldCommand.RunAsync(options, postgres, output, cancellationToken).ConfigureAwait(false)
                 : await ScaffoldCommand.RunAsync(options, session.SqlServer, output, error, cancellationToken).ConfigureAwait(false);
         });
 
@@ -227,16 +227,18 @@ internal static class OamCli
 
         var check = new Option<bool>("--check") { Description = "Don't write: exit 1 when the descriptions file is missing a query, stale, or differs from what the database reports (CI)." };
         var descriptionsFile = new Option<string>("--output") { Description = "The descriptions file (default: SqlDescriptions.cs in the project's directory)." };
+        var prepareForce = new Option<bool>("--force") { Description = "Replace the descriptions file even if oam sql prepare didn't write it." };
         var prepare = new Command("prepare", "PostgreSQL: describe every [Sql] query of a built project (PostgreSQL parses it, nothing runs) and write the descriptions the build checks the queries against.")
         {
-            connectionEnv, project, connectionName, connection, verifyFramework, configuration, noBuild, assembly, check, descriptionsFile,
+            connectionEnv, project, connectionName, connection, verifyFramework, configuration, noBuild, assembly, check, descriptionsFile, prepareForce,
         };
         prepare.SetAction((parse, cancellationToken) =>
         {
             var options = new PrepareOptions(
                 new VerifyOptions(parse.GetValue(project), parse.GetValue(verifyFramework), parse.GetValue(configuration)!, parse.GetValue(noBuild), parse.GetValue(assembly), false, false),
                 parse.GetValue(check),
-                parse.GetValue(descriptionsFile));
+                parse.GetValue(descriptionsFile),
+                parse.GetValue(prepareForce));
             PrepareCommand.Validate(options);
             var connect = Connector(parse, projectIsTarget: true);
             return PrepareCommand.RunAsync(options, ct => connect(SqlProvider.Postgres, ct), services.RunProcess, output, error, cancellationToken);

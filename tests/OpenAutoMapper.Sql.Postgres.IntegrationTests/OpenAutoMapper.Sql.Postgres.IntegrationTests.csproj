@@ -2,9 +2,6 @@
   <!-- PostgreSQL integration tests (the SQL integration lane: OAM_SQL_INTEGRATION=1 and Docker; elsewhere they skip
        with a reason). net8.0 exercises Npgsql 9, net11.0 Npgsql 10 (ADR 0003 D6). Data/SqlDescriptions.cs is written
        by oam sql prepare against the fixture schema, and a test checks it is still what PostgreSQL reports. -->
-  <!-- As the package does: says the PostgreSQL generator runs (ADR 0003 D5). -->
-  <Import Project="$(MSBuildThisFileDirectory)../../eng/packaging/postgres-generator.props" />
-
   <PropertyGroup>
     <TargetFrameworks>net8.0;net11.0</TargetFrameworks>
     <IsPackable>false</IsPackable>

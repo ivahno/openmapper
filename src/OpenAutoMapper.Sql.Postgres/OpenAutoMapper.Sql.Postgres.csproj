@@ -11,9 +11,6 @@
     <PackageTags>$(PackageTags);sql;postgresql;postgres;npgsql;dapper-alternative</PackageTags>
   </PropertyGroup>
   <ItemGroup>
-    <InternalsVisibleTo Include="OpenAutoMapper.Sql.Postgres.Tests" />
-  </ItemGroup>
-  <ItemGroup>
     <ProjectReference Include="../OpenAutoMapper.Sql/OpenAutoMapper.Sql.csproj" />
     <!-- 9.0.x on net8.0, 10.0.x on net10.0/net11.0 (ADR 0003 D6; see Directory.Packages.props). -->
     <PackageReference Include="Npgsql" />
@@ -44,9 +41,11 @@
   </Target>
 
   <ItemGroup>
+    <None Include="THIRD-PARTY-NOTICES.md" Pack="true" PackagePath="" />
     <!-- A clear build error instead of silently generating nothing on a compiler too old to load the generator. -->
-    <None Include="$(MSBuildThisFileDirectory)../../eng/packaging/compiler-check.targets" Pack="true" PackagePath="buildTransitive/OpenAutoMapper.Sql.Postgres.targets" Visible="false" />
-    <None Include="$(MSBuildThisFileDirectory)../../eng/packaging/postgres-generator.props" Pack="true" PackagePath="buildTransitive/OpenAutoMapper.Sql.Postgres.props" Visible="false" />
+    <!-- The compiler check, which SQL generators run (ADR 0003 D5), and the OMSQL021 exemption of oam sql prepare. -->
+    <None Include="$(MSBuildThisFileDirectory)../../eng/packaging/sql-provider.targets" Pack="true" PackagePath="buildTransitive/OpenAutoMapper.Sql.Postgres.targets" Visible="false" />
+    <None Include="$(MSBuildThisFileDirectory)../../eng/packaging/compiler-check.targets" Pack="true" PackagePath="buildTransitive/compiler-check.targets" Visible="false" />
     <None Include="$(_StagedPgGeneratorPath)"
           Pack="true"
           PackagePath="analyzers/dotnet/cs"

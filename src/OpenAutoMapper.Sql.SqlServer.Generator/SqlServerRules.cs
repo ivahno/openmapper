@@ -12,6 +12,11 @@ internal sealed class SqlServerRules : IProviderRules
 
     public string CommandTypeDisplay => "SqlCommand";
 
+    // SQL Server has no unsigned integer types: uint and ulong stay unsupported, as in 1.1.
+    public bool UnsignedIntegers => false;
+
+    public SessionKind Session => SessionKind.SqlServer;
+
     public (ClrKind Kind, ClrKind ElementKind)? CollectionKind(ITypeSymbol type, bool result)
     {
         if (result)

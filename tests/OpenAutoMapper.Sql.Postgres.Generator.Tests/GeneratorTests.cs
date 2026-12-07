@@ -28,7 +28,9 @@ public sealed class GeneratorTests
         run.CompilationErrors.Should().BeEmpty();
         run.Ids().Should().Equal("OMSQL021");
         var code = run.GeneratedSources.Single();
-        code.Should().Contain("new global::Npgsql.NpgsqlParameter<string> { ParameterName = @\"sku\", NpgsqlDbType = global::NpgsqlTypes.NpgsqlDbType.Text, TypedValue = sku }");
+        code.Should().Contain("new global::Npgsql.NpgsqlParameter<string> { NpgsqlDbType = global::NpgsqlTypes.NpgsqlDbType.Text, TypedValue = sku }");
+        code.Should().Contain("CreateCommand(@\"select item_id as ItemId, sku, name, price from shop.item where sku = $1\")", "a single statement is sent with positional placeholders");
+        code.Should().Contain("[assembly: global::OpenAutoMapper.Sql.SqlQueryAttribute(@\"Shop.Q.FindAsync\", @\"" + FindSql + "\"", "the registry keeps the SQL as written, for the describer");
         code.Should().Contain("(__reader, __o) =>", "an undescribed result is resolved by name once");
         code.Should().Contain("SqlShape.NullColumn<string>", "a non-nullable member of an unknown column is checked");
         code.Should().Contain("Provider = \"postgres\"");
@@ -128,13 +130,14 @@ public sealed class GeneratorTests
 
         run.CompilationErrors.Should().BeEmpty();
         var code = run.GeneratedSources.Single();
-        code.Should().Contain("new global::Npgsql.NpgsqlParameter<short> { ParameterName = @\"grade\", NpgsqlDbType = global::NpgsqlTypes.NpgsqlDbType.Smallint, TypedValue = (short)grade }");
-        code.Should().Contain("new global::Npgsql.NpgsqlParameter<global::System.DateTimeOffset?> { ParameterName = @\"seen\", NpgsqlDbType = global::NpgsqlTypes.NpgsqlDbType.TimestampTz, TypedValue = seen?.ToUniversalTime() }");
-        code.Should().Contain("new global::Npgsql.NpgsqlParameter<global::System.DateTime> { ParameterName = @\"at\", TypedValue = at }", "Npgsql types a DateTime by its Kind");
-        code.Should().Contain("{ ParameterName = @\"attrs\", DataTypeName = @\"jsonb\", TypedValue = attrs }");
-        code.Should().Contain("new global::Npgsql.NpgsqlParameter<global::System.Collections.Generic.List<string>> { ParameterName = @\"tags\", NpgsqlDbType = global::NpgsqlTypes.NpgsqlDbType.Array | global::NpgsqlTypes.NpgsqlDbType.Text, TypedValue = tags }");
+        code.Should().Contain("new global::Npgsql.NpgsqlParameter<short> { NpgsqlDbType = global::NpgsqlTypes.NpgsqlDbType.Smallint, TypedValue = (short)grade }");
+        code.Should().Contain("new global::Npgsql.NpgsqlParameter<global::System.DateTimeOffset?> { NpgsqlDbType = global::NpgsqlTypes.NpgsqlDbType.TimestampTz, TypedValue = seen?.ToUniversalTime() }");
+        code.Should().Contain("new global::Npgsql.NpgsqlParameter<global::System.DateTime> { TypedValue = at }", "Npgsql types a DateTime by its Kind");
+        code.Should().Contain("{ DataTypeName = @\"jsonb\", TypedValue = attrs }");
+        code.Should().Contain("new global::Npgsql.NpgsqlParameter<global::System.Collections.Generic.List<string>> { NpgsqlDbType = global::NpgsqlTypes.NpgsqlDbType.Array | global::NpgsqlTypes.NpgsqlDbType.Text, TypedValue = tags }");
         code.Should().Contain("NpgsqlDbType = global::NpgsqlTypes.NpgsqlDbType.Xid, TypedValue = version");
-        code.Should().Contain("new global::Npgsql.NpgsqlParameter<long[]> { ParameterName = @\"ids\", NpgsqlDbType = global::NpgsqlTypes.NpgsqlDbType.Array | global::NpgsqlTypes.NpgsqlDbType.Bigint, TypedValue = global::System.Linq.Enumerable.ToArray(ids) }");
+        code.Should().Contain("new global::Npgsql.NpgsqlParameter<global::System.Collections.Generic.IList<long>> { NpgsqlDbType = global::NpgsqlTypes.NpgsqlDbType.Array | global::NpgsqlTypes.NpgsqlDbType.Bigint, TypedValue = ids as global::System.Collections.Generic.IList<long> ?? global::System.Linq.Enumerable.ToArray(ids) }", "an IReadOnlyList is passed as the IList it usually is");
+        code.Should().Contain("set grade = $1, seen = $2, at = $3, day = $4, attrs = $5, tags = $6, version = $7 where item_id = any($8) and owner = $9");
         code.Should().Contain("ExecuteNonQueryAsync", "Task<int> on SQL that returns no rows is the row count");
     }
 
@@ -200,5 +203,57 @@ public sealed class GeneratorTests
             """;
 
         Run(Queries(body)).Ids().Should().Contain("OMSQL014");
+    }
+
+    [Fact]
+    public void A_repeated_placeholder_is_one_parameter_and_several_statements_keep_names()
+    {
+        var body = """
+                [Sql("select item_id from shop.item where sku = @sku or name = @SKU or note = :sku")]
+                public static partial Task<long?> OneAsync(this ISqlSession session, string sku, CancellationToken cancellationToken);
+
+                [Sql("update shop.item set price = @price where sku = @sku; select count(*) from shop.item where sku = @sku")]
+                public static partial Task<long> TwoAsync(this ISqlSession session, decimal price, string sku, CancellationToken cancellationToken);
+            """;
+
+        var run = Run(Queries(body));
+
+        run.CompilationErrors.Should().BeEmpty();
+        var one = run.GeneratedSources.Single(c => c.Contains("OneAsync"));
+        one.Should().Contain("where sku = $1 or name = $1 or note = $1").And.Contain("TypedValue = sku }");
+        one.Split("Parameters.Add(").Length.Should().Be(2, "one parameter for the three placeholders");
+        var two = run.GeneratedSources.Single(c => c.Contains("TwoAsync"));
+        two.Should().Contain("{ ParameterName = @\"price\", NpgsqlDbType").And.Contain("{ ParameterName = @\"sku\", NpgsqlDbType").And.Contain("where sku = @sku;");
+    }
+
+    // Each of these hides a placeholder from one of Npgsql and PostgreSQL (found in review): an unbound '@id' would run as
+    // PostgreSQL's absolute-value operator. The scan reads as Npgsql does, and refuses where the two read differently.
+    [Theory]
+    [InlineData("select 1 from t where tenant = @tenant -- note\rand id = @id", "@id")]
+    [InlineData("select 1 from t where x = E'a'\n'\\'' and id = @id and tenant = @tenant", "@id")]
+    public void A_placeholder_hidden_from_the_scan_is_still_found(string sql, string expected)
+    {
+        var body = $$"""
+                [Sql("{{sql.Replace("\\", "\\\\").Replace("\r", "\\r").Replace("\n", "\\n")}}")]
+                public static partial Task<int> GoAsync(this ISqlSession session, string tenant, CancellationToken cancellationToken);
+            """;
+
+        var run = Run(Queries(body));
+
+        run.GeneratorDiagnostics.Should().Contain(d => d.Id == "OMSQL003" && d.GetMessage(System.Globalization.CultureInfo.InvariantCulture).Contains(expected));
+    }
+
+    [Theory]
+    [InlineData("select сумма$$ from t where id = @tenant and x = '$$'")]
+    [InlineData("select my_e'\\', @tenant")]
+    [InlineData("select $ф$ @tenant $ф$")]
+    public void SQL_Npgsql_and_PostgreSQL_read_differently_is_an_error(string sql)
+    {
+        var body = $$"""
+                [Sql("{{sql.Replace("\\", "\\\\")}}")]
+                public static partial Task<int> GoAsync(this ISqlSession session, string tenant, CancellationToken cancellationToken);
+            """;
+
+        Run(Queries(body)).GeneratorDiagnostics.Should().Contain(d => d.Id == "OMSQL001" && d.GetMessage(System.Globalization.CultureInfo.InvariantCulture).Contains("read it differently"));
     }
 }

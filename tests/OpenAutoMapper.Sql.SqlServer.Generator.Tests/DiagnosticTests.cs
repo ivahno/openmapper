@@ -28,6 +28,9 @@ public sealed class DiagnosticTests
     [InlineData("OMSQL013", """[Sql("SELECT ShipmentNo, ItemId, Quantity FROM dbo.Shipment;")] public static partial Task<Row> M(ISqlSession s, CancellationToken ct);""")]
     [InlineData("OMSQL014", """[Sql("SELECT ItemId FROM dbo.Item; SELECT ItemId FROM dbo.Shipment;")] public static partial Task<IReadOnlyList<int>> M(ISqlSession s, CancellationToken ct);""")]
     [InlineData("OMSQL015", """[Sql("SELECT ItemId FROM dbo.Item WHERE Sku = @sku;")] public static partial Task<IReadOnlyList<int>> M(ISqlSession s, System.Uri sku, CancellationToken ct);""")]
+    // uint and ulong are PostgreSQL's (xid, xid8): SQL Server keeps rejecting them, as in 1.1, instead of reading 0.
+    [InlineData("OMSQL015", """[Sql("SELECT ItemId FROM dbo.Item WHERE ItemId = @id;")] public static partial Task<IReadOnlyList<int>> M(ISqlSession s, uint id, CancellationToken ct);""")]
+    [InlineData("OMSQL002", """[Sql("SELECT ItemId FROM dbo.Item;")] public static partial Task<IReadOnlyList<uint>> M(ISqlSession s, CancellationToken ct);""")]
     [InlineData("OMSQL016", """[Sql("SELECT ItemId FROM dbo.Item WHERE LEN(Sku) = @n;")] public static partial Task<IReadOnlyList<int>> M(ISqlSession s, [SqlParam("integer")] int n, CancellationToken ct);""")]
     [InlineData("OMSQL020", """[Sql(Text.Query)] public static partial Task<IReadOnlyList<int>> M(ISqlSession s, CancellationToken ct);""")]
     [InlineData("OMSQL020", """[Sql("SELECT ItemId " + "FROM dbo.Item;")] public static partial Task<IReadOnlyList<int>> M(ISqlSession s, CancellationToken ct);""")]

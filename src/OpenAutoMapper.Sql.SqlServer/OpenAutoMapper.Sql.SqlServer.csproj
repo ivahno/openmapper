@@ -49,8 +49,9 @@
   <ItemGroup>
     <None Include="THIRD-PARTY-NOTICES.md" Pack="true" PackagePath="" />
     <!-- A clear build error instead of silently generating nothing on a compiler too old to load the generator. -->
-    <None Include="$(MSBuildThisFileDirectory)../../eng/packaging/compiler-check.targets" Pack="true" PackagePath="buildTransitive/OpenAutoMapper.Sql.SqlServer.targets" Visible="false" />
-    <None Include="$(MSBuildThisFileDirectory)../../eng/packaging/sqlserver-generator.props" Pack="true" PackagePath="buildTransitive/OpenAutoMapper.Sql.SqlServer.props" Visible="false" />
+    <!-- The compiler check, which SQL generators run (ADR 0003 D5), and the OMSQL021 exemption of oam sql prepare. -->
+    <None Include="$(MSBuildThisFileDirectory)../../eng/packaging/sql-provider.targets" Pack="true" PackagePath="buildTransitive/OpenAutoMapper.Sql.SqlServer.targets" Visible="false" />
+    <None Include="$(MSBuildThisFileDirectory)../../eng/packaging/compiler-check.targets" Pack="true" PackagePath="buildTransitive/compiler-check.targets" Visible="false" />
     <None Include="$(_StagedSqlGeneratorPath)"
           Pack="true"
           PackagePath="analyzers/dotnet/cs"

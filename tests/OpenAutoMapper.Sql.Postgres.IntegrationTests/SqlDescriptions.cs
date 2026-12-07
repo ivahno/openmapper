@@ -53,6 +53,10 @@ using OpenAutoMapper.Sql;
     ColumnNames = new string[] { @"sku", @"body" },
     ColumnTypes = new string[] { @"character varying", @"text" },
     ColumnNullability = new string[] { @"", @"" })]
+[assembly: SqlDescribed(@"OpenAutoMapper.Sql.Postgres.IntegrationTests.Data.Queries.RenameAsync", @"b84b1ffabbd64022",
+    ColumnNames = new string[] { @"name" },
+    ColumnTypes = new string[] { @"text" },
+    ColumnNullability = new string[] { @"null" })]
 [assembly: SqlDescribed(@"OpenAutoMapper.Sql.Postgres.IntegrationTests.Data.Queries.SetPriceAsync", @"24ec9c161945bdc1",
     ColumnNames = new string[] { @"xmin" },
     ColumnTypes = new string[] { @"xid" },
