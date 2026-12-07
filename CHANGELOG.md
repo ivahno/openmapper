@@ -7,9 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.2.1] - 2026-12-07
 
+### Changed
+
+- `SchemaVerifier` (`OpenAutoMapper.Sql.Testing`): when a PostgreSQL query's column type changed since the build, the error says to run `oam sql prepare` instead of to regenerate the table metadata.
+- The release workflow runs the PostgreSQL integration tests before it packs, and the package smoke test builds a multi-line query checked out with CRLF against a description prepared from LF text, under warnings-as-errors.
+
 ### Fixed
 
 - PostgreSQL: a description written by `oam sql prepare` on macOS or Linux didn't apply to a multi-line SQL literal checked out on Windows (or the reverse): the key the build compares included the literal's line endings, which a Windows checkout turns into CRLF, so the query built with OMSQL021 ("changed since it was described"; an error under warnings-as-errors) and without its build-time checks. Line endings no longer count in the key; keys of LF text are unchanged, so existing `SqlDescriptions.cs` files stay valid.
+- `oam` takes a `postgres://` or `postgresql://` URI, or a connection string with `Username` (as in Npgsql's `Server=...;Username=...`), for PostgreSQL; it took them for SQL Server unless given `--provider postgres`.
+- `oam sql scaffold` skips a multi-dimensional PostgreSQL array column (`integer[][]`), listed with the other skipped columns, instead of writing a jagged array (`int[][]`) Npgsql doesn't read.
+- `oam sql prepare` reads an existing `SqlDescriptions.cs` with any line endings (a lone CR too), and the build output `oam` shows when a build fails splits on any line ending.
 
 ## [1.2.0] - 2026-12-07
 
