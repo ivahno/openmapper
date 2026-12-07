@@ -5,7 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [1.1.0] - Unreleased
+## [1.1.1] - 2026-12-07
+
+### Security
+
+- The repository's test tooling moves to Microsoft.NET.Test.Sdk 18.12.0, whose Microsoft.TestPlatform carries the fix for CVE-2026-105544 (elevation of privilege in VSTest's artifact post-processor). Only this repository's tests use it; no package depends on it.
+
+### Changed
+
+- Build and test dependencies: Microsoft.EntityFrameworkCore and Microsoft.EntityFrameworkCore.Sqlite 10.0.15 (tests), xunit.runner.visualstudio 4.0.2, coverlet.collector 10.1.1, Mapster 10.0.14 (benchmarks). The packages' code and runtime dependencies are the same as in 1.1.0.
+- Dependabot no longer proposes major updates of Microsoft.Data.SqlClient (8.x has no net8.0 build), Microsoft.Extensions.* (they set the packages' dependency floors), Microsoft.SourceLink.GitHub (11.x warns on net8.0 builds), System.CommandLine and AutoMapper; the reasons are in `.github/dependabot.yml`.
+
+## [1.1.0] - 2026-12-07
 
 ### Added
 

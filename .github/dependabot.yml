@@ -19,6 +19,28 @@ updates:
         update-types: ["version-update:semver-major"]
       - dependency-name: "Microsoft.CodeAnalysis.Analyzers"
         update-types: ["version-update:semver-major"]
+      # Declined majors (2026-12-07, release 1.1.1). Directory.Packages.props pins these per target framework, and
+      # Dependabot bumps the net8.0 line along with the others:
+      # - Microsoft.Data.SqlClient: 8.x has no net8.0 build (its netstandard2.0 assets throw
+      #   PlatformNotSupportedException), so net8.0 stays on 7.1.x (ADR 0001 D1); net10.0/net11.0 are already on 8.x.
+      #   Move to a new major deliberately, with the AOT and integration checks.
+      - dependency-name: "Microsoft.Data.SqlClient"
+        update-types: ["version-update:semver-major"]
+      # - Microsoft.Extensions.*: these versions become the packages' net8.0/net10.0 dependency floors; a floor above
+      #   what a consumer pins is a NU1605 restore error, so net8.0 stays on the 8.0 line (net10.0 on 10.0.x; net11.0
+      #   gets them from the framework). Patch updates within a line are fine.
+      - dependency-name: "Microsoft.Extensions.*"
+        update-types: ["version-update:semver-major"]
+      # - System.CommandLine 3.x: a breaking API for the oam tool; not a security fix. Adopt it deliberately.
+      - dependency-name: "System.CommandLine"
+        update-types: ["version-update:semver-major"]
+      # - Microsoft.SourceLink.GitHub 11.x: brings System.IO.Hashing 11 into every net8.0 build, which warns that it
+      #   doesn't support net8.0; not a security fix (10.0.401 already clears GHSA-23fw-v26w-5fgq).
+      - dependency-name: "Microsoft.SourceLink.GitHub"
+        update-types: ["version-update:semver-major"]
+      # - AutoMapper 17.x: only the comparison tests and benchmarks use AutoMapper; not a security fix.
+      - dependency-name: "AutoMapper"
+        update-types: ["version-update:semver-major"]
     groups:
       microsoft:
         patterns:
