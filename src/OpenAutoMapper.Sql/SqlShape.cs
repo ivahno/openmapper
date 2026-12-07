@@ -14,8 +14,9 @@ public static class SqlShape
 {
     /// <summary>
     /// Resolves the position of each expected column once per result set (names compared
-    /// case-insensitively). A missing column throws <see cref="ShapeMismatchException"/>; generated
-    /// readers then read by position, so a reordered result still maps correctly.
+    /// case-insensitively, then also ignoring underscores, so a snake_case column item_id meets a member ItemId).
+    /// A missing or ambiguous column throws <see cref="ShapeMismatchException"/>; generated readers then read by
+    /// position, so a reordered result still maps correctly.
     /// </summary>
     public static int[] ResolveOrdinals(DbDataReader reader, IReadOnlyList<string> expectedColumns, string query)
     {
@@ -53,7 +54,7 @@ public static class SqlShape
                 }
             }
 
-            if (!lookup.TryGetValue(expected, out var ordinal))
+            if (!lookup.TryGetValue(expected, out var ordinal) && !TryWithoutUnderscores(reader, expected, out ordinal))
             {
                 throw new ShapeMismatchException(query, count, fieldCount, expected, null);
             }
@@ -62,6 +63,28 @@ public static class SqlShape
         }
 
         return ordinals;
+    }
+
+    // The single field whose name equals expected once underscores are ignored (case-insensitive); not found when none or several.
+    private static bool TryWithoutUnderscores(DbDataReader reader, string expected, out int ordinal)
+    {
+        ordinal = -1;
+        var wanted = expected.Replace("_", "", StringComparison.Ordinal);
+        for (var field = 0; field < reader.FieldCount; field++)
+        {
+            if (string.Equals(reader.GetName(field).Replace("_", "", StringComparison.Ordinal), wanted, StringComparison.OrdinalIgnoreCase))
+            {
+                if (ordinal >= 0)
+                {
+                    ordinal = -1;
+                    return false;
+                }
+
+                ordinal = field;
+            }
+        }
+
+        return ordinal >= 0;
     }
 
     /// <summary>Throws <see cref="UnexpectedNullException"/>; typed so a generated reader can use it in an expression.</summary>

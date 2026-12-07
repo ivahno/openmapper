@@ -199,11 +199,11 @@ internal static class ScaffoldCommand
         return failed ? 1 : inconclusive ? 2 : 0;
     }
 
-    private static bool Matches(IReadOnlyList<string> patterns, string schema, string name) =>
+    internal static bool Matches(IReadOnlyList<string> patterns, string schema, string name) =>
         patterns.Any(p => Names.Matches(p, name) || Names.Matches(p, schema + "." + name));
 
     /// <summary>One C# type name per object; a name taken twice (two schemas) gets its schema as a prefix.</summary>
-    private static Dictionary<(string Schema, string Name), string> TypeNames(IReadOnlyList<(string Schema, string Name)> objects)
+    internal static Dictionary<(string Schema, string Name), string> TypeNames(IReadOnlyList<(string Schema, string Name)> objects)
     {
         var plain = objects.GroupBy(o => Names.Identifier(o.Name).TrimStart('@'), StringComparer.Ordinal).ToList();
         var result = new Dictionary<(string, string), string>();

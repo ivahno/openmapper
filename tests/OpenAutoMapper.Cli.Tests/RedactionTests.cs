@@ -30,7 +30,7 @@ public sealed class RedactionTests
         var services = new CliServices
         {
             // A driver message that echoes the connection string, the worst case.
-            OpenSession = (cs, _) => throw new InvalidOperationException("could not open " + cs),
+            OpenSession = (cs, _, _) => throw new InvalidOperationException("could not open " + cs),
         };
 
         var (exit, output) = await Run(["sql", "scaffold", "--connection", Connection], services);
@@ -46,7 +46,7 @@ public sealed class RedactionTests
         var services = new CliServices
         {
             Environment = name => name == "OAM_DB" ? Connection : null,
-            OpenSession = (cs, _) => throw new InvalidOperationException($"bad: {cs} / password={Password}"),
+            OpenSession = (cs, _, _) => throw new InvalidOperationException($"bad: {cs} / password={Password}"),
         };
 
         var (_, output) = await Run(["sql", "scaffold", "--connection-env", "OAM_DB"], services);
@@ -171,7 +171,7 @@ public sealed class ArgumentTests
     public async Task Bad_arguments_exit_2_with_a_message(string line, string echoed)
     {
         var args = System.CommandLine.Parsing.CommandLineParser.SplitCommandLine(line).ToArray();
-        var services = new CliServices { OpenSession = (_, _) => throw new InvalidOperationException("must not connect") };
+        var services = new CliServices { OpenSession = (_, _, _) => throw new InvalidOperationException("must not connect") };
 
         var (exit, output) = await RedactionTests.Run(args, services);
 

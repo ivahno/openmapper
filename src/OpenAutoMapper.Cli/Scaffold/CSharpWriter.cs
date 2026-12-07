@@ -2,7 +2,11 @@ using System.Text;
 
 namespace OpenAutoMapper.Cli.Scaffold;
 
-internal sealed record WriterOptions(string Namespace, bool Records, bool NullableAnnotations, string DefaultSchema = "dbo");
+internal sealed record WriterOptions(string Namespace, bool Records, bool NullableAnnotations, string DefaultSchema = "dbo", bool Postgres = false)
+{
+    /// <summary>The C# type of a column type, by the provider's type names.</summary>
+    public string? ClrType(string storeType) => Postgres ? Names.PostgresClrType(storeType) : Names.ClrType(storeType);
+}
 
 /// <summary>Writes scaffolded C#: the table metadata file and row types. Pure functions of the catalog, so golden files test them.</summary>
 internal static class CSharpWriter
@@ -54,7 +58,7 @@ internal static class CSharpWriter
         var text = new StringBuilder();
         text.Append(Header).Append('\n');
         text.Append("namespace ").Append(options.Namespace).Append(";\n\n");
-        var skipped = columns.Where(c => Names.ClrType(c.StoreType) is null).ToList();
+        var skipped = columns.Where(c => options.ClrType(c.StoreType) is null).ToList();
         if (options.Records)
         {
             Skipped(text, skipped, "");
@@ -69,7 +73,7 @@ internal static class CSharpWriter
         var supported = new List<(CatalogColumn Column, string Member, string Type)>();
         foreach (var (column, member) in columns.Zip(members))
         {
-            var clr = Names.ClrType(column.StoreType);
+            var clr = options.ClrType(column.StoreType);
             if (clr is not null)
             {
                 supported.Add((column, member, Type(clr, column.IsNullable, options)));
@@ -78,7 +82,7 @@ internal static class CSharpWriter
 
         if (options.Records)
         {
-            foreach (var (column, member, _) in supported.Where(s => NeedsAlias(s.Column, s.Member)))
+            foreach (var (column, member, _) in supported.Where(s => NeedsAlias(s.Column, s.Member, options)))
             {
                 text.Append("/// <param name=\"").Append(member.TrimStart('@')).Append("\">").Append(Xml(AliasNote(column, member, procedure))).Append("</param>\n");
             }
@@ -99,7 +103,7 @@ internal static class CSharpWriter
             }
 
             first = false;
-            if (NeedsAlias(column, member))
+            if (NeedsAlias(column, member, options))
             {
                 text.Append("    /// <summary>").Append(Xml(AliasNote(column, member, procedure))).Append("</summary>\n");
             }
@@ -137,8 +141,10 @@ internal static class CSharpWriter
     }
 
     // Results map to members by name, ignoring case: only a name that differs by more than case needs an alias.
-    private static bool NeedsAlias(CatalogColumn column, string member) =>
-        !string.Equals(member.TrimStart('@'), column.Name, StringComparison.OrdinalIgnoreCase);
+    // PostgreSQL results also map snake_case columns to members ignoring underscores (item_id to ItemId).
+    private static bool NeedsAlias(CatalogColumn column, string member, WriterOptions options) =>
+        !string.Equals(member.TrimStart('@'), column.Name, StringComparison.OrdinalIgnoreCase)
+        && !(options.Postgres && string.Equals(member.TrimStart('@'), column.Name.Replace("_", "", StringComparison.Ordinal), StringComparison.OrdinalIgnoreCase));
 
     private static string AliasNote(CatalogColumn column, string member, bool procedure) => procedure
         ? $"Column {Names.Quote(column.Name)} isn't a C# name, and a procedure's result can't be aliased: name the column {member.TrimStart('@')} in the procedure, or this member stays empty (results map to members by name)."
@@ -170,6 +176,7 @@ internal static class CSharpWriter
         {
             "string" => " = \"\";",
             "byte[]" => " = global::System.Array.Empty<byte>();",
+            _ when type.EndsWith("[]", StringComparison.Ordinal) => $" = global::System.Array.Empty<{type.Substring(0, type.Length - 2)}>();",
             _ => "",
         };
 

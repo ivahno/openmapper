@@ -69,9 +69,11 @@ separate `PREPARE`/`EXPLAIN EXECUTE` path. For 5.1% of columns that is not worth
   `IReadOnlyList<T>`) replace table-valued parameters (`= any(@ids)`). Rewriting `@name` to `$n` at build time is
   left out unless a benchmark shows Npgsql's own rewriting costs something measurable.
 - **D5 — Provider routing.** A `[Sql]` method belongs to the provider of its session parameter (`SqlServerSession`,
-  `PostgresSession`). With `ISqlSession`, it belongs to the one provider package the project references; with both
-  referenced it is an error (OMSQL022) asking for the concrete session type. Both generators apply the same rule,
-  and `[SqlQuery]` records the provider.
+  `PostgresSession`). With `ISqlSession` it is SQL Server's whenever SQL Server is referenced (as in 1.1), and
+  PostgreSQL's only when PostgreSQL alone is: a generator can't see which other generators run, only which
+  assemblies are referenced, and a provider may arrive transitively without its generator. With both referenced the
+  PostgreSQL generator warns (OMSQL022) that the method is written as SQL Server's. Both generators apply the same
+  rule, and `[SqlQuery]` records the provider.
 - **D6 — Package versions.** `OpenAutoMapper.Sql.Postgres` depends on Npgsql 9.0.4 on net8.0 (Microsoft.Extensions
   floor 8.0.2) and Npgsql 10.0.3 on net10.0 and net11.0 (floor 10.0.0). Npgsql 11 needs Microsoft.Extensions 11.0.0
   and has no net8.0 build, so it stays a consumer's choice; Dependabot ignores Npgsql majors.

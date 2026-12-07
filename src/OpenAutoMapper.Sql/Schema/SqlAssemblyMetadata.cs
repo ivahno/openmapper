@@ -14,14 +14,32 @@ public sealed record SqlAssemblyMetadata(
     IReadOnlyList<TableMetadata> Tables,
     bool HasMetadataMarker)
 {
+    /// <summary>
+    /// PostgreSQL: the descriptions compiled into the assembly (<c>[assembly: SqlDescribed]</c>), query name to the key it
+    /// was described for. A query is checked at build time when its <see cref="RegisteredQuery.DescriptionKey"/> matches.
+    /// </summary>
+    public IReadOnlyDictionary<string, string> DescriptionKeys { get; init; } = new Dictionary<string, string>();
+
     /// <summary>Reads the queries, table metadata and marker of the assembly file at <paramref name="path"/> in one PE pass.</summary>
     public static SqlAssemblyMetadata ReadFile(string path)
     {
         var attributes = AttributeFile.Read(path);
         var hasMarker = attributes.Any(a => a.TypeName == "OpenAutoMapper.Sql.SqlMetadataAttribute");
+        var keys = new Dictionary<string, string>(System.StringComparer.Ordinal);
+        foreach (var described in attributes.Where(a => a.TypeName == "OpenAutoMapper.Sql.SqlDescribedAttribute" && a.Positional.Count == 2))
+        {
+            if (described.Positional[0] is string name && described.Positional[1] is string key)
+            {
+                keys[name] = key;
+            }
+        }
+
         return new SqlAssemblyMetadata(
             QueryRegistry.Read(attributes),
             MetadataRegistry.Read(attributes),
-            hasMarker);
+            hasMarker)
+        {
+            DescriptionKeys = keys,
+        };
     }
 }

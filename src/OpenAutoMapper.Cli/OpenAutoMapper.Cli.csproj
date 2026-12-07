@@ -22,6 +22,7 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../OpenAutoMapper.Sql.SqlServer/OpenAutoMapper.Sql.SqlServer.csproj" />
+    <ProjectReference Include="../OpenAutoMapper.Sql.Postgres/OpenAutoMapper.Sql.Postgres.csproj" />
     <ProjectReference Include="../OpenAutoMapper.Sql.Testing/OpenAutoMapper.Sql.Testing.csproj" />
     <PackageReference Include="System.CommandLine" />
     <!-- Syntax only: reads [assembly: SqlColumn] from metadata files without building. -->

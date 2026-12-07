@@ -101,7 +101,7 @@ public sealed class VerifyCommandTests : IDisposable
         var services = new CliServices
         {
             Environment = _ => "Server=nowhere;Password=dummy-secret",
-            OpenSession = (_, _) => throw new InvalidOperationException("must not connect"),
+            OpenSession = (_, _, _) => throw new InvalidOperationException("must not connect"),
         };
 
         var (exit, output) = await RedactionTests.Run(["sql", "verify", "--assembly", typeof(VerifyCommandTests).Assembly.Location, "--connection-env", "UNUSED"], services);

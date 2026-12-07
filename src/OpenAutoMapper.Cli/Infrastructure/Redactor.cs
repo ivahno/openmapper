@@ -61,7 +61,20 @@ internal sealed partial class Redactor
         }
         catch (ArgumentException)
         {
-            // Malformed connection string: regex fallback below still masks Password=/Pwd= fragments.
+            // Not a SQL Server connection string (or malformed): Npgsql's parser below, then the regex fallback.
+        }
+
+        try
+        {
+            var npgsql = new Npgsql.NpgsqlConnectionStringBuilder(connectionString);
+            if (!string.IsNullOrEmpty(npgsql.Password))
+            {
+                Add(npgsql.Password);
+            }
+        }
+        catch (Exception exception) when (exception is ArgumentException or FormatException or InvalidCastException)
+        {
+            // Not a PostgreSQL connection string: the regex fallback below still masks Password=/Pwd= fragments.
         }
 
         foreach (Match match in PasswordPattern().Matches(connectionString))

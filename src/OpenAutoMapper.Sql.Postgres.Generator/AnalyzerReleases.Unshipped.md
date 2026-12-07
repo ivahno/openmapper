@@ -27,4 +27,4 @@ OMSQL018 | OpenAutoMapper.Sql | Error | SQL generator failure
 OMSQL019 | OpenAutoMapper.Sql | Error | Duplicate result column
 OMSQL020 | OpenAutoMapper.Sql | Error | SQL is not a string literal
 OMSQL021 | OpenAutoMapper.Sql | Warning | Query not described
-OMSQL022 | OpenAutoMapper.Sql | Error | Provider is ambiguous
+OMSQL022 | OpenAutoMapper.Sql | Warning | ISqlSession with both providers

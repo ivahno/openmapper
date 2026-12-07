@@ -17,8 +17,8 @@ public sealed class PostgresGenerator : IIncrementalGenerator
 
     public void Initialize(IncrementalGeneratorInitializationContext context)
     {
-        // ADR 0003 D5: a method on ISqlSession belongs to PostgreSQL unless SQL Server is referenced too, which is an
-        // error reported here (the SQL Server generator stays out); a SqlServerSession method is never this generator's.
+        // ADR 0003 D5: a method on ISqlSession is PostgreSQL's unless SQL Server is referenced too; then the SQL Server
+        // generator writes it and this one only warns (OMSQL022). A SqlServerSession method is never this generator's.
         var sqlServerReferenced = context.CompilationProvider
             .Select(static (compilation, _) => compilation.GetTypeByMetadataName("OpenAutoMapper.Sql.SqlServer.SqlServerSession") is not null)
             .WithTrackingName("PgSqlServerReferenced");

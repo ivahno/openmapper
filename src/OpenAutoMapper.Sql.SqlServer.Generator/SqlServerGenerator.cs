@@ -24,11 +24,13 @@ public sealed class SqlServerGenerator : IIncrementalGenerator
 
     public void Initialize(IncrementalGeneratorInitializationContext context)
     {
-        // ADR 0003 D5: a method on ISqlSession belongs to SQL Server unless the PostgreSQL provider is referenced too
-        // (then the PostgreSQL generator reports OMSQL022); a PostgresSession method is never this generator's.
-        var postgresReferenced = context.CompilationProvider
-            .Select(static (compilation, _) => compilation.GetTypeByMetadataName("OpenAutoMapper.Sql.Postgres.PostgresSession") is not null)
-            .WithTrackingName("SqlPostgresReferenced");
+        // ADR 0003 D5: a method on ISqlSession is SQL Server's unless only the PostgreSQL provider is referenced; a
+        // PostgresSession method is never this generator's.
+        var postgresOnly = context.CompilationProvider
+            .Select(static (compilation, _) =>
+                compilation.GetTypeByMetadataName("OpenAutoMapper.Sql.Postgres.PostgresSession") is not null
+                && compilation.GetTypeByMetadataName("OpenAutoMapper.Sql.SqlServer.SqlServerSession") is null)
+            .WithTrackingName("SqlPostgresOnly");
 
         var methods = context.SyntaxProvider.ForAttributeWithMetadataName(
                 SqlNames.SqlAttribute,
@@ -36,7 +38,7 @@ public sealed class SqlServerGenerator : IIncrementalGenerator
                 static (ctx, ct) => MethodReader.Read(ctx, isReader: false, SqlServerRules.Instance, ct))
             .Where(static m => m is not null)
             .Select(static (m, _) => m!)
-            .Combine(postgresReferenced)
+            .Combine(postgresOnly)
             .Where(static pair => IsMine(pair.Left, pair.Right))
             .Select(static (pair, _) => pair.Left)
             .WithTrackingName("SqlMethods");
@@ -47,7 +49,7 @@ public sealed class SqlServerGenerator : IIncrementalGenerator
                 static (ctx, ct) => MethodReader.Read(ctx, isReader: true, SqlServerRules.Instance, ct))
             .Where(static m => m is not null)
             .Select(static (m, _) => m!)
-            .Combine(postgresReferenced)
+            .Combine(postgresOnly)
             .Where(static pair => IsMine(pair.Left, pair.Right))
             .Select(static (pair, _) => pair.Left)
             .WithTrackingName("SqlReaders");
@@ -104,8 +106,8 @@ public sealed class SqlServerGenerator : IIncrementalGenerator
         context.RegisterSourceOutput(readers, static (spc, method) => SqlEmitter.Emit(spc, method, BoundSql.Reader));
     }
 
-    private static bool IsMine(MethodModel method, bool postgresReferenced) =>
-        method.Session == SessionKind.SqlServer || method.Session == SessionKind.Neutral && !postgresReferenced;
+    private static bool IsMine(MethodModel method, bool postgresOnly) =>
+        method.Session == SessionKind.SqlServer || method.Session == SessionKind.Neutral && !postgresOnly;
 
     private static ColumnModel? ReadColumn(AttributeData attribute)
     {

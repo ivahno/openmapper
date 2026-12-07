@@ -39,14 +39,19 @@ internal static class GeneratorHarness
 
     public static GeneratorRun Run(params string[] sources) => Run(sources, withSqlServer: false);
 
-    public static GeneratorRun Run(string[] sources, bool withSqlServer, bool includeSqlServerGenerator = false, NullableContextOptions nullable = NullableContextOptions.Enable)
+    public static GeneratorRun Run(string[] sources, bool withSqlServer, bool includeSqlServerGenerator = false, bool includePostgresGenerator = true, NullableContextOptions nullable = NullableContextOptions.Enable)
     {
         var compilation = CSharpCompilation.Create(
             "Consumer",
             sources.Select((s, i) => CSharpSyntaxTree.ParseText(s, new CSharpParseOptions(LanguageVersion.Latest), path: $"Source{i}.cs")),
             withSqlServer ? _all.Value : _postgresOnly.Value,
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: nullable));
-        var generators = new List<ISourceGenerator> { new PostgresGenerator().AsSourceGenerator() };
+        var generators = new List<ISourceGenerator>();
+        if (includePostgresGenerator)
+        {
+            generators.Add(new PostgresGenerator().AsSourceGenerator());
+        }
+
         if (includeSqlServerGenerator)
         {
             generators.Add(new OpenAutoMapper.Sql.SqlServer.Generator.SqlServerGenerator().AsSourceGenerator());

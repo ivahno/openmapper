@@ -98,7 +98,50 @@ internal static class Names
         };
     }
 
-    public static bool IsReferenceType(string clrType) => clrType is "string" or "byte[]";
+    /// <summary>
+    /// The C# type for a PostgreSQL type (format_type's names: "integer", "character varying(20)", "timestamp with time
+    /// zone", "text[]"), without nullability; null when unsupported (enums, composites, ranges, geometry, ...).
+    /// </summary>
+    public static string? PostgresClrType(string storeType)
+    {
+        var name = storeType.Trim().ToLowerInvariant();
+        var open = name.IndexOf('(', StringComparison.Ordinal);
+        if (open >= 0)
+        {
+            var close = name.IndexOf(')', open);
+            name = string.Concat(name.AsSpan(0, open), close < 0 ? default : name.AsSpan(close + 1)).Trim();
+        }
+
+        if (name.EndsWith("[]", StringComparison.Ordinal))
+        {
+            var element = PostgresClrType(name.Substring(0, name.Length - 2));
+            return element is null or "byte[]" ? null : element + "[]";
+        }
+
+        return name switch
+        {
+            "boolean" => "bool",
+            "smallint" => "short",
+            "integer" => "int",
+            "bigint" => "long",
+            "numeric" => "decimal",
+            "real" => "float",
+            "double precision" => "double",
+            "text" or "character varying" or "character" or "\"char\"" or "name" or "citext" or "json" or "jsonb" or "xml" => "string",
+            "uuid" => "global::System.Guid",
+            "bytea" => "byte[]",
+            "date" => "global::System.DateOnly",
+            "time without time zone" => "global::System.TimeOnly",
+            "timestamp without time zone" => "global::System.DateTime",
+            "timestamp with time zone" => "global::System.DateTimeOffset",
+            "interval" => "global::System.TimeSpan",
+            "xid" or "oid" => "uint",
+            "xid8" => "ulong",
+            _ => null,
+        };
+    }
+
+    public static bool IsReferenceType(string clrType) => clrType is "string" or "byte[]" || clrType.EndsWith("[]", StringComparison.Ordinal);
 
     public static string BaseName(string storeType)
     {

@@ -23,10 +23,12 @@ internal static class PostgresEmitter
 
         if (ambiguous)
         {
+            // The SQL Server generator writes it (ADR 0003 D5); this one only says so.
             context.ReportDiagnostic(Diagnostic.Create(SqlDiagnostics.AmbiguousProvider, method.Location.ToLocation(), method.QueryName));
+            return;
         }
 
-        if (method.ShapeErrors.Count > 0 || ambiguous)
+        if (method.ShapeErrors.Count > 0)
         {
             // ADR 0001 D5: always a body, so the build shows the OMSQL error and not CS8795 as well. It throws.
             if (method.CanStub)
@@ -315,13 +317,13 @@ internal static class PostgresEmitter
                     continue;
                 }
 
-                if (columns.Contains(column.Name, StringComparer.OrdinalIgnoreCase))
+                if (columns.Any(c => SameName(c, column.Name)))
                 {
                     report(SqlDiagnostics.DuplicateResultColumn, new[] { method.QueryName, column.Name });
                     continue;
                 }
 
-                var member = bindable.FirstOrDefault(m => string.Equals(m.Name, column.Name, StringComparison.OrdinalIgnoreCase));
+                var member = bindable.FirstOrDefault(m => SameName(m.Name, column.Name));
                 if (member is null)
                 {
                     report(SqlDiagnostics.ColumnWithoutMember, new[] { method.QueryName, column.Name, element.TypeName });
@@ -336,7 +338,7 @@ internal static class PostgresEmitter
 
             foreach (var member in bindable)
             {
-                if (!described.Columns.Any(c => string.Equals(c.Name, member.Name, StringComparison.OrdinalIgnoreCase)))
+                if (!described.Columns.Any(c => SameName(c.Name, member.Name)))
                 {
                     report(SqlDiagnostics.MemberWithoutColumn, new[] { method.QueryName, member.Name, element.TypeName });
                 }
@@ -391,6 +393,14 @@ internal static class PostgresEmitter
         var initializers = bindings.Select(b => $"{b.Member.Name} = {ReadMember(b.Member, b.Ordinal, b.Type, b.Nullable)}");
         return $"static {lambdaParams} => new {element.TypeName} {{ {string.Join(", ", initializers)} }}";
     }
+
+    /// <summary>
+    /// A column meets a member when their names are equal ignoring case, or ignoring case and underscores
+    /// (snake_case item_id meets ItemId), as SqlShape.ResolveOrdinals does when it runs.
+    /// </summary>
+    internal static bool SameName(string column, string member) =>
+        string.Equals(column, member, StringComparison.OrdinalIgnoreCase)
+        || string.Equals(column.Replace("_", ""), member.Replace("_", ""), StringComparison.OrdinalIgnoreCase);
 
     private static void CheckColumn(MethodModel method, DescribedColumn column, ClrKind kind, ClrKind elementKind, string typeName, bool memberNullable, bool nullableKnown, string memberName, Action<DiagnosticDescriptor, string[]> report)
     {

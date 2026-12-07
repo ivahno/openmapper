@@ -1,7 +1,6 @@
 using System.Text.Json;
 using OpenAutoMapper.Cli.Infrastructure;
 using OpenAutoMapper.Sql.Schema;
-using OpenAutoMapper.Sql.SqlServer;
 using OpenAutoMapper.Sql.Testing;
 
 namespace OpenAutoMapper.Cli.Commands;
@@ -20,7 +19,8 @@ internal sealed record VerifyTarget(
     IReadOnlyList<RegisteredQuery> Queries,
     IReadOnlyList<TableSource> Tables,
     IReadOnlyList<string> Duplicates,
-    IReadOnlyList<string> Notes);
+    IReadOnlyList<string> Notes,
+    IReadOnlyDictionary<string, string> DescriptionKeys);
 
 /// <summary>
 /// oam sql verify: reads what a built project asks of the database (the [SqlQuery] registries and the [SqlColumn]
@@ -29,7 +29,7 @@ internal sealed record VerifyTarget(
 /// </summary>
 internal static class VerifyCommand
 {
-    public static async Task<int> RunAsync(VerifyOptions options, Func<CancellationToken, Task<OpenedSession>> openSession, ProcessRunner run, TextWriter output, TextWriter error, CancellationToken cancellationToken)
+    public static async Task<int> RunAsync(VerifyOptions options, Func<SqlProvider?, CancellationToken, Task<OpenedSession>> openSession, ProcessRunner run, TextWriter output, TextWriter error, CancellationToken cancellationToken)
     {
         var build = await AssemblyPathAsync(options, run, cancellationToken).ConfigureAwait(false);
         var target = Collect(build);
@@ -44,9 +44,20 @@ internal static class VerifyCommand
             return 2;
         }
 
-        if (target.Tables.Count == 0)
+        var provider = Providers.Of(target.Queries);
+        if (target.Tables.Count == 0 && provider != SqlProvider.Postgres)
         {
             error.WriteLine("warning: no table metadata ([assembly: SqlColumn] with [SqlMetadata]) was found, so the table check doesn't run; it is what covers parameter types and OUTPUT table variables.");
+        }
+
+        // PostgreSQL: a query without a current description was not checked at build time (OMSQL021).
+        var undescribed = target.Queries
+            .Where(q => q.Provider == "postgres" && (!target.DescriptionKeys.TryGetValue(q.Name, out var key) || key != q.DescriptionKey))
+            .Select(q => q.Name)
+            .ToList();
+        if (undescribed.Count > 0)
+        {
+            error.WriteLine($"note: {undescribed.Count} quer{(undescribed.Count == 1 ? "y was" : "ies were")} not checked at build time (no current description; run oam sql prepare): {string.Join(", ", undescribed)}");
         }
 
         var sources = target.Tables.Select(t => t.Assembly).Distinct(StringComparer.Ordinal).ToList();
@@ -56,8 +67,13 @@ internal static class VerifyCommand
             output.WriteLine("error: " + duplicate);
         }
 
-        await using var session = await openSession(cancellationToken).ConfigureAwait(false);
-        var verifier = new SchemaVerifier(new SqlServerSchemaDescriber(session.Session), new SchemaVerifierOptions { RunUndescribableOnFixture = options.Fixture });
+        await using var session = await openSession(provider, cancellationToken).ConfigureAwait(false);
+        if (provider is { } expected && session.Provider != expected)
+        {
+            throw new CliException($"The project's queries are {Providers.Name(expected)} queries, but the connection is {Providers.Name(session.Provider)}.");
+        }
+
+        var verifier = new SchemaVerifier(session.Describer(), new SchemaVerifierOptions { RunUndescribableOnFixture = options.Fixture });
         var reports = new List<CheckReport>();
         foreach (var table in target.Tables)
         {
@@ -175,6 +191,7 @@ internal static class VerifyCommand
 
         var primary = SqlAssemblyMetadata.ReadFile(build.Path);
         var queries = new List<RegisteredQuery>(primary.Queries);
+        var descriptionKeys = new Dictionary<string, string>(primary.DescriptionKeys, StringComparer.Ordinal);
         var tables = primary.Tables.Select(t => new TableSource(t, Path.GetFileName(build.Path))).ToList();
         foreach (var candidate in candidates
             .Where(f => !string.Equals(Path.GetFullPath(f), Path.GetFullPath(build.Path), StringComparison.OrdinalIgnoreCase))
@@ -185,6 +202,11 @@ internal static class VerifyCommand
             {
                 var info = SqlAssemblyMetadata.ReadFile(candidate);
                 queries.AddRange(info.Queries);
+                foreach (var (name, key) in info.DescriptionKeys)
+                {
+                    descriptionKeys.TryAdd(name, key);
+                }
+
                 if (info.HasMetadataMarker)
                 {
                     tables.AddRange(info.Tables.Select(t => new TableSource(t, Path.GetFileName(candidate))));
@@ -208,6 +230,6 @@ internal static class VerifyCommand
             .Where(g => g.Count() > 1)
             .Select(g => $"{g.Key} is declared {g.Count()} times ({string.Join(", ", g.Select(c => c.Assembly))}); keep it in one metadata file.")
             .ToList();
-        return new VerifyTarget(build.Path, queries.OrderBy(q => q.Name, StringComparer.Ordinal).ToList(), tables, duplicates, notes);
+        return new VerifyTarget(build.Path, queries.OrderBy(q => q.Name, StringComparer.Ordinal).ToList(), tables, duplicates, notes, descriptionKeys);
     }
 }

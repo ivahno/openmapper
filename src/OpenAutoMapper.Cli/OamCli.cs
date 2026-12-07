@@ -1,8 +1,11 @@
 using System.CommandLine;
 using System.Diagnostics;
 using Microsoft.Data.SqlClient;
+using Npgsql;
 using OpenAutoMapper.Cli.Commands;
 using OpenAutoMapper.Cli.Infrastructure;
+using OpenAutoMapper.Sql;
+using OpenAutoMapper.Sql.Postgres;
 using OpenAutoMapper.Sql.SqlServer;
 
 namespace OpenAutoMapper.Cli;
@@ -21,14 +24,6 @@ internal static class Program
     }
 }
 
-/// <summary>A session the command uses, and what to dispose afterwards (nothing when a test lends its own).</summary>
-internal sealed class OpenedSession(SqlServerSession session, IAsyncDisposable? owner) : IAsyncDisposable
-{
-    public SqlServerSession Session { get; } = session;
-
-    public ValueTask DisposeAsync() => owner?.DisposeAsync() ?? ValueTask.CompletedTask;
-}
-
 /// <summary>The outside world, replaceable in tests.</summary>
 internal sealed class CliServices
 {
@@ -36,15 +31,31 @@ internal sealed class CliServices
 
     public string? UserSecretsRoot { get; init; }
 
-    public Func<string, CancellationToken, Task<OpenedSession>> OpenSession { get; init; } = OpenAsync;
+    public Func<string, SqlProvider, CancellationToken, Task<OpenedSession>> OpenSession { get; init; } = OpenAsync;
 
     /// <summary>A session to use instead of a connection (tests: a transaction that is rolled back).</summary>
-    public SqlServerSession? Session { get; init; }
+    public ISqlSession? Session { get; init; }
 
     public ProcessRunner RunProcess { get; init; } = RunAsync;
 
-    private static async Task<OpenedSession> OpenAsync(string connectionString, CancellationToken cancellationToken)
+    private static async Task<OpenedSession> OpenAsync(string connectionString, SqlProvider provider, CancellationToken cancellationToken)
     {
+        if (provider == SqlProvider.Postgres)
+        {
+            var postgres = new NpgsqlConnection(connectionString);
+            try
+            {
+                await postgres.OpenAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch
+            {
+                await postgres.DisposeAsync().ConfigureAwait(false);
+                throw;
+            }
+
+            return new OpenedSession(new PostgresSession(postgres), postgres);
+        }
+
         var connection = new SqlConnection(connectionString);
         try
         {
@@ -134,6 +145,8 @@ internal static class OamCli
         var project = new Option<string>("--project") { Description = "Project whose appsettings and user secrets hold the connection string (with --connection-name); for verify, also the project to check." };
         var connectionName = new Option<string>("--connection-name") { Description = "Name under ConnectionStrings in the project's configuration." };
         var connection = new Option<string>("--connection") { Description = "The connection string itself (discouraged: it ends up in shell history)." };
+        var provider = new Option<string>("--provider") { Description = "sqlserver or postgres (default: from the project's queries, else from the connection string: Host= is PostgreSQL)." };
+        provider.AcceptOnlyFromAmong("sqlserver", "postgres");
 
         Option<string> Namespace() => new("--namespace") { Description = "Namespace of the written types.", DefaultValueFactory = _ => "Data" };
         Option<string> OutputDirectory() => new("--output") { Description = "Directory to write to (and, with --verify-types, to read).", DefaultValueFactory = _ => "." };
@@ -157,7 +170,7 @@ internal static class OamCli
         var (scaffoldNamespace, scaffoldOutput, scaffoldRecords, scaffoldNullable, scaffoldForce) = (Namespace(), OutputDirectory(), Records(), Nullable(), Force());
         var scaffold = new Command("scaffold", "Write C# table metadata ([assembly: SqlColumn]) and row types from the database.")
         {
-            connectionEnv, project, connectionName, connection, schema, table, view, procedure, scaffoldNamespace, scaffoldOutput, scaffoldRecords, scaffoldNullable, scaffoldForce, metadataOnly, metadataFile, verifyTypes,
+            connectionEnv, project, connectionName, connection, provider, schema, table, view, procedure, scaffoldNamespace, scaffoldOutput, scaffoldRecords, scaffoldNullable, scaffoldForce, metadataOnly, metadataFile, verifyTypes,
         };
         scaffold.SetAction(async (parse, cancellationToken) =>
         {
@@ -167,7 +180,9 @@ internal static class OamCli
                 parse.GetValue(scaffoldForce), parse.GetValue(metadataOnly), parse.GetValue(metadataFile)!, parse.GetValue(verifyTypes));
             ScaffoldCommand.Validate(options);
             await using var session = await OpenAsync(parse, cancellationToken).ConfigureAwait(false);
-            return await ScaffoldCommand.RunAsync(options, session.Session, output, error, cancellationToken).ConfigureAwait(false);
+            return session.Session is PostgresSession postgres
+                ? await PostgresScaffoldCommand.RunAsync(options, postgres, output, error, cancellationToken).ConfigureAwait(false)
+                : await ScaffoldCommand.RunAsync(options, session.SqlServer, output, error, cancellationToken).ConfigureAwait(false);
         });
 
         var templateProcedure = new Option<string>("--procedure") { Description = "The procedure, schema.name." };
@@ -188,7 +203,7 @@ internal static class OamCli
                 parse.GetValue(templateForce), parse.GetValue(runOnFixture));
             ProcTemplateCommand.Validate(options);
             await using var session = await OpenAsync(parse, cancellationToken).ConfigureAwait(false);
-            return await ProcTemplateCommand.RunAsync(options, session.Session, output, error, cancellationToken).ConfigureAwait(false);
+            return await ProcTemplateCommand.RunAsync(options, session.SqlServer, output, error, cancellationToken).ConfigureAwait(false);
         });
 
         var verifyFramework = new Option<string>("--framework") { Description = "Target framework to build and check, for multi-targeted projects (default: the first)." };
@@ -199,7 +214,7 @@ internal static class OamCli
         var allowInconclusive = new Option<bool>("--allow-inconclusive") { Description = "Exit 0 even when some queries could not be checked." };
         var verify = new Command("verify", "Check what a built project asks of the database: its registered queries and table metadata (read from the built assembly without loading it).")
         {
-            connectionEnv, project, connectionName, connection, verifyFramework, configuration, noBuild, assembly, fixture, allowInconclusive,
+            connectionEnv, project, connectionName, connection, provider, verifyFramework, configuration, noBuild, assembly, fixture, allowInconclusive,
         };
         verify.SetAction((parse, cancellationToken) =>
         {
@@ -210,6 +225,23 @@ internal static class OamCli
             return VerifyCommand.RunAsync(options, connect, services.RunProcess, output, error, cancellationToken);
         });
 
+        var check = new Option<bool>("--check") { Description = "Don't write: exit 1 when the descriptions file is missing a query, stale, or differs from what the database reports (CI)." };
+        var descriptionsFile = new Option<string>("--output") { Description = "The descriptions file (default: SqlDescriptions.cs in the project's directory)." };
+        var prepare = new Command("prepare", "PostgreSQL: describe every [Sql] query of a built project (PostgreSQL parses it, nothing runs) and write the descriptions the build checks the queries against.")
+        {
+            connectionEnv, project, connectionName, connection, verifyFramework, configuration, noBuild, assembly, check, descriptionsFile,
+        };
+        prepare.SetAction((parse, cancellationToken) =>
+        {
+            var options = new PrepareOptions(
+                new VerifyOptions(parse.GetValue(project), parse.GetValue(verifyFramework), parse.GetValue(configuration)!, parse.GetValue(noBuild), parse.GetValue(assembly), false, false),
+                parse.GetValue(check),
+                parse.GetValue(descriptionsFile));
+            PrepareCommand.Validate(options);
+            var connect = Connector(parse, projectIsTarget: true);
+            return PrepareCommand.RunAsync(options, ct => connect(SqlProvider.Postgres, ct), services.RunProcess, output, error, cancellationToken);
+        });
+
         var doctorProject = new Option<string>("--project") { Description = "The project to check (a .csproj or its directory).", DefaultValueFactory = _ => "." };
         var framework = new Option<string>("--framework") { Description = "Target framework to check, for multi-targeted projects (default: the first)." };
         var doctor = new Command("doctor", "Check a project's OpenAutoMapper wiring (builds it).") { doctorProject, framework };
@@ -218,17 +250,19 @@ internal static class OamCli
 
         return new RootCommand("oam: tools for OpenAutoMapper.Sql. Connection strings and passwords are never printed.")
         {
-            new Command("sql", "SQL Server scaffolding and checks.") { scaffold, procTemplate, verify },
+            new Command("sql", "Scaffolding and checks for SQL Server and PostgreSQL.") { scaffold, procTemplate, verify, prepare },
             doctor,
         };
 
-        Task<OpenedSession> OpenAsync(ParseResult parse, CancellationToken cancellationToken) => Connector(parse, projectIsTarget: false)(cancellationToken);
+        Task<OpenedSession> OpenAsync(ParseResult parse, CancellationToken cancellationToken) => Connector(parse, projectIsTarget: false)(null, cancellationToken);
 
-        Func<CancellationToken, Task<OpenedSession>> Connector(ParseResult parse, bool projectIsTarget)
+        // The provider: --provider, else what the caller knows (the project's queries), else the connection string's keys.
+        Func<SqlProvider?, CancellationToken, Task<OpenedSession>> Connector(ParseResult parse, bool projectIsTarget)
         {
+            var chosen = Providers.Parse(parse.GetValue(provider));
             if (services.Session is { } lent)
             {
-                return _ => Task.FromResult(new OpenedSession(lent, null));
+                return (_, _) => Task.FromResult(new OpenedSession(lent, null));
             }
 
             // For verify, --project is the project to check; it holds the connection only with --connection-name.
@@ -240,7 +274,7 @@ internal static class OamCli
                 error,
                 services.Environment,
                 services.UserSecretsRoot);
-            return cancellationToken => services.OpenSession(connectionString, cancellationToken);
+            return (known, cancellationToken) => services.OpenSession(connectionString, chosen ?? known ?? Providers.Detect(connectionString), cancellationToken);
         }
     }
 }

@@ -22,6 +22,7 @@ internal static class DoctorCommand
 {
     private const string MapperGenerator = "OpenAutoMapper.Generator.dll";
     private const string SqlGenerator = "OpenAutoMapper.Sql.SqlServer.Generator.dll";
+    private const string PostgresGenerator = "OpenAutoMapper.Sql.Postgres.Generator.dll";
 
     public static async Task<int> RunAsync(DoctorOptions options, ProcessRunner run, TextWriter output, TextWriter error, CancellationToken cancellationToken)
     {
@@ -81,6 +82,11 @@ internal static class DoctorCommand
             findings.Add(referencesOf(sql).Any(r => r.StartsWith("Microsoft.SqlServer.TransactSql.ScriptDom", StringComparison.Ordinal))
                 ? $"problem: {sql} is not the merged SQL generator: it loads ScriptDom from the analyzer folder, where another analyzer's copy of another version can win. Use the one in the OpenAutoMapper.Sql.SqlServer package."
                 : "ok: the SQL generator carries its own T-SQL parser (merged).");
+        }
+
+        if (Generator(findings, analyzers, packages, PostgresGenerator, "OpenAutoMapper.Sql.Postgres", "[Sql] method bodies") is not null && sql is not null)
+        {
+            findings.Add("note: both SQL Server and PostgreSQL are referenced: a [Sql] method must take SqlServerSession or PostgresSession (ISqlSession is ambiguous, OMSQL022).");
         }
 
         var versions = packages.Where(p => p.Key.StartsWith("OpenAutoMapper", StringComparison.Ordinal)).ToList();
