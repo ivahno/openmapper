@@ -152,6 +152,19 @@ public sealed class SchemaVerifierTests
         report.Warnings.Single().Message.Should().Contain("'Sku'");
     }
 
+    // A query without a description lists its members; the reader meets snake_case columns ignoring underscores,
+    // and so does verify.
+    [Fact]
+    public async Task Members_of_a_query_without_a_description_meet_snake_case_columns()
+    {
+        var undescribed = _rows with { Columns = [new RegisteredColumn("ItemId", "", "Int32"), new RegisteredColumn("AddedOn", "", "DateTime")] };
+
+        var report = await Verify(undescribed, [new DescribedColumn(0, "item_id", "int", false), new DescribedColumn(1, "added_on", "datetime2", false)]);
+
+        report.Outcome.Should().Be(QueryOutcome.Passed);
+        report.Findings.Should().BeEmpty();
+    }
+
     [Fact]
     public async Task No_permission_is_inconclusive()
     {

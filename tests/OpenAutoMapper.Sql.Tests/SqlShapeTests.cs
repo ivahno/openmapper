@@ -16,6 +16,38 @@ public sealed class SqlShapeTests
         ordinals.Should().Equal(1, 2, 0);
     }
 
+    [Theory]
+    [InlineData("item_id", "ItemId", true)]
+    [InlineData("ITEM_ID", "itemId", true)]
+    [InlineData("_item__id_", "ItemId", true)]
+    [InlineData("itemid", "ItemId", true)]
+    [InlineData("item_ids", "ItemId", false)]
+    [InlineData("item", "ItemId", false)]
+    [InlineData("", "_", true)]
+    public void Names_match_ignoring_case_and_underscores(string column, string member, bool match) =>
+        SqlShape.NamesMatch(column, member).Should().Be(match);
+
+    [Fact]
+    public void Snake_case_columns_meet_members_in_place_or_out_of_order()
+    {
+        using var inPlace = Reader("item_id", "sku");
+        using var reordered = Reader("sku", "added_on", "item_id");
+
+        SqlShape.ResolveOrdinals(inPlace, ["ItemId", "Sku"], "Items.Q").Should().Equal(0, 1);
+        SqlShape.ResolveOrdinals(reordered, ["ItemId", "AddedOn"], "Items.Q").Should().Equal(2, 1);
+    }
+
+    [Fact]
+    public void Out_of_place_a_column_of_the_same_name_wins_and_two_snake_case_matches_are_ambiguous()
+    {
+        using var both = Reader("sku", "item_id", "itemid");
+        using var ambiguous = Reader("sku", "item_id", "item__id");
+
+        SqlShape.ResolveOrdinals(both, ["ItemId"], "Items.Q").Should().Equal(2);
+        var resolve = () => SqlShape.ResolveOrdinals(ambiguous, ["ItemId"], "Items.Q");
+        resolve.Should().Throw<ShapeMismatchException>();
+    }
+
     [Fact]
     public void A_missing_column_names_the_query_and_the_column()
     {

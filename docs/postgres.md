@@ -111,7 +111,7 @@ oam sql prepare --project . --connection-env CI_PG --check   # exit 1 when a des
 [Schema checks](sql.md#schema-checks)); for the describer use `new PostgresSchemaDescriber(new PostgresSession(connection))`.
 
 Projects with `TreatWarningsAsErrors` turn OMSQL021 into an error, which is a reasonable gate in CI; `oam sql prepare`
-builds with warnings as warnings, so it can describe what doesn't build yet.
+builds with OMSQL021 kept a warning (every other warning stays an error), so it can describe what doesn't build yet.
 
 ## NULL
 
@@ -150,8 +150,11 @@ leave it in the SQL, where PostgreSQL reads `@` as its absolute-value operator.
 
 The generator reads placeholders, strings and comments exactly as Npgsql does, and sends a single statement with
 positional placeholders (`$1`), rewritten once at build time, so Npgsql doesn't rewrite it on every call. The few
-spellings Npgsql and PostgreSQL read differently (a `$` or a dollar-quote tag next to a non-Latin-1 letter, `e'` right
-after a digit or `_`) are an error (OMSQL001): a space fixes them.
+spellings Npgsql and PostgreSQL read differently (a `$` or a dollar-quote tag next to a character above U+00FF, `e'`
+right after a digit or `_`, a placeholder named `e` before a string) are an error (OMSQL001): a space fixes them. This
+assumes `standard_conforming_strings` is on, PostgreSQL's default since 9.1 (`oam sql prepare` refuses a database with
+it off). Two method parameters whose names differ only by case are an error (OMSQL002): placeholders match ignoring
+case.
 
 ## Writes and optimistic concurrency
 

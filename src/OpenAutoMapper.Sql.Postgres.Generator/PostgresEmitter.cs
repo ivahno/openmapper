@@ -11,7 +11,6 @@ namespace OpenAutoMapper.Sql.Postgres.Generator;
 
 internal static class PostgresEmitter
 {
-    private const string Execution = "global::OpenAutoMapper.Sql.SqlExecution";
     private const string Shape = "global::OpenAutoMapper.Sql.SqlShape";
     private const string DbType = "global::NpgsqlTypes.NpgsqlDbType";
 
@@ -149,6 +148,13 @@ internal static class PostgresEmitter
     /// </summary>
     private static string BindParameters(MethodModel method, List<PgSqlText.Statement> statements, Action<DiagnosticDescriptor, string[]> report, List<string> code, List<RegistryParameter> registry)
     {
+        // Npgsql matches a placeholder to a parameter ignoring case: two parameters that differ only by case can't both be.
+        var clash = method.Parameters.Items.GroupBy(p => p.Name, StringComparer.OrdinalIgnoreCase).FirstOrDefault(g => g.Count() > 1);
+        if (clash is not null)
+        {
+            report(SqlDiagnostics.InvalidMethod, new[] { method.QueryName, $"parameters {string.Join(" and ", clash.Select(p => p.Name))} differ only by case, and placeholders match parameters ignoring case: rename one" });
+        }
+
         // As Npgsql: @name and :name are placeholders when a parameter of that name (any case) exists; an @name
         // without one stays in the SQL, where PostgreSQL reads '@' as an operator, so it's reported (a misspelling).
         var declared = new HashSet<string>(method.Parameters.Items.Select(p => p.Name), StringComparer.OrdinalIgnoreCase);
@@ -354,13 +360,13 @@ internal static class PostgresEmitter
                     continue;
                 }
 
-                if (columns.Any(c => SameName(c, column.Name)))
+                if (columns.Any(c => SqlColumnNames.Match(c, column.Name)))
                 {
                     report(SqlDiagnostics.DuplicateResultColumn, new[] { method.QueryName, column.Name });
                     continue;
                 }
 
-                var member = bindable.FirstOrDefault(m => SameName(m.Name, column.Name));
+                var member = bindable.FirstOrDefault(m => SqlColumnNames.Match(m.Name, column.Name));
                 if (member is null)
                 {
                     report(SqlDiagnostics.ColumnWithoutMember, new[] { method.QueryName, column.Name, element.TypeName });
@@ -375,7 +381,7 @@ internal static class PostgresEmitter
 
             foreach (var member in bindable)
             {
-                if (!described.Columns.Any(c => SameName(c.Name, member.Name)))
+                if (!described.Columns.Any(c => SqlColumnNames.Match(c.Name, member.Name)))
                 {
                     report(SqlDiagnostics.MemberWithoutColumn, new[] { method.QueryName, member.Name, element.TypeName });
                 }
@@ -401,73 +407,12 @@ internal static class PostgresEmitter
         string Ordinal(int ordinal) => byName ? $"__o[{ordinal}]" : ordinal.ToString(CultureInfo.InvariantCulture);
         string ReadMember(MemberModel m, int ordinal, string? type, bool? columnNullable) =>
             Read(m.Kind, m.TypeName, Ordinal(ordinal), type, m.IsNullable ? NullRead.Null : columnNullable == false ? NullRead.Never : NullRead.Throw, query, m.Name);
-        var lambdaParams = byName ? "(__reader, __o)" : "__reader";
-
-        if (element.UseConstructor)
-        {
-            var omitIgnoredWithDefaults = members.Any(m => m.IsIgnored && m.HasDefaultValue);
-            var arguments = new List<string>(members.Length);
-            foreach (var m in members)
-            {
-                if (m.IsIgnored)
-                {
-                    if (!omitIgnoredWithDefaults)
-                    {
-                        arguments.Add("default!");
-                    }
-
-                    continue;
-                }
-
-                var bound = bindings.FirstOrDefault(b => b.Member.Equals(m));
-                var expr = bound.Member is null ? "default!" : ReadMember(m, bound.Ordinal, bound.Type, bound.Nullable);
-                arguments.Add(omitIgnoredWithDefaults ? $"{Identifier(m.Name)}: {expr}" : expr);
-            }
-
-            return $"static {lambdaParams} => new {element.TypeName}({string.Join(", ", arguments)})";
-        }
-
-        var initializers = bindings.Select(b => $"{b.Member.Name} = {ReadMember(b.Member, b.Ordinal, b.Type, b.Nullable)}");
-        return $"static {lambdaParams} => new {element.TypeName} {{ {string.Join(", ", initializers)} }}";
-    }
-
-    /// <summary>
-    /// A column meets a member when their names are equal ignoring case, or ignoring case and underscores
-    /// (snake_case item_id meets ItemId), as SqlShape.ResolveOrdinals does when it runs.
-    /// </summary>
-    internal static bool SameName(string column, string member)
-    {
-        int i = 0, j = 0;
-        while (true)
-        {
-            while (i < column.Length && column[i] == '_')
-            {
-                i++;
-            }
-
-            while (j < member.Length && member[j] == '_')
-            {
-                j++;
-            }
-
-            if (i == column.Length || j == member.Length)
-            {
-                return i == column.Length && j == member.Length;
-            }
-
-            if (char.ToUpperInvariant(column[i]) != char.ToUpperInvariant(member[j]))
-            {
-                return false;
-            }
-
-            i++;
-            j++;
-        }
+        return Construct(element, members, byName, bindings.Select(b => (b.Member, ReadMember(b.Member, b.Ordinal, b.Type, b.Nullable))).ToList());
     }
 
     private static void CheckColumn(MethodModel method, DescriptionColumn column, ClrKind kind, ClrKind elementKind, string typeName, bool memberNullable, bool nullableKnown, string memberName, Action<DiagnosticDescriptor, string[]> report)
     {
-        if (kind == ClrKind.Unsupported || !PgTypes.Fits(column.Type, kind, elementKind))
+        if (kind == ClrKind.Unsupported || !PgTypeNames.Fits(column.Type, kind.ToString(), elementKind.ToString()))
         {
             report(SqlDiagnostics.TypeMismatch, new[] { method.QueryName, column.Name, column.Type, memberName, typeName });
             return;
@@ -517,58 +462,8 @@ internal static class PostgresEmitter
 
     private static string Stub(MethodModel method) => EmitText.Stub(method, GeneratedCode);
 
-    private static string Render(MethodModel method, string sql, string commandSql, List<string> parameters, List<RegistryParameter> registryParameters, List<string> columns, List<RegistryColumn> registryColumns, string? reader, ReturnKind mode, string key)
-    {
-        var sb = new StringBuilder();
-        Header(sb, method);
-        if (!method.IsReader)
-        {
-            Registry(sb, method, sql, mode, registryParameters, registryColumns, $", Provider = \"postgres\", DescriptionKey = \"{key}\"");
-        }
-
-        sb.Append('\n');
-        var indent = Open(sb, method);
-        var columnsField = "__oam_columns_" + Sanitize(method.HintName);
-        if (columns.Count > 0)
-        {
-            Line(sb, $"{indent}private static readonly string[] {columnsField} = new string[] {{ {string.Join(", ", columns.Select(Literal))} }};");
-            sb.Append('\n');
-        }
-
-        Line(sb, $"{indent}{GeneratedCode}");
-        Line(sb, $"{indent}{method.Signature}");
-        Line(sb, $"{indent}{{");
-        var body = indent + "    ";
-        Line(sb, method.IsReader
-            ? $"{body}var __command = {Identifier(method.SessionParameter)};"
-            : parameters.Count > 0
-                ? $"{body}var __command = (global::Npgsql.NpgsqlCommand){Identifier(method.SessionParameter)}.CreateCommand({Literal(commandSql)});"
-                : $"{body}var __command = {Identifier(method.SessionParameter)}.CreateCommand({Literal(commandSql)});");
-        foreach (var line in parameters)
-        {
-            Line(sb, $"{body}{line}");
-        }
-
-        var ct = Identifier(method.CancellationParameter);
-        var name = Literal(method.QueryName);
-        var call = mode switch
-        {
-            ReturnKind.Execute => $"{Execution}.ExecuteAsync(__command, {ct})",
-            ReturnKind.RowCount => $"{Execution}.ExecuteNonQueryAsync(__command, {ct})",
-            ReturnKind.Scalar => $"{Execution}.QueryFirstOrDefaultAsync<{method.ElementType}>(__command, {reader}, {ct})",
-            ReturnKind.FirstOrDefault => columns.Count > 0
-                ? $"{Execution}.QueryFirstOrDefaultAsync<{method.ElementType}>(__command, {columnsField}, {name}, {reader}, {ct})"
-                : $"{Execution}.QueryFirstOrDefaultAsync<{method.ElementType}>(__command, {reader}, {ct})",
-            ReturnKind.List => columns.Count > 0
-                ? $"{Execution}.QueryListAsync<{method.ElementType}>(__command, {columnsField}, {name}, {reader}, {ct})"
-                : $"{Execution}.QueryListAsync<{method.ElementType}>(__command, {reader}, {ct})",
-            _ => "throw new global::System.NotSupportedException()",
-        };
-        Line(sb, $"{body}return {call};");
-        Line(sb, $"{indent}}}");
-        Close(sb, method, indent);
-        return sb.ToString();
-    }
+    private static string Render(MethodModel method, string sql, string commandSql, List<string> parameters, List<RegistryParameter> registryParameters, List<string> columns, List<RegistryColumn> registryColumns, string? reader, ReturnKind mode, string key) =>
+        RenderMethod(method, GeneratedCode, "global::Npgsql.NpgsqlCommand", sql, commandSql, "ExecuteNonQueryAsync", $", Provider = \"postgres\", DescriptionKey = \"{key}\"", parameters, registryParameters, columns, registryColumns, reader, mode);
 
     /// <summary>
     /// The key a description must carry to apply: a 64-bit FNV-1a hash of the SQL and of each parameter's name and the

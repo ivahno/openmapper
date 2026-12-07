@@ -16,9 +16,10 @@ public sealed class PostgresGenerator : IIncrementalGenerator
 {
     public void Initialize(IncrementalGeneratorInitializationContext context)
     {
-        // ADR 0003 D5: a method on ISqlSession is PostgreSQL's unless the SQL Server generator runs too (announced by its
-        // package's build property): then it is ambiguous, reported here (OMSQL022) with a throwing body, and the SQL
-        // Server generator stays out. A SqlServerSession method is never this generator's.
+        // ADR 0003 D5: a method on ISqlSession is PostgreSQL's unless the SQL Server generator runs too (the packages'
+        // targets set OamSqlServerGenerator from the compiler's analyzer list): then it is ambiguous, reported here
+        // (OMSQL022) with a throwing body, and the SQL Server generator stays out. MethodReader skips SqlServerSession
+        // methods.
         var sqlServerGenerator = context.AnalyzerConfigOptionsProvider
             .Select(static (options, _) => options.GlobalOptions.TryGetValue("build_property.OamSqlServerGenerator", out var value) && string.Equals(value, "true", System.StringComparison.OrdinalIgnoreCase))
             .WithTrackingName("PgSqlServerGenerator");
@@ -27,7 +28,7 @@ public sealed class PostgresGenerator : IIncrementalGenerator
                 SqlNames.SqlAttribute,
                 static (node, _) => node is MethodDeclarationSyntax,
                 static (ctx, ct) => MethodReader.Read(ctx, isReader: false, PostgresRules.Instance, ct))
-            .Where(static m => m is not null && m.Session != SessionKind.SqlServer)
+            .Where(static m => m is not null)
             .Select(static (m, _) => m!)
             .Combine(sqlServerGenerator)
             .Select(static (pair, _) => new RoutedMethod(pair.Left, pair.Left.Session == SessionKind.Neutral && pair.Right))
@@ -37,17 +38,20 @@ public sealed class PostgresGenerator : IIncrementalGenerator
                 SqlNames.SqlReaderAttribute,
                 static (node, _) => node is MethodDeclarationSyntax,
                 static (ctx, ct) => MethodReader.Read(ctx, isReader: true, PostgresRules.Instance, ct))
-            .Where(static m => m is not null && m.Session != SessionKind.SqlServer)
+            .Where(static m => m is not null)
             .Select(static (m, _) => m!)
             .Combine(sqlServerGenerator)
             .Select(static (pair, _) => new RoutedMethod(pair.Left, pair.Left.Session == SessionKind.Neutral && pair.Right))
             .WithTrackingName("PgReaders");
 
-        // The descriptions file is machine-written C#: read from syntax, so an edit elsewhere reuses each file's cached
-        // result instead of binding every assembly attribute again (ForAttributeWithMetadataName would, per compilation).
+        // The descriptions file is machine-written C#: read from syntax, without binding. A syntax provider's transform
+        // runs on every compilation, so it only hands the node on (the same instance while its file is unchanged) and
+        // the reading is a Select, which runs again only for a changed node.
         var descriptions = context.SyntaxProvider.CreateSyntaxProvider(
                 static (node, _) => node is AttributeListSyntax { Target.Identifier.ValueText: "assembly" } list && list.Attributes.Any(IsSqlDescribed),
-                static (ctx, _) => EquatableArray<DescriptionModel>.From(((AttributeListSyntax)ctx.Node).Attributes.Where(IsSqlDescribed).Select(ReadDescription).Where(d => d is not null).Select(d => d!)))
+                static (ctx, _) => (AttributeListSyntax)ctx.Node)
+            .Select(static (list, _) => EquatableArray<DescriptionModel>.From(list.Attributes.Where(IsSqlDescribed).Select(ReadDescription).Where(d => d is not null).Select(d => d!)))
+            .WithTrackingName("PgDescriptionLists")
             .Collect()
             .Select(static (lists, _) => new DescriptionIndex(EquatableArray<DescriptionModel>.From(lists.SelectMany(l => l.Items))))
             .WithTrackingName("PgDescriptions");

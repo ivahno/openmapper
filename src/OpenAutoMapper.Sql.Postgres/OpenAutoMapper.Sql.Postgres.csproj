@@ -22,6 +22,7 @@
   <ItemGroup>
     <!-- The describer reads SQL as the generator does (statements, outer joins). -->
     <Compile Include="../OpenAutoMapper.Sql.Postgres.Generator/PgSqlText.cs" Link="PgSqlText.cs" />
+    <Compile Include="../OpenAutoMapper.Sql.Postgres.Generator/PgTypeNames.cs" Link="PgTypeNames.cs" />
   </ItemGroup>
 
   <!-- Ship the generator in this package (as OpenAutoMapper.Sql.SqlServer does): staged into obj/ during the build,
@@ -42,8 +43,8 @@
 
   <ItemGroup>
     <None Include="THIRD-PARTY-NOTICES.md" Pack="true" PackagePath="" />
-    <!-- A clear build error instead of silently generating nothing on a compiler too old to load the generator. -->
-    <!-- The compiler check, which SQL generators run (ADR 0003 D5), and the OMSQL021 exemption of oam sql prepare. -->
+    <!-- Which SQL generators run (ADR 0003 D5), the OMSQL021 exemption of oam sql prepare, and a clear build error on a
+         compiler too old to load the generator. -->
     <None Include="$(MSBuildThisFileDirectory)../../eng/packaging/sql-provider.targets" Pack="true" PackagePath="buildTransitive/OpenAutoMapper.Sql.Postgres.targets" Visible="false" />
     <None Include="$(MSBuildThisFileDirectory)../../eng/packaging/compiler-check.targets" Pack="true" PackagePath="buildTransitive/compiler-check.targets" Visible="false" />
     <None Include="$(_StagedPgGeneratorPath)"

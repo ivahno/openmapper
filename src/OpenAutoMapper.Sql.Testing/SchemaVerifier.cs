@@ -218,7 +218,7 @@ public sealed class SchemaVerifier
             // A list of scalars from a procedure has no column name: it reads the first column.
             var actual = expected.Name.Length == 0
                 ? columns[0]
-                : columns.FirstOrDefault(c => string.Equals(c.Name, expected.Name, StringComparison.OrdinalIgnoreCase));
+                : Find(columns, expected.Name);
             if (actual is null)
             {
                 findings.Add(Error($"Column '{expected.Name}' is not in the result; the database returns {Names(columns)}."));
@@ -269,6 +269,20 @@ public sealed class SchemaVerifier
                     : Error($"Parameter '{parameter.Name}' is sent as {parameter.StoreType}, but the database expects {actual.StoreType}: one is converted to the other (a key is scanned instead of sought, or characters are lost). Regenerate the table metadata, or set the type with [SqlParam]."));
             }
         }
+    }
+
+    // As the reader resolves it when it runs: the column of that name (ignoring case), else the single column that
+    // matches ignoring underscores (SqlShape.NamesMatch: a member ItemId of a query without a description meets item_id).
+    private static DescribedColumn? Find(IReadOnlyList<DescribedColumn> columns, string name)
+    {
+        var exact = columns.FirstOrDefault(c => string.Equals(c.Name, name, StringComparison.OrdinalIgnoreCase));
+        if (exact is not null)
+        {
+            return exact;
+        }
+
+        var matching = columns.Where(c => SqlShape.NamesMatch(c.Name, name)).Take(2).ToList();
+        return matching.Count == 1 ? matching[0] : null;
     }
 
     private static string Names(IEnumerable<DescribedColumn> columns) => string.Join(", ", columns.Select(c => c.Name.Length == 0 ? "(no name)" : c.Name));

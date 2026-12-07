@@ -420,6 +420,22 @@ for tfm in $(frameworks "$FRAMEWORKS"); do
 done
 echo "    OK: the PostgreSQL generator once, generated code compiles warning-free and runs on $FRAMEWORKS"
 
+# oam builds with OamSqlPrepare=true (OMSQL021 a warning); the ordinary build after it must not reuse that output.
+echo "==> PostgreSQL: oam's OMSQL021 exemption ends with its build"
+STRICT="$WORK/pg-strict"
+tfm="${FRAMEWORKS%%;*}"
+cp -R "$PG" "$STRICT" && rm -rf "$STRICT/bin" "$STRICT/obj"
+sed -i.bak 's/;OMSQL021</</' "$STRICT/pg-consumer.csproj"
+if (cd "$STRICT" && dotnet build -c "$CONFIG" -f "$tfm") >"$WORK/pg-strict-1.log" 2>&1; then
+  fail "an undescribed query built under warnings-as-errors; expected OMSQL021 as an error" "$WORK/pg-strict-1.log"
+fi
+(cd "$STRICT" && dotnet build -c "$CONFIG" -f "$tfm" -p:OamSqlPrepare=true) >"$WORK/pg-strict-2.log" 2>&1 \
+  || fail "with OamSqlPrepare=true, OMSQL021 should stay a warning" "$WORK/pg-strict-2.log"
+if (cd "$STRICT" && dotnet build -c "$CONFIG" -f "$tfm") >"$WORK/pg-strict-3.log" 2>&1; then
+  fail "the ordinary build after an OamSqlPrepare build let OMSQL021 through (it reused that build's output)" "$WORK/pg-strict-3.log"
+fi
+echo "    OK: OMSQL021 an error, a warning with OamSqlPrepare=true, an error again in the next ordinary build"
+
 echo "==> Both SQL generators: a library on one provider, an app on the other"
 if (cd "$WORK/routing-both/App" && dotnet build -c "$CONFIG") >"$WORK/routing-both.log" 2>&1; then
   fail "an ISqlSession method with both generators built; expected OMSQL022" "$WORK/routing-both.log"

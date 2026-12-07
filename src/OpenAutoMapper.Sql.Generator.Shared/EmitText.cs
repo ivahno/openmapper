@@ -12,6 +12,8 @@ namespace OpenAutoMapper.Sql.Generators;
 /// </summary>
 internal static class EmitText
 {
+    public const string Execution = "global::OpenAutoMapper.Sql.SqlExecution";
+
     /// <summary>A registered parameter: its name as the provider writes it, its type, and the two flags.</summary>
     public readonly struct RegistryParameter
     {
@@ -159,4 +161,100 @@ internal static class EmitText
     public static string Identifier(string name) => SyntaxFacts.GetKeywordKind(name) != SyntaxKind.None ? "@" + name : name;
 
     public static string Sanitize(string value) => new string(value.Select(c => char.IsLetterOrDigit(c) ? c : '_').ToArray());
+
+    /// <summary>
+    /// A generated [Sql] method: header, registry entry (not for a [SqlReader]), the expected-columns field, and the body
+    /// that creates the command, binds the parameters and calls SqlExecution. A provider gives what differs as text: its
+    /// command type (for parameter code), the SQL the command sends, the SqlExecution call that returns a row count and
+    /// the registry entry's extra fields.
+    /// </summary>
+    public static string RenderMethod(MethodModel method, string generatedCode, string commandType, string sql, string commandSql, string rowCountCall, string registryExtra, List<string> parameters, IReadOnlyList<RegistryParameter> registryParameters, List<string> columns, IReadOnlyList<RegistryColumn> registryColumns, string? reader, ReturnKind mode)
+    {
+        var sb = new StringBuilder();
+        Header(sb, method);
+        if (!method.IsReader)
+        {
+            Registry(sb, method, sql, mode, registryParameters, registryColumns, registryExtra);
+        }
+
+        sb.Append('\n');
+        var indent = Open(sb, method);
+        var columnsField = "__oam_columns_" + Sanitize(method.HintName);
+        if (columns.Count > 0)
+        {
+            Line(sb, $"{indent}private static readonly string[] {columnsField} = new string[] {{ {string.Join(", ", columns.Select(Literal))} }};");
+            sb.Append('\n');
+        }
+
+        Line(sb, $"{indent}{generatedCode}");
+        Line(sb, $"{indent}{method.Signature}");
+        Line(sb, $"{indent}{{");
+        var body = indent + "    ";
+        Line(sb, method.IsReader
+            ? $"{body}var __command = {Identifier(method.SessionParameter)};"
+            : parameters.Count > 0
+                ? $"{body}var __command = ({commandType}){Identifier(method.SessionParameter)}.CreateCommand({Literal(commandSql)});"
+                : $"{body}var __command = {Identifier(method.SessionParameter)}.CreateCommand({Literal(commandSql)});");
+        foreach (var line in parameters)
+        {
+            Line(sb, $"{body}{line}");
+        }
+
+        var ct = Identifier(method.CancellationParameter);
+        var name = Literal(method.QueryName);
+        var hasColumns = columns.Count > 0;
+        var call = mode switch
+        {
+            ReturnKind.Execute => $"{Execution}.ExecuteAsync(__command, {ct})",
+            ReturnKind.Scalar => $"{Execution}.QueryFirstOrDefaultAsync<{method.ElementType}>(__command, {reader}, {ct})",
+            ReturnKind.RowCount => $"{Execution}.{rowCountCall}(__command, {ct})",
+            ReturnKind.FirstOrDefault => hasColumns
+                ? $"{Execution}.QueryFirstOrDefaultAsync<{method.ElementType}>(__command, {columnsField}, {name}, {reader}, {ct})"
+                : $"{Execution}.QueryFirstOrDefaultAsync<{method.ElementType}>(__command, {reader}, {ct})",
+            ReturnKind.List => hasColumns
+                ? $"{Execution}.QueryListAsync<{method.ElementType}>(__command, {columnsField}, {name}, {reader}, {ct})"
+                : $"{Execution}.QueryListAsync<{method.ElementType}>(__command, {reader}, {ct})",
+            _ => "throw new global::System.NotSupportedException()",
+        };
+        Line(sb, $"{body}return {call};");
+        Line(sb, $"{indent}}}");
+        Close(sb, method, indent);
+        return sb.ToString();
+    }
+
+    /// <summary>
+    /// The reader lambda that builds a row: a constructor call (members in declaration order, an unbound one default!,
+    /// ignored ones left to their defaults when they have them) or an object initializer, from each bound member's read
+    /// expression. <paramref name="byName"/>: the lambda also takes the ordinals resolved by name (__o).
+    /// </summary>
+    public static string Construct(ElementModel element, IReadOnlyList<MemberModel> members, bool byName, IReadOnlyList<(MemberModel Member, string Read)> bound)
+    {
+        var lambdaParams = byName ? "(__reader, __o)" : "__reader";
+        if (element.UseConstructor)
+        {
+            var omitIgnoredWithDefaults = members.Any(m => m.IsIgnored && m.HasDefaultValue);
+            var arguments = new List<string>(members.Count);
+            foreach (var m in members)
+            {
+                if (m.IsIgnored)
+                {
+                    if (!omitIgnoredWithDefaults)
+                    {
+                        arguments.Add("default!");
+                    }
+
+                    continue;
+                }
+
+                var read = bound.FirstOrDefault(b => b.Member.Equals(m)).Read;
+                var expr = read ?? "default!";
+                arguments.Add(omitIgnoredWithDefaults ? $"{Identifier(m.Name)}: {expr}" : expr);
+            }
+
+            return $"static {lambdaParams} => new {element.TypeName}({string.Join(", ", arguments)})";
+        }
+
+        var initializers = bound.Select(b => $"{b.Member.Name} = {b.Read}");
+        return $"static {lambdaParams} => new {element.TypeName} {{ {string.Join(", ", initializers)} }}";
+    }
 }

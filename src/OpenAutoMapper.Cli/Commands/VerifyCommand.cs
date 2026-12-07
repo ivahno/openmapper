@@ -52,7 +52,7 @@ internal static class VerifyCommand
 
         // PostgreSQL: a query without a current description was not checked at build time (OMSQL021).
         var undescribed = target.Queries
-            .Where(q => q.Provider == "postgres" && (!target.DescriptionKeys.TryGetValue(q.Name, out var key) || key != q.DescriptionKey))
+            .Where(q => Providers.IsPostgres(q) && (!target.DescriptionKeys.TryGetValue(q.Name, out var key) || key != q.DescriptionKey))
             .Select(q => q.Name)
             .ToList();
         if (undescribed.Count > 0)

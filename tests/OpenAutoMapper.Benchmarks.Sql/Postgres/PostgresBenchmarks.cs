@@ -51,6 +51,9 @@ public class PostgresBenchmarks
     // A different row each call, the same sequence for every contender.
     private long NextId() => _id = (_id % 9_990) + 1;
 
+    // Every page call skips the same rows: a moving offset made each call's cost depend on where the shared counter was.
+    private const int PageOffset = 4_000;
+
     // ---- by key
 
     [Benchmark(Baseline = true), BenchmarkCategory("ById")]
@@ -104,7 +107,7 @@ public class PostgresBenchmarks
     {
         await using var connection = await _dataSource.OpenConnectionAsync();
         await using var command = new NpgsqlCommand($"select {ItemColumns} from bench.item order by item_id limit 100 offset @offset", connection);
-        command.Parameters.Add(new NpgsqlParameter<int>("offset", NpgsqlDbType.Integer) { TypedValue = (int)(NextId() % 9_000) });
+        command.Parameters.Add(new NpgsqlParameter<int>("offset", NpgsqlDbType.Integer) { TypedValue = PageOffset });
         await using var reader = await command.ExecuteReaderAsync();
         var rows = new List<ItemRow>();
         while (await reader.ReadAsync())
@@ -119,14 +122,14 @@ public class PostgresBenchmarks
     public async Task<IReadOnlyList<ItemRow>> Page_OpenAutoMapper()
     {
         await using var connection = await _dataSource.OpenConnectionAsync();
-        return await new PostgresSession(connection).PageAsync((int)(NextId() % 9_000), default);
+        return await new PostgresSession(connection).PageAsync(PageOffset, default);
     }
 
     [Benchmark, BenchmarkCategory("Page100")]
     public async Task<List<ItemEntity>> Page_EfCore()
     {
         await using var context = _contexts.CreateDbContext();
-        var offset = (int)(NextId() % 9_000);
+        var offset = PageOffset; // a variable, so EF Core sends a parameter as the others do (a constant would be inlined)
         return await context.Items.AsNoTracking().OrderBy(i => i.ItemId).Skip(offset).Take(100).ToListAsync();
     }
 
@@ -135,7 +138,7 @@ public class PostgresBenchmarks
     {
         await using var context = _contexts.CreateDbContext();
         var rows = new List<ItemEntity>();
-        await foreach (var item in _compiledPage(context, (int)(NextId() % 9_000)))
+        await foreach (var item in _compiledPage(context, PageOffset))
         {
             rows.Add(item);
         }
@@ -275,6 +278,9 @@ public class PostgresBenchmarks
         await using var transaction = await context.Database.BeginTransactionAsync();
         var item = new ItemEntity { Sku = "NEW-" + NextId(), Name = "New item", Price = 9.99m, Quantity = 3, CreatedAt = DateTimeOffset.UnixEpoch, IsActive = true };
         context.Items.Add(item);
+        // Inside the caller's transaction EF Core would wrap SaveChanges in a savepoint (an extra round trip to release
+        // it) that the other contenders don't pay; a lone SaveChanges outside a transaction wouldn't have it either.
+        context.Database.AutoSavepointsEnabled = false;
         await context.SaveChangesAsync();
         await transaction.RollbackAsync();
         return item.ItemId;

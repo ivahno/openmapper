@@ -19,20 +19,13 @@ CONTAINER="oam-bench-$$"
 cleanup() { docker rm -f "$CONTAINER" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 
-PASSWORD="$(openssl rand -hex 16)"
-if [ -n "${GITHUB_ACTIONS:-}" ]; then echo "::add-mask::$PASSWORD"; fi
-echo "==> Starting PostgreSQL ($PG_IMAGE)"
-POSTGRES_PASSWORD="$PASSWORD" docker run -d --name "$CONTAINER" -e POSTGRES_PASSWORD -p 127.0.0.1::5432 "$PG_IMAGE" >/dev/null
-for _ in $(seq 1 60); do
-  if docker exec "$CONTAINER" pg_isready -U postgres >/dev/null 2>&1; then break; fi
-  sleep 1
-done
-PORT="$(docker port "$CONTAINER" 5432/tcp | head -1 | sed 's/.*://')"
-
+# shellcheck source=eng/pg-docker.sh
+. "$REPO_ROOT/eng/pg-docker.sh"
+pg_docker_start "$CONTAINER" "$PG_IMAGE"
 echo "==> Creating the benchmark rows"
-docker exec "$CONTAINER" psql -U postgres -qc "create database oambench" >/dev/null
-docker exec -i "$CONTAINER" psql -U postgres -d oambench -q -v ON_ERROR_STOP=1 < "$REPO_ROOT/tests/OpenAutoMapper.Benchmarks.Sql/Postgres/schema.sql"
-export OAM_BENCH_PG="Host=127.0.0.1;Port=$PORT;Username=postgres;Password=$PASSWORD;Database=oambench"
+pg_docker_database oambench "$REPO_ROOT/tests/OpenAutoMapper.Benchmarks.Sql/Postgres/schema.sql"
+OAM_BENCH_PG="$(pg_connection oambench)"
+export OAM_BENCH_PG
 
 echo "==> Running the benchmarks (reports in $ARTIFACTS)"
 # In process: BenchmarkDotNet's generated per-run project would inherit this repository's central package pins.

@@ -115,5 +115,7 @@ public sealed class PostgresCliTests
 
         PrepareCommand.Changes(before, after).Should().Equal("  changed: A.Changed", "  missing: A.New", "  no longer a query: A.Gone");
         PrepareCommand.Changes(after, after).Should().BeEmpty();
+        PrepareCommand.Changes(before, after, new HashSet<string> { "A.Gone" }).Should().NotContain(c => c.Contains("A.Gone"), "a query that failed to describe was reported as failed");
+        PrepareCommand.Changes(after.Replace("Commit this file", "commit it", StringComparison.OrdinalIgnoreCase), after).Should().BeEmpty("the header's wording isn't a description");
     }
 }

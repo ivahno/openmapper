@@ -251,6 +251,12 @@ internal static class PgSqlText
                 }
 
                 placeholders.Add(new Placeholder(sql[prefixAt], sql.Substring(nameStart, i - nameStart), prefixAt));
+                if (i - nameStart == 1 && sql[nameStart] is 'e' or 'E' && i < end && sql[i] == '\'')
+                {
+                    // :e'…' is a placeholder and a string to Npgsql, ':' and an escaped string to PostgreSQL.
+                    Ambiguous(prefixAt, "Npgsql reads a placeholder named e followed by a string here, PostgreSQL an escaped string");
+                }
+
                 Blank(prefixAt, i);
                 ch = sql[i - 1];
                 if (i >= end)
@@ -429,8 +435,9 @@ internal static class PgSqlText
                 goto DollarQuotedInFirstDelim;
             }
 
-            if (ch >= 0x100 && char.IsLetter(ch))
+            if (ch >= 0x100)
             {
+                // PostgreSQL takes any non-ASCII character into a tag, Npgsql none above U+00FF ($€a$ is a tag to one only).
                 Ambiguous(i, "a dollar-quote tag with a character above U+00FF: PostgreSQL reads a dollar-quoted string, Npgsql doesn't");
             }
 
@@ -454,7 +461,7 @@ internal static class PgSqlText
 
             if (!IsDollarTagIdentifier(ch))
             {
-                if (ch >= 0x100 && char.IsLetterOrDigit(ch))
+                if (ch >= 0x100)
                 {
                     Ambiguous(i - 1, "a dollar-quote tag with a character above U+00FF: PostgreSQL reads a dollar-quoted string, Npgsql doesn't");
                 }

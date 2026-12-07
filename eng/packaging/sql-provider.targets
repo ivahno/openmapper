@@ -2,7 +2,8 @@
   <!--
     Packed as buildTransitive/OpenAutoMapper.Sql.SqlServer.targets and buildTransitive/OpenAutoMapper.Sql.Postgres.targets
     (beside compiler-check.targets, which it imports); in this repository Directory.Build.targets imports it for every
-    project. Both packages carry the same file, so a project referencing both defines the same targets twice, harmlessly.
+    project. Both packages carry the same file, so a project referencing both defines the same targets twice, harmlessly;
+    compiler-check.targets, which each package carries too, is imported once.
   -->
   <Import Project="$(MSBuildThisFileDirectory)compiler-check.targets" Condition="'$(_OpenAutoMapperCompilerCheckImported)' != 'true'" />
   <PropertyGroup>
@@ -21,7 +22,9 @@
       <OamSqlPostgresGenerator Condition="'@(Analyzer->WithMetadataValue('Filename', 'OpenAutoMapper.Sql.Postgres.Generator'))' != ''">true</OamSqlPostgresGenerator>
     </PropertyGroup>
     <ItemGroup>
-      <CompilerVisibleProperty Include="OamSqlServerGenerator;OamSqlPostgresGenerator" Exclude="@(CompilerVisibleProperty)" />
+      <!-- OamSqlPrepare too: it changes the compiler's options file, so the next ordinary build compiles again instead
+           of keeping the output of a build that let OMSQL021 through. -->
+      <CompilerVisibleProperty Include="OamSqlServerGenerator;OamSqlPostgresGenerator;OamSqlPrepare" Exclude="@(CompilerVisibleProperty)" />
     </ItemGroup>
   </Target>
 

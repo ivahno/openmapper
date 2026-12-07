@@ -13,10 +13,22 @@ namespace OpenAutoMapper.Sql;
 public static class SqlShape
 {
     /// <summary>
-    /// Resolves the position of each expected column once per result set (names compared
-    /// case-insensitively, then also ignoring underscores, so a snake_case column item_id meets a member ItemId).
-    /// A missing or ambiguous column throws <see cref="ShapeMismatchException"/>; generated readers then read by
-    /// position, so a reordered result still maps correctly.
+    /// Whether a result column meets a member: their names are equal ignoring case and underscores, so a snake_case
+    /// column item_id meets a member ItemId. The rule the PostgreSQL generator, <see cref="ResolveOrdinals"/>,
+    /// <c>oam sql verify</c> and scaffolding share.
+    /// </summary>
+    public static bool NamesMatch(string column, string member)
+    {
+        ArgumentNullException.ThrowIfNull(column);
+        ArgumentNullException.ThrowIfNull(member);
+        return SqlColumnNames.Match(column, member);
+    }
+
+    /// <summary>
+    /// Resolves the position of each expected column once per result set, by <see cref="NamesMatch"/>: the column at
+    /// the expected position when it matches, otherwise the column of that name (ignoring case) or else the single
+    /// column that matches ignoring underscores. A missing or ambiguous column throws
+    /// <see cref="ShapeMismatchException"/>; generated readers then read by position, so a reordered result still maps.
     /// </summary>
     public static int[] ResolveOrdinals(DbDataReader reader, IReadOnlyList<string> expectedColumns, string query)
     {
@@ -37,8 +49,8 @@ public static class SqlShape
         {
             var expected = expectedColumns[i];
 
-            // Fast path: columns are already in the expected position (zero extra allocations, O(N)).
-            if (i < fieldCount && string.Equals(reader.GetName(i), expected, StringComparison.OrdinalIgnoreCase))
+            // Fast path: columns in the expected position, snake_case included (no allocation, O(N)).
+            if (i < fieldCount && SqlColumnNames.Match(reader.GetName(i), expected))
             {
                 ordinals[i] = i;
                 continue;
@@ -65,13 +77,13 @@ public static class SqlShape
         return ordinals;
     }
 
-    // The single field whose name equals expected once underscores are ignored (case-insensitive); not found when none or several.
+    // The single field whose name matches expected ignoring underscores; not found when none or several.
     private static bool TryWithoutUnderscores(DbDataReader reader, string expected, out int ordinal)
     {
         ordinal = -1;
         for (var field = 0; field < reader.FieldCount; field++)
         {
-            if (EqualsIgnoringUnderscores(reader.GetName(field), expected))
+            if (SqlColumnNames.Match(reader.GetName(field), expected))
             {
                 if (ordinal >= 0)
                 {
@@ -84,37 +96,6 @@ public static class SqlShape
         }
 
         return ordinal >= 0;
-    }
-
-    // Case-insensitive comparison that skips '_' on both sides, without allocating.
-    private static bool EqualsIgnoringUnderscores(string a, string b)
-    {
-        int i = 0, j = 0;
-        while (true)
-        {
-            while (i < a.Length && a[i] == '_')
-            {
-                i++;
-            }
-
-            while (j < b.Length && b[j] == '_')
-            {
-                j++;
-            }
-
-            if (i == a.Length || j == b.Length)
-            {
-                return i == a.Length && j == b.Length;
-            }
-
-            if (char.ToUpperInvariant(a[i]) != char.ToUpperInvariant(b[j]))
-            {
-                return false;
-            }
-
-            i++;
-            j++;
-        }
     }
 
     /// <summary>Throws <see cref="UnexpectedNullException"/>; typed so a generated reader can use it in an expression.</summary>

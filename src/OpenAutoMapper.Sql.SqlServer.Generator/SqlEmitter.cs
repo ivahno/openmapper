@@ -11,7 +11,6 @@ namespace OpenAutoMapper.Sql.SqlServer.Generator;
 
 internal static class SqlEmitter
 {
-    private const string Execution = "global::OpenAutoMapper.Sql.SqlExecution";
     private const string SqlParameter = "global::Microsoft.Data.SqlClient.SqlParameter";
     private const string SqlDbType = "global::System.Data.SqlDbType";
     private const string DbNull = "global::System.DBNull.Value";
@@ -339,34 +338,7 @@ internal static class SqlEmitter
         }
 
         string OrdinalExpr(int ordinal) => usesOrdinals ? $"__o[{ordinal}]" : ordinal.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        var lambdaParams = usesOrdinals ? "(__reader, __o)" : "__reader";
-
-        if (element.UseConstructor)
-        {
-            var omitIgnoredWithDefaults = members.Any(m => m.IsIgnored && m.HasDefaultValue);
-            var arguments = new List<string>(members.Length);
-            foreach (var m in members)
-            {
-                if (m.IsIgnored)
-                {
-                    if (!omitIgnoredWithDefaults)
-                    {
-                        arguments.Add("default!");
-                    }
-
-                    continue;
-                }
-
-                var bound = bindings.FirstOrDefault(b => b.Member.Equals(m));
-                var expr = bound.Member is null ? "default!" : Read(m.Kind, m.TypeName, m.IsNullable, OrdinalExpr(bound.Ordinal), bound.StoreType);
-                arguments.Add(omitIgnoredWithDefaults ? $"{Identifier(m.Name)}: {expr}" : expr);
-            }
-
-            return $"static {lambdaParams} => new {element.TypeName}({string.Join(", ", arguments)})";
-        }
-
-        var initializers = bindings.Select(b => $"{b.Member.Name} = {Read(b.Member.Kind, b.Member.TypeName, b.Member.IsNullable, OrdinalExpr(b.Ordinal), b.StoreType)}");
-        return $"static {lambdaParams} => new {element.TypeName} {{ {string.Join(", ", initializers)} }}";
+        return Construct(element, members, usesOrdinals, bindings.Select(b => (b.Member, Read(b.Member.Kind, b.Member.TypeName, b.Member.IsNullable, OrdinalExpr(b.Ordinal), b.StoreType))).ToList());
     }
 
     private static void CheckColumn(MethodModel method, ResultColumn column, ClrKind kind, string typeName, bool memberNullable, bool nullableKnown, string? enumUnderlying, string memberName, Action<DiagnosticDescriptor, string[]> report)
@@ -457,56 +429,7 @@ internal static class SqlEmitter
             return Stub(method, GeneratedCode);
         }
 
-        var sb = new StringBuilder();
-        Header(sb, method);
-        if (!method.IsReader)
-        {
-            Registry(sb, method, sql, mode, registryParameters, registryColumns);
-        }
-
-        sb.Append('\n');
-        var indent = Open(sb, method);
-        var columnsField = "__oam_columns_" + Sanitize(method.HintName);
-        if (columns.Count > 0)
-        {
-            Line(sb, $"{indent}private static readonly string[] {columnsField} = new string[] {{ {string.Join(", ", columns.Select(Literal))} }};");
-            sb.Append('\n');
-        }
-
-        Line(sb, $"{indent}{GeneratedCode}");
-        Line(sb, $"{indent}{method.Signature}");
-        Line(sb, $"{indent}{{");
-        var body = indent + "    ";
         var commandSql = mode == ReturnKind.RowCount ? sql + "\nSELECT @@ROWCOUNT;" : sql;
-        Line(sb, method.IsReader
-            ? $"{body}var __command = {Identifier(method.SessionParameter)};"
-            : parameters.Count > 0
-                ? $"{body}var __command = (global::Microsoft.Data.SqlClient.SqlCommand){Identifier(method.SessionParameter)}.CreateCommand({Literal(commandSql)});"
-                : $"{body}var __command = {Identifier(method.SessionParameter)}.CreateCommand({Literal(commandSql)});");
-        foreach (var line in parameters)
-        {
-            Line(sb, $"{body}{line}");
-        }
-
-        var ct = Identifier(method.CancellationParameter);
-        var name = Literal(method.QueryName);
-        var hasColumns = columns.Count > 0;
-        var call = mode switch
-        {
-            ReturnKind.Execute => $"{Execution}.ExecuteAsync(__command, {ct})",
-            ReturnKind.Scalar => $"{Execution}.QueryFirstOrDefaultAsync<{method.ElementType}>(__command, {reader}, {ct})",
-            ReturnKind.RowCount => $"{Execution}.ScalarAsync<int>(__command, {ct})",
-            ReturnKind.FirstOrDefault => hasColumns
-                ? $"{Execution}.QueryFirstOrDefaultAsync<{method.ElementType}>(__command, {columnsField}, {name}, {reader}, {ct})"
-                : $"{Execution}.QueryFirstOrDefaultAsync<{method.ElementType}>(__command, {reader}, {ct})",
-            ReturnKind.List => hasColumns
-                ? $"{Execution}.QueryListAsync<{method.ElementType}>(__command, {columnsField}, {name}, {reader}, {ct})"
-                : $"{Execution}.QueryListAsync<{method.ElementType}>(__command, {reader}, {ct})",
-            _ => "throw new global::System.NotSupportedException()",
-        };
-        Line(sb, $"{body}return {call};");
-        Line(sb, $"{indent}}}");
-        Close(sb, method, indent);
-        return sb.ToString();
+        return RenderMethod(method, GeneratedCode, "global::Microsoft.Data.SqlClient.SqlCommand", sql, commandSql, "ScalarAsync<int>", "", parameters, registryParameters, columns, registryColumns, reader, mode);
     }
 }

@@ -105,6 +105,22 @@ public sealed class GeneratorTests
         run.Ids().Should().BeEquivalentTo(["OMSQL003", "OMSQL004"], "@nmae is no parameter (PostgreSQL would read '@' as an operator), name is unused");
     }
 
+    // Found by the final security review: placeholders match parameters ignoring case, so of id and ID one value went
+    // to both (no diagnostic).
+    [Fact]
+    public void Parameters_that_differ_only_by_case_are_an_error()
+    {
+        var body = """
+                [Sql("select item_id from shop.item where item_id = @id")]
+                public static partial Task<long?> IdAsync(this ISqlSession session, long id, long ID, CancellationToken cancellationToken);
+            """;
+
+        var run = Run(Queries(body));
+
+        run.GeneratorDiagnostics.Should().Contain(d => d.Id == "OMSQL002" && d.GetMessage(System.Globalization.CultureInfo.InvariantCulture).Contains("differ only by case"));
+        run.GeneratedSources.Single(c => c.Contains("IdAsync")).Should().NotContain("__command.Parameters.Add", "an error gets a throwing body");
+    }
+
     [Fact]
     public void A_colon_placeholder_uses_the_parameter()
     {

@@ -13,13 +13,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `oam sql prepare` (`--check` for CI, `--force`); `oam sql scaffold`, `verify` and `doctor` work with PostgreSQL (`--provider`, or `Host=` in the connection string); `oam sql scaffold` writes PostgreSQL row types (`text[]` as `string[]`, `timestamptz` as `DateTimeOffset`, `xid` as `uint`).
 - Sample `OpenAutoMapper.Samples.Postgres`, published with Native AOT and run against PostgreSQL in CI; a PostgreSQL integration test lane.
 - Benchmarks of OpenAutoMapper.Sql against EF Core (AsNoTracking, compiled queries) and hand-written ADO.NET, speed and allocations (`tests/OpenAutoMapper.Benchmarks.Sql`, `eng/sql-benchmarks.sh`).
-- Core: `SqlDescribedAttribute`, the registry's `Provider` and `DescriptionKey`, `SqlShape.NullColumn`/`UnexpectedNullException`, `SqlExecution.ExecuteNonQueryAsync`, `DescribedColumn.NullabilityKnown`.
+- Core: `SqlDescribedAttribute`, the registry's `Provider` and `DescriptionKey`, `SqlShape.NullColumn`/`UnexpectedNullException`, `SqlShape.NamesMatch`, `SqlExecution.ExecuteNonQueryAsync`, `DescribedColumn.NullabilityKnown`.
 
 ### Changed
 
 - A `[Sql]` method belongs to the provider of its session type; with `ISqlSession` to the one SQL generator the project runs, and with both it is an error (OMSQL022). The packages' targets read which generators run from the compiler's analyzer list.
-- Results matched by name at runtime (`[SqlReader]`, procedures, undescribed PostgreSQL queries) also match a column to a member ignoring underscores when no name matches exactly: `item_id` reads into `ItemId`.
-- `oam sql verify` and `prepare` build with OMSQL021 kept a warning (`OamSqlPrepare`), not with warnings-as-errors off.
+- Results matched by name at runtime (`[SqlReader]`, procedures, undescribed PostgreSQL queries) also match a column to a member ignoring underscores (`item_id` reads into `ItemId`), in place without allocating, out of place when no name matches exactly; `oam sql verify` and the PostgreSQL generator use the same rule (`SqlShape.NamesMatch`).
+- `oam sql verify` and `prepare` build with OMSQL021 kept a warning (`OamSqlPrepare`), not with warnings-as-errors off; the next ordinary build compiles again rather than reuse that output.
+- `oam sql prepare` refuses a database with `standard_conforming_strings` off (the generator reads SQL as PostgreSQL does with it on), replaces the file in one move, and with `--check` names queries that failed to describe as failed (a header that only reads differently isn't a change).
 - The 1.1.0 analyzer rules are recorded as shipped. SQL Server's generated code is unchanged (byte-identical for the repository's projects).
 
 ### Fixed

@@ -72,6 +72,15 @@ public sealed class PgSqlTextTests
         scan.Ambiguities.Should().ContainSingle().Which.Should().Contain("escaped string");
     }
 
+    // Found by the final security review: PostgreSQL reads $€a$ … $€a$ as a string, so @id after it would be code to
+    // PostgreSQL but inside '…' to Npgsql (and stay unbound: the absolute value of a column instead of the parameter).
+    [Theory]
+    [InlineData("select $€a$ ' $€a$ as a, @id as b -- '\nfrom t where id = @id")]
+    [InlineData("select $a€$ x $a€$, @id")]
+    [InlineData("select a[1:e'\\'] from t where @id = 1")]
+    public void Spellings_only_PostgreSQL_reads_as_a_string_are_ambiguous(string sql) =>
+        PgSqlText.Scan(sql).Ambiguities.Should().NotBeEmpty();
+
     [Fact]
     public void Rewrites_to_positional_placeholders_as_Npgsql_numbers_them()
     {

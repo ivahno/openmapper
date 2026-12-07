@@ -13,7 +13,9 @@ internal sealed record GeneratorRun(
     ImmutableArray<Diagnostic> GeneratorDiagnostics,
     ImmutableArray<Diagnostic> CompilationErrors,
     string[] GeneratedSources,
-    Compilation Output);
+    Compilation Output,
+    Compilation Input,
+    GeneratorDriver Driver);
 
 internal static class GeneratorHarness
 {
@@ -58,7 +60,7 @@ internal static class GeneratorHarness
             generators.Add(new OpenAutoMapper.Sql.SqlServer.Generator.SqlServerGenerator().AsSourceGenerator());
         }
 
-        // What the packages' buildTransitive props say: which SQL generators run (ADR 0003 D5).
+        // What the packages' targets set from the compiler's analyzer list: which SQL generators run (ADR 0003 D5).
         var properties = new Dictionary<string, string>();
         if (includeSqlServerGenerator)
         {
@@ -77,7 +79,7 @@ internal static class GeneratorHarness
         driver = driver.RunGeneratorsAndUpdateCompilation(compilation, out var output, out var diagnostics);
         var errors = output.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).ToImmutableArray();
         var generated = driver.GetRunResult().GeneratedTrees.Select(t => t.ToString()).ToArray();
-        return new GeneratorRun(diagnostics, errors, generated, output);
+        return new GeneratorRun(diagnostics, errors, generated, output, compilation, driver);
     }
 
     public static IEnumerable<string> Ids(this GeneratorRun run) => run.GeneratorDiagnostics.Select(d => d.Id);

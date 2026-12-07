@@ -20,26 +20,26 @@ namespace OpenAutoMapper.Sql.Postgres.Generator.Tests;
 /// </summary>
 public sealed class NpgsqlParityTests(ITestOutputHelper output)
 {
-    private static readonly string[] Parameters = ["a", "b", "c.d", "é1"];
+    private static readonly string[] _parameters = ["a", "b", "c.d", "é1"];
 
-    private static readonly string[] Pieces =
+    private static readonly string[] _pieces =
     [
         "@a", "@b", "@A", ":a", ":b", "@c.d", "@c", "@é1", "@", "@@a", "::", ":", "a", "b", "x1", "1", "_", "é", "$1", "$",
         "$$", "$t$", "$T$", "$t", "'", "''", "\"", "E'", "e'", "U&'", "B'", "\\", "\\'", "--", "/*", "*/", "/", "*", "-",
         ";", "(", ")", " ", " ", "\n", "\r", "\t", "select ", "insert into t values (", "->>", "?", "[", "]", ",", "=",
     ];
 
-    private static readonly Type Parser = typeof(NpgsqlCommand).Assembly.GetType("Npgsql.SqlQueryParser", throwOnError: true)!;
+    private static readonly Type _parser = typeof(NpgsqlCommand).Assembly.GetType("Npgsql.SqlQueryParser", throwOnError: true)!;
 
-    private static readonly MethodInfo Parse = Parser.GetMethod(
+    private static readonly MethodInfo _parse = _parser.GetMethod(
         "ParseRawQuery", BindingFlags.Instance | BindingFlags.NonPublic, null, [typeof(NpgsqlCommand), typeof(bool), typeof(bool)], null)
         ?? throw new MissingMethodException("Npgsql.SqlQueryParser.ParseRawQuery(NpgsqlCommand, bool, bool)");
 
-    private static readonly PropertyInfo Batch = Property(typeof(NpgsqlCommand), "InternalBatchCommands");
+    private static readonly PropertyInfo _batch = Property(typeof(NpgsqlCommand), "InternalBatchCommands");
 
-    private static readonly PropertyInfo Final = Property(typeof(NpgsqlBatchCommand), "FinalCommandText");
+    private static readonly PropertyInfo _final = Property(typeof(NpgsqlBatchCommand), "FinalCommandText");
 
-    private static readonly PropertyInfo Positional = Property(typeof(NpgsqlBatchCommand), "PositionalParameters");
+    private static readonly PropertyInfo _positional = Property(typeof(NpgsqlBatchCommand), "PositionalParameters");
 
     [Fact]
     public void Placeholders_and_statements_match_Npgsql_on_random_text()
@@ -53,7 +53,7 @@ public sealed class NpgsqlParityTests(ITestOutputHelper output)
             var length = random.Next(1, 24);
             for (var k = 0; k < length; k++)
             {
-                text.Append(Pieces[random.Next(Pieces.Length)]);
+                text.Append(_pieces[random.Next(_pieces.Length)]);
             }
 
             var sql = text.ToString();
@@ -103,7 +103,7 @@ public sealed class NpgsqlParityTests(ITestOutputHelper output)
     // A statement as the generator would send it: rewritten to $n, with the names bound in order.
     private static string Rewrite(string sql, PgSqlText.Statement statement)
     {
-        var (text, order) = PgSqlText.ToPositional(sql, statement, Parameters);
+        var (text, order) = PgSqlText.ToPositional(sql, statement, _parameters);
         return Shape(text, order);
     }
 
@@ -111,17 +111,17 @@ public sealed class NpgsqlParityTests(ITestOutputHelper output)
     private static List<string> Npgsql(string sql)
     {
         using var command = new NpgsqlCommand(sql);
-        foreach (var name in Parameters)
+        foreach (var name in _parameters)
         {
             command.Parameters.Add(new NpgsqlParameter(name, 1));
         }
 
-        Parse.Invoke(Activator.CreateInstance(Parser, nonPublic: true), [command, true, false]);
+        _parse.Invoke(Activator.CreateInstance(_parser, nonPublic: true), [command, true, false]);
         var statements = new List<string>();
-        foreach (var statement in (IEnumerable<NpgsqlBatchCommand>)Batch.GetValue(command)!)
+        foreach (var statement in (IEnumerable<NpgsqlBatchCommand>)_batch.GetValue(command)!)
         {
-            var text = (string)Final.GetValue(statement)!;
-            var bound = ((IEnumerable<NpgsqlParameter>)Positional.GetValue(statement)!).Select(p => p.ParameterName).ToList();
+            var text = (string)_final.GetValue(statement)!;
+            var bound = ((IEnumerable<NpgsqlParameter>)_positional.GetValue(statement)!).Select(p => p.ParameterName).ToList();
             if (bound.Count == 0 && PgSqlText.Scan(text).Statements.Count == 0)
             {
                 continue;

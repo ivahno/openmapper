@@ -1,4 +1,5 @@
 using System.Text;
+using OpenAutoMapper.Sql;
 
 namespace OpenAutoMapper.Cli.Scaffold;
 
@@ -140,11 +141,11 @@ internal static class CSharpWriter
         return text.ToString();
     }
 
-    // Results map to members by name, ignoring case: only a name that differs by more than case needs an alias.
-    // PostgreSQL results also map snake_case columns to members ignoring underscores (item_id to ItemId).
-    private static bool NeedsAlias(CatalogColumn column, string member, WriterOptions options) =>
-        !string.Equals(member.TrimStart('@'), column.Name, StringComparison.OrdinalIgnoreCase)
-        && !(options.Postgres && string.Equals(member.TrimStart('@'), column.Name.Replace("_", "", StringComparison.Ordinal), StringComparison.OrdinalIgnoreCase));
+    // Results map to members by name, ignoring case: only a name that differs by more than case needs an alias. The
+    // PostgreSQL generator also ignores underscores (SqlShape.NamesMatch: item_id meets ItemId); SQL Server's doesn't.
+    private static bool NeedsAlias(CatalogColumn column, string member, WriterOptions options) => options.Postgres
+        ? !SqlShape.NamesMatch(column.Name, member.TrimStart('@'))
+        : !string.Equals(member.TrimStart('@'), column.Name, StringComparison.OrdinalIgnoreCase);
 
     private static string AliasNote(CatalogColumn column, string member, bool procedure) => procedure
         ? $"Column {Names.Quote(column.Name)} isn't a C# name, and a procedure's result can't be aliased: name the column {member.TrimStart('@')} in the procedure, or this member stays empty (results map to members by name)."

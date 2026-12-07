@@ -22,6 +22,7 @@
   <!-- Method reading, models and diagnostics shared with the SQL Server generator (ADR 0003 D7). -->
   <ItemGroup>
     <Compile Include="../OpenAutoMapper.Sql.Generator.Shared/*.cs" LinkBase="Shared" />
+    <Compile Include="../OpenAutoMapper.Sql/SqlColumnNames.cs" Link="Shared/SqlColumnNames.cs" />
   </ItemGroup>
 
   <ItemGroup>

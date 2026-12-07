@@ -304,7 +304,7 @@ CreateProjection<Product, ProductDto>()
 
 ## SQL diagnostics (OMSQL)
 
-Reported by the SQL Server generator in `OpenAutoMapper.Sql.SqlServer` on `[Sql]` methods. All are errors and point at the `[Sql]` attribute. A method with an error still gets a body (it throws `InvalidOperationException`), so the build shows the OMSQL error rather than a missing-implementation error (CS8795). The exceptions are declarations no body can be written for: a generic method, or one in a type that isn't `partial`.
+Reported by the SQL generators (`OpenAutoMapper.Sql.SqlServer`, `OpenAutoMapper.Sql.Postgres`) on `[Sql]` methods; some codes come from one of them only. All are errors except OMSQL021 (a warning), and point at the `[Sql]` attribute. A method with an error still gets a body (it throws `InvalidOperationException`), so the build shows the OMSQL error rather than a missing-implementation error (CS8795). The exceptions are declarations no body can be written for: a generic method, or one in a type that isn't `partial`.
 
 | Code | Meaning | Usual fix |
 |---|---|---|

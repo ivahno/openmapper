@@ -14,7 +14,7 @@ internal enum SqlProvider
 
 internal static class Providers
 {
-    /// <summary>"sqlserver" or "postgres" (--provider), or null.</summary>
+    /// <summary>"sqlserver" or "postgres" (--provider, and a registered query's Provider), or null.</summary>
     public static SqlProvider? Parse(string? value) =>
         value switch
         {
@@ -45,10 +45,12 @@ internal static class Providers
         return providers.Count switch
         {
             0 => null,
-            1 => providers[0] == "postgres" ? SqlProvider.Postgres : SqlProvider.SqlServer,
-            _ => throw new CliException("The assembly and its references register both SQL Server and PostgreSQL queries; check them one provider at a time with --provider."),
+            1 => Parse(providers[0]),
+            _ => throw new CliException("The assembly and its references register both SQL Server and PostgreSQL queries; verify the projects that declare them one at a time (--project), each against its own database."),
         };
     }
+
+    public static bool IsPostgres(RegisteredQuery query) => Parse(query.Provider) == SqlProvider.Postgres;
 
     public static string Name(SqlProvider provider) => provider == SqlProvider.Postgres ? "PostgreSQL" : "SQL Server";
 }

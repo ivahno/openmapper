@@ -67,7 +67,7 @@ separate `PREPARE`/`EXPLAIN EXECUTE` path. For 5.1% of columns that is not worth
 - **D4 — Parameters are written as Npgsql reads them** (`@name` and `:name`) and typed from their C# types
   (`NpgsqlParameter<T>`, no boxing); `[SqlParam("jsonb")]` sets a type C# can't express. Arrays (`T[]`, `List<T>`,
   `IReadOnlyList<T>`) replace table-valued parameters (`= any(@ids)`). Npgsql rewrites `@name` to `$n` on every
-  execution, which a review measured at about 1 KB per call (more with long SQL; auto-prepare doesn't avoid it), so the
+  execution, measured at 0.36 KB (12%) on a by-key lookup (more with long SQL; auto-prepare doesn't avoid it), so the
   generator rewrites a single statement once, at build time, and sends it positionally; several statements keep their
   names (Npgsql splits them). The scan that finds placeholders is a port of Npgsql's own (its lexical states and
   character classes), and SQL that Npgsql and PostgreSQL read differently (a `$` or a dollar-quote tag next to a
@@ -77,8 +77,9 @@ separate `PREPARE`/`EXPLAIN EXECUTE` path. For 5.1% of columns that is not worth
   `PostgresSession`). With `ISqlSession` it belongs to the one SQL generator the project runs; with both it is an
   error (OMSQL022, reported by the PostgreSQL generator with a throwing body) asking for the concrete session type.
   A generator can't see other generators, referenced assemblies don't tell (a provider's runtime can arrive
-  transitively without its generator), and package assets that flow don't either (NuGet keeps a package's analyzers
-  from a library's consumers by default, but not its `buildTransitive` files). So the packages' targets read the
+  transitively without its generator), and package assets that flow don't either (a packed library's dependencies
+  reach its consumers without their analyzers by default, but with their `buildTransitive` files; through a project
+  reference the analyzers reach the app too). So the packages' targets read the
   compiler's own analyzer list just before its options are written and set compiler-visible properties
   (`OamSqlServerGenerator`, `OamSqlPostgresGenerator`) from what is really there. `[SqlQuery]` records the provider.
 - **D6 — Package versions.** `OpenAutoMapper.Sql.Postgres` depends on Npgsql 9.0.4 on net8.0 (Microsoft.Extensions
@@ -105,7 +106,26 @@ Three independent reviews (security, performance, simplicity) of the first imple
   passed as the `IList<T>` it usually is.
 - Simplicity: the shared code had made `uint`/`ulong` scalars for SQL Server too (where they would have read 0): now
   PostgreSQL's only. Text both generators write the same way is one shared file; SQL Server's 42 generated files of the
-  integration tests and the sample are byte-identical to 1.1.0's. The type tables are tested against each other.
+  integration tests and the sample are byte-identical to 1.1.0's.
+
+A final round of the same three reviews, and a differential test that runs Npgsql's own parser (by reflection) over
+60,000 random inputs built from the characters where lexers disagree:
+
+- Security: the port read a statement's first character after `;` differently from Npgsql (which compares it with
+  itself), now exact; a dollar-quote tag with any character above U+00FF and a placeholder named `e` before a string
+  are OMSQL001; two parameters that differ only by case are OMSQL002 (placeholders match ignoring case);
+  `OamSqlPrepare` is a compiler-visible property, so the next ordinary build compiles again instead of keeping the
+  output that let OMSQL021 through (shown failing without it, and checked by the packaged smoke test); `oam sql prepare`
+  refuses `standard_conforming_strings=off` and replaces its file in one move. Every input the generator accepts now
+  splits, rewrites and binds exactly as Npgsql does.
+- Performance: the description step hands the syntax node on and reads it in a `Select`, so an unrelated edit re-reads
+  nothing (a syntax provider's transform runs on every compilation); incrementality tests check every step. Snake_case
+  columns in place match without building a lookup. The benchmarks page from a fixed offset and keep EF Core's
+  savepoint (an extra round trip the others don't pay) out of the insert.
+- Simplicity: one name rule (`SqlColumnNames`, linked into the PostgreSQL generator; `SqlShape.NamesMatch` for the
+  checks), which also fixed `oam sql verify` failing snake_case columns of undescribed queries; one PostgreSQL type
+  table (`PgTypeNames`, compiled into the generator and the runtime); the method and row rendering shared by both
+  emitters (SQL Server's output still byte-identical); one docker helper for the PostgreSQL scripts.
 
 ## Consequences
 

@@ -152,11 +152,11 @@ public sealed class PostgresSchemaDescriber : ISqlSchemaDescriber
         throw new NotSupportedException("PostgreSQL describes every statement without running it.");
 
     /// <inheritdoc />
-    public bool Fits(string storeType, string kind) => PostgresTypeRules.Fits(storeType, kind);
+    public bool Fits(string storeType, string kind) => PgTypeNames.Fits(storeType, kind);
 
     /// <inheritdoc />
     public bool SameType(string expected, string described) =>
-        string.Equals(PostgresTypeRules.Normalize(expected), PostgresTypeRules.Normalize(described), StringComparison.OrdinalIgnoreCase);
+        string.Equals(PgTypeNames.Normalize(expected), PgTypeNames.Normalize(described), StringComparison.OrdinalIgnoreCase);
 
     /// <inheritdoc />
     public bool ParameterTypesAgree(string given, string inferred) => SameType(given, inferred);
