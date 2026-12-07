@@ -4,6 +4,8 @@ using System.Linq;
 using System.Text;
 using Microsoft.CodeAnalysis;
 
+using OpenAutoMapper.Sql.Generators;
+
 namespace OpenAutoMapper.Sql.SqlServer.Generator;
 
 internal static class SqlEmitter

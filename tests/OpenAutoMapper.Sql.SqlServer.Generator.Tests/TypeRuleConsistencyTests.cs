@@ -2,6 +2,7 @@ using System;
 using System.Linq;
 using FluentAssertions;
 using Microsoft.Data.SqlClient;
+using OpenAutoMapper.Sql.Generators;
 using Xunit;
 
 namespace OpenAutoMapper.Sql.SqlServer.Generator.Tests;

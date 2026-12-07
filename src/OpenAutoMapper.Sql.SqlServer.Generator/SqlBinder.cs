@@ -5,6 +5,8 @@ using System.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.SqlServer.TransactSql.ScriptDom;
 
+using OpenAutoMapper.Sql.Generators;
+
 namespace OpenAutoMapper.Sql.SqlServer.Generator;
 
 internal enum ResultShape

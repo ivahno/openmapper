@@ -1,6 +1,8 @@
 using System;
 using System.Globalization;
 
+using OpenAutoMapper.Sql.Generators;
+
 namespace OpenAutoMapper.Sql.SqlServer.Generator;
 
 /// <summary>A SQL Server type name parsed at build time (mirrors SqlServerStoreType in the runtime).</summary>

@@ -1,7 +1,7 @@
 using System.Linq;
 using Microsoft.CodeAnalysis;
 
-namespace OpenAutoMapper.Sql.SqlServer.Generator;
+namespace OpenAutoMapper.Sql.Generators;
 
 internal static class SqlDiagnostics
 {
@@ -67,12 +67,19 @@ internal static class SqlDiagnostics
     public static readonly DiagnosticDescriptor UnknownStoreType = Error("OMSQL016", "Unknown store type",
         "'{1}' used by '{0}' is not a SQL Server type this generator supports");
 
+    public static readonly DiagnosticDescriptor NotDescribed = new("OMSQL021", "Query not described",
+        "The SQL of '{0}' {1}, so its result is mapped by name and checked when it runs; run 'oam sql prepare' to check it at build time",
+        Category, DiagnosticSeverity.Warning, isEnabledByDefault: true);
+
+    public static readonly DiagnosticDescriptor AmbiguousProvider = Error("OMSQL022", "Provider is ambiguous",
+        "'{0}' takes ISqlSession, and the project references both SQL Server and PostgreSQL; take SqlServerSession or PostgresSession instead");
+
     private static readonly System.Collections.Generic.Dictionary<string, DiagnosticDescriptor> _byId = new[]
     {
         ParseError, InvalidMethod, SqlParameterNotDeclared, MethodParameterUnused, ParameterTypeUnresolved, UnknownObject,
         AmbiguousColumn, SelectStar, UnaliasedExpression, ColumnWithoutMember, MemberWithoutColumn, TypeMismatch,
         NullableResultRequired, MultipleResultSets, UnsupportedParameterType, UnknownStoreType, ConflictingParameterTypes,
-        GeneratorFailure, DuplicateResultColumn, NonLiteralSql,
+        GeneratorFailure, DuplicateResultColumn, NonLiteralSql, NotDescribed, AmbiguousProvider,
     }.ToDictionary(d => d.Id);
 
     /// <summary>The descriptor of an id carried through the pipeline as text (equatable models).</summary>

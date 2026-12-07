@@ -22,6 +22,11 @@
     <PackageReference Include="ILRepack.Lib.MSBuild.Task" PrivateAssets="all" />
   </ItemGroup>
 
+  <!-- Method reading, models and diagnostics shared with the PostgreSQL generator (ADR 0003 D7). -->
+  <ItemGroup>
+    <Compile Include="../OpenAutoMapper.Sql.Generator.Shared/*.cs" LinkBase="Shared" />
+  </ItemGroup>
+
   <ItemGroup>
     <InternalsVisibleTo Include="OpenAutoMapper.Sql.SqlServer.Generator.Tests" />
   </ItemGroup>

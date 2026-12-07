@@ -1,0 +1,438 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
+
+namespace OpenAutoMapper.Sql.Generators;
+
+/// <summary>What differs between providers when a [Sql] method's signature is read.</summary>
+internal interface IProviderRules
+{
+    /// <summary>The provider's session type, as named in messages ("SqlServerSession").</summary>
+    string SessionTypeDisplay { get; }
+
+    /// <summary>The provider's command type, as named in messages ("SqlCommand").</summary>
+    string CommandTypeDisplay { get; }
+
+    /// <summary>
+    /// The kind of a collection parameter (a table-valued or array parameter) or, when <paramref name="result"/>, of a
+    /// collection member of a result type, and of its elements; null when the provider doesn't take it.
+    /// </summary>
+    (ClrKind Kind, ClrKind ElementKind)? CollectionKind(ITypeSymbol type, bool result);
+}
+
+/// <summary>The provider a [Sql] method's session type names (ADR 0003 D5).</summary>
+internal enum SessionKind
+{
+    Neutral,
+    SqlServer,
+    Postgres,
+}
+
+internal static class SqlNames
+{
+    public const string SqlAttribute = "OpenAutoMapper.Sql.SqlAttribute";
+    public const string SqlReaderAttribute = "OpenAutoMapper.Sql.SqlReaderAttribute";
+    public const string SqlParamAttribute = "OpenAutoMapper.Sql.SqlParamAttribute";
+    public const string SqlIgnoreAttribute = "OpenAutoMapper.Sql.SqlIgnoreAttribute";
+
+    public static readonly SymbolDisplayFormat TypeFormat = SymbolDisplayFormat.FullyQualifiedFormat
+        .AddMiscellaneousOptions(SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier);
+}
+
+/// <summary>Reads one [Sql] method into a <see cref="MethodModel"/>, validating its shape.</summary>
+internal static class MethodReader
+{
+    public static MethodModel? Read(GeneratorAttributeSyntaxContext ctx, bool isReader, IProviderRules rules, CancellationToken cancellationToken)
+    {
+        if (ctx.TargetSymbol is not IMethodSymbol method)
+        {
+            return null;
+        }
+
+        var location = LocationInfo.From(ctx.Attributes[0].ApplicationSyntaxReference?.GetSyntax(cancellationToken).GetLocation() ?? method.Locations.FirstOrDefault());
+        var errors = new List<DiagnosticInfo>();
+        var queryName = QueryName(method);
+        void Shape(string reason) => errors.Add(DiagnosticInfo.Create(SqlDiagnostics.InvalidMethod, location, queryName, reason));
+
+        var sql = ctx.Attributes[0].ConstructorArguments.FirstOrDefault().Value as string ?? "";
+
+        // Both attributes on one method: the [Sql] pipeline reports it; the reader pipeline stays out,
+        // or both would add a source with the same name and fail the whole generator.
+        var hasBoth = method.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == (isReader ? SqlNames.SqlAttribute : SqlNames.SqlReaderAttribute));
+        if (isReader && hasBoth)
+        {
+            return null;
+        }
+
+        if (hasBoth)
+        {
+            Shape("[Sql] and [SqlReader] can't be combined; use [Sql] for SQL written in code and [SqlReader] for SQL built at runtime");
+        }
+
+        // ADR 0001 D5: the SQL is a literal where it is declared (raw and verbatim literals count).
+        var sqlIsLiteral = isReader
+            || ctx.Attributes[0].ApplicationSyntaxReference?.GetSyntax(cancellationToken) is AttributeSyntax { ArgumentList.Arguments.Count: 1 } attribute
+                && attribute.ArgumentList.Arguments[0].Expression.IsKind(SyntaxKind.StringLiteralExpression);
+
+        if (!method.IsPartialDefinition || method.PartialImplementationPart is not null && !IsGenerated(method.PartialImplementationPart))
+        {
+            Shape("must be a partial method declaration without a body");
+        }
+
+        if (method.IsGenericMethod)
+        {
+            Shape("generic methods are not supported");
+        }
+
+        var typeDeclarations = new List<string>();
+        for (var type = method.ContainingType; type is not null; type = type.ContainingType)
+        {
+            if (type.IsGenericType)
+            {
+                Shape($"containing type '{type.Name}' is generic, which is not supported");
+            }
+
+            if (!type.DeclaringSyntaxReferences.Any(r => r.GetSyntax(cancellationToken) is TypeDeclarationSyntax t && t.Modifiers.Any(SyntaxKind.PartialKeyword)))
+            {
+                Shape($"containing type '{type.Name}' must be partial");
+            }
+
+            typeDeclarations.Insert(0, TypeKeyword(type) + " " + type.Name);
+        }
+
+        var parameters = method.Parameters;
+        string sessionName = "", cancellationName = "";
+        var session = SessionKind.Neutral;
+        if (isReader && (parameters.Length != 2 || !IsCommandType(parameters[0].Type) || parameters[1].Type.ToDisplayString() != "System.Threading.CancellationToken"))
+        {
+            Shape($"a [SqlReader] method takes the command (DbCommand or {rules.CommandTypeDisplay}) and a CancellationToken");
+        }
+        else if (!isReader && (parameters.Length < 2
+            || !IsSessionType(parameters[0].Type)
+            || parameters[parameters.Length - 1].Type.ToDisplayString() != "System.Threading.CancellationToken"))
+        {
+            Shape($"the first parameter must be an ISqlSession (or {rules.SessionTypeDisplay}) and the last a CancellationToken");
+        }
+        else
+        {
+            session = SessionOf(parameters[0].Type, command: isReader) ?? SessionKind.Neutral;
+            sessionName = parameters[0].Name;
+            cancellationName = parameters[parameters.Length - 1].Name;
+        }
+
+        if (parameters.Any(p => p.RefKind != RefKind.None))
+        {
+            Shape("ref/out/in parameters are not supported");
+        }
+
+        var parameterModels = new List<ParameterModel>();
+        for (var i = 1; i < parameters.Length - 1; i++)
+        {
+            parameterModels.Add(ReadParameter(parameters[i], rules));
+        }
+
+        var (kind, elementType, element, nullableRequired) = ReadReturn(method.ReturnType, rules, Shape);
+        if (isReader && kind == ReturnKind.Execute)
+        {
+            Shape("a [SqlReader] method returns rows or a scalar: Task<T?>, Task<IReadOnlyList<T>> or Task<scalar>");
+        }
+
+        // ADR 0001 D5: always a body. With a shape error the body throws, when one can be written.
+        var canStub = method.IsPartialDefinition && method.PartialImplementationPart is null && !method.IsGenericMethod
+            && Containing(method).All(t => !t.IsGenericType && t.DeclaringSyntaxReferences.Any(r => r.GetSyntax(cancellationToken) is TypeDeclarationSyntax d && d.Modifiers.Any(SyntaxKind.PartialKeyword)));
+
+        // The implementing part repeats the declaration's modifiers (static, virtual, new, ...) and
+        // its parameter modifiers ("this" of an extension method, "params"), but not default values.
+        var modifiers = string.Join(" ", ((MethodDeclarationSyntax)ctx.TargetNode).Modifiers.Select(m => m.Text));
+        var signature = $"{modifiers} {method.ReturnType.ToDisplayString(SqlNames.TypeFormat)} {Escape(method.Name)}("
+            + string.Join(", ", parameters.Select((p, i) => $"{(i == 0 && method.IsExtensionMethod ? "this " : "")}{RefKindText(p.RefKind)}{(p.IsParams ? "params " : "")}{p.Type.ToDisplayString(SqlNames.TypeFormat)} {Escape(p.Name)}")) + ")";
+
+        var hint = $"{method.ContainingType.ToDisplayString().Replace('<', '_').Replace('>', '_')}.{method.Name}.{StableHash(signature):x8}.g.cs";
+        var ns = method.ContainingNamespace.IsGlobalNamespace ? null : method.ContainingNamespace.ToDisplayString();
+
+        return new MethodModel(
+            queryName,
+            hint,
+            EquatableArray<string>.From(typeDeclarations),
+            ns,
+            signature,
+            sql,
+            kind,
+            elementType,
+            element,
+            nullableRequired,
+            sessionName,
+            cancellationName,
+            EquatableArray<ParameterModel>.From(parameterModels),
+            EquatableArray<DiagnosticInfo>.From(errors),
+            location,
+            ctx.SemanticModel.GetNullableContext(ctx.TargetNode.SpanStart).AnnotationsEnabled(),
+            isReader,
+            sqlIsLiteral,
+            canStub,
+            session);
+    }
+
+    private static bool IsGenerated(IMethodSymbol implementation) =>
+        implementation.DeclaringSyntaxReferences.All(r => r.SyntaxTree.FilePath.EndsWith(".g.cs", StringComparison.Ordinal));
+
+    // A shape error still gets a (throwing) body, whose signature must match the declaration's.
+    private static string RefKindText(RefKind kind) =>
+        kind switch
+        {
+            RefKind.Ref => "ref ",
+            RefKind.Out => "out ",
+            RefKind.In => "in ",
+            RefKind.RefReadOnlyParameter => "ref readonly ",
+            _ => "",
+        };
+
+    private static IEnumerable<INamedTypeSymbol> Containing(IMethodSymbol method)
+    {
+        for (var type = method.ContainingType; type is not null; type = type.ContainingType)
+        {
+            yield return type;
+        }
+    }
+
+    private static bool IsCommandType(ITypeSymbol type) => SessionOf(type, command: true) is not null;
+
+    private static bool IsSessionType(ITypeSymbol type) => SessionOf(type, command: false) is not null;
+
+    /// <summary>
+    /// The provider a session (or [SqlReader] command) type belongs to; null when it is neither. Every generator
+    /// accepts every provider's types as a valid shape, and routing decides which one writes the body (ADR 0003 D5).
+    /// </summary>
+    private static SessionKind? SessionOf(ITypeSymbol type, bool command)
+    {
+        var name = type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat.WithMiscellaneousOptions(SymbolDisplayMiscellaneousOptions.None));
+        return (command, name) switch
+        {
+            (false, "global::OpenAutoMapper.Sql.ISqlSession") or (true, "global::System.Data.Common.DbCommand") => SessionKind.Neutral,
+            (false, "global::OpenAutoMapper.Sql.SqlServer.SqlServerSession") or (true, "global::Microsoft.Data.SqlClient.SqlCommand") => SessionKind.SqlServer,
+            (false, "global::OpenAutoMapper.Sql.Postgres.PostgresSession") or (true, "global::Npgsql.NpgsqlCommand") => SessionKind.Postgres,
+            _ => null,
+        };
+    }
+
+    private static ParameterModel ReadParameter(IParameterSymbol parameter, IProviderRules rules)
+    {
+        var sqlParam = parameter.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == SqlNames.SqlParamAttribute);
+        var storeType = sqlParam?.ConstructorArguments.FirstOrDefault().Value as string;
+        var isTable = sqlParam?.NamedArguments.FirstOrDefault(n => n.Key == "IsTableType").Value.Value as bool? ?? false;
+        var (kind, typeName, nullable, _, underlying) = Classify(parameter.Type);
+        var elementKind = ClrKind.Unsupported;
+        if (kind == ClrKind.Unsupported && rules.CollectionKind(parameter.Type, result: false) is { } collection)
+        {
+            (kind, elementKind) = collection;
+        }
+
+        return new ParameterModel(parameter.Name, kind, typeName, nullable, storeType, isTable, underlying, elementKind);
+    }
+
+    /// <summary>The element type of an array or of a generic list or sequence, or null.</summary>
+    internal static ITypeSymbol? CollectionElement(ITypeSymbol type) =>
+        type switch
+        {
+            IArrayTypeSymbol array => array.ElementType,
+            INamedTypeSymbol named when named.IsGenericType && named.TypeArguments.Length == 1
+                && named.ConstructedFrom.ToDisplayString() is "System.Collections.Generic.IEnumerable<T>" or "System.Collections.Generic.IReadOnlyList<T>"
+                    or "System.Collections.Generic.IReadOnlyCollection<T>" or "System.Collections.Generic.List<T>" => named.TypeArguments[0],
+            _ => null,
+        };
+
+    private static (ReturnKind Kind, string? ElementType, ElementModel? Element, bool NullableRequired) ReadReturn(ITypeSymbol returnType, IProviderRules rules, Action<string> shape)
+    {
+        if (returnType is not INamedTypeSymbol named || named.ContainingNamespace?.ToDisplayString() != "System.Threading.Tasks" || named.Name != "Task")
+        {
+            shape("the return type must be Task, Task<T?>, Task<IReadOnlyList<T>> or Task<scalar>");
+            return (ReturnKind.None, null, null, false);
+        }
+
+        if (named.TypeArguments.Length == 0)
+        {
+            return (ReturnKind.Execute, null, null, false);
+        }
+
+        var argument = named.TypeArguments[0];
+        if (argument is INamedTypeSymbol list && list.IsGenericType && list.ConstructedFrom.ToDisplayString() == "System.Collections.Generic.IReadOnlyList<T>")
+        {
+            var elementSymbol = list.TypeArguments[0];
+            var listElement = ReadElement(elementSymbol, rules, shape);
+            return (ReturnKind.List, elementSymbol.ToDisplayString(SqlNames.TypeFormat), listElement, false);
+        }
+
+        var element = ReadElement(argument, rules, shape);
+        if (element is null)
+        {
+            return (ReturnKind.None, null, null, false);
+        }
+
+        if (!element.IsRow)
+        {
+            // ExecuteScalar yields null for no rows: a reference-type scalar must say so.
+            var scalarNullableRequired = argument.IsReferenceType && argument.NullableAnnotation == NullableAnnotation.NotAnnotated;
+            return (ReturnKind.Scalar, argument.ToDisplayString(SqlNames.TypeFormat), element, scalarNullableRequired);
+        }
+
+        var nullableRequired = argument.NullableAnnotation == NullableAnnotation.NotAnnotated;
+        return (ReturnKind.FirstOrDefault, argument.WithNullableAnnotation(NullableAnnotation.NotAnnotated).ToDisplayString(SqlNames.TypeFormat), element, nullableRequired);
+    }
+
+    private static ElementModel? ReadElement(ITypeSymbol type, IProviderRules rules, Action<string> shape)
+    {
+        var (kind, typeName, nullable, _, _) = Classify(type);
+        if (kind != ClrKind.Unsupported)
+        {
+            return new ElementModel(typeName, false, false, EquatableArray<MemberModel>.Empty, kind, nullable);
+        }
+
+        if (type is not INamedTypeSymbol row || row.IsValueType || row.TypeKind != TypeKind.Class)
+        {
+            shape($"'{type.ToDisplayString()}' is not a supported result type (use a class or record, or a scalar)");
+            return null;
+        }
+
+        var members = new List<MemberModel>();
+        var parameterless = row.InstanceConstructors.Any(c => c.Parameters.Length == 0 && c.DeclaredAccessibility == Microsoft.CodeAnalysis.Accessibility.Public);
+        if (parameterless)
+        {
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            for (var current = row; current is not null && current.SpecialType != SpecialType.System_Object; current = current.BaseType)
+            {
+                foreach (var property in current.GetMembers().OfType<IPropertySymbol>())
+                {
+                    if (property.IsStatic || property.IsIndexer || property.SetMethod is null
+                        || property.SetMethod.DeclaredAccessibility != Microsoft.CodeAnalysis.Accessibility.Public
+                        || property.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == SqlNames.SqlIgnoreAttribute)
+                        || !seen.Add(property.Name))
+                    {
+                        continue;
+                    }
+
+                    members.Add(Member(property.Name, property.Type, rules));
+                }
+            }
+
+            return new ElementModel(row.WithNullableAnnotation(NullableAnnotation.NotAnnotated).ToDisplayString(SqlNames.TypeFormat), true, false, EquatableArray<MemberModel>.From(members), ClrKind.Unsupported, false);
+        }
+
+        var constructor = row.InstanceConstructors
+            .Where(c => c.DeclaredAccessibility == Microsoft.CodeAnalysis.Accessibility.Public)
+            .OrderByDescending(c => c.Parameters.Length)
+            .FirstOrDefault();
+        if (constructor is null)
+        {
+            shape($"'{row.Name}' has no public constructor");
+            return null;
+        }
+
+        foreach (var parameter in constructor.Parameters)
+        {
+            var ignored = parameter.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == SqlNames.SqlIgnoreAttribute);
+            members.Add(Member(parameter.Name, parameter.Type, rules, ignored, parameter.HasExplicitDefaultValue));
+        }
+
+        return new ElementModel(row.WithNullableAnnotation(NullableAnnotation.NotAnnotated).ToDisplayString(SqlNames.TypeFormat), true, true, EquatableArray<MemberModel>.From(members), ClrKind.Unsupported, false);
+    }
+
+    private static MemberModel Member(string name, ITypeSymbol type, IProviderRules rules, bool isIgnored = false, bool hasDefaultValue = false)
+    {
+        var (kind, typeName, nullable, known, _) = Classify(type);
+        var elementKind = ClrKind.Unsupported;
+        if (kind == ClrKind.Unsupported && rules.CollectionKind(type, result: true) is { } collection)
+        {
+            (kind, elementKind) = collection;
+        }
+
+        return new MemberModel(name, kind, typeName, nullable, known, isIgnored, hasDefaultValue, elementKind);
+    }
+
+    /// <summary>Kind, non-nullable type name, nullability, whether nullability is known, enum underlying type.</summary>
+    internal static (ClrKind Kind, string TypeName, bool Nullable, bool NullableKnown, string? EnumUnderlying) Classify(ITypeSymbol type)
+    {
+        if (type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullableType)
+        {
+            var inner = Classify(nullableType.TypeArguments[0]);
+            return (inner.Kind, inner.TypeName, true, true, inner.EnumUnderlying);
+        }
+
+        var annotation = type.NullableAnnotation;
+        var referenceNullable = annotation != NullableAnnotation.NotAnnotated;
+        var referenceKnown = annotation != NullableAnnotation.None;
+        var typeName = type.WithNullableAnnotation(NullableAnnotation.NotAnnotated).ToDisplayString(SqlNames.TypeFormat);
+
+        if (type is IArrayTypeSymbol { ElementType.SpecialType: SpecialType.System_Byte })
+        {
+            return (ClrKind.Bytes, "byte[]", referenceNullable, referenceKnown, null);
+        }
+
+        if (type.TypeKind == TypeKind.Enum && type is INamedTypeSymbol enumType)
+        {
+            var underlying = enumType.EnumUnderlyingType?.SpecialType switch
+            {
+                SpecialType.System_Byte => "byte",
+                SpecialType.System_Int16 => "short",
+                SpecialType.System_Int32 => "int",
+                SpecialType.System_Int64 => "long",
+                _ => null,
+            };
+            return (underlying is null ? ClrKind.Unsupported : ClrKind.Enum, typeName, false, true, underlying);
+        }
+
+        var kind = type.SpecialType switch
+        {
+            SpecialType.System_Boolean => ClrKind.Boolean,
+            SpecialType.System_Byte => ClrKind.Byte,
+            SpecialType.System_Int16 => ClrKind.Int16,
+            SpecialType.System_Int32 => ClrKind.Int32,
+            SpecialType.System_Int64 => ClrKind.Int64,
+            SpecialType.System_Decimal => ClrKind.Decimal,
+            SpecialType.System_Double => ClrKind.Double,
+            SpecialType.System_Single => ClrKind.Single,
+            SpecialType.System_String => ClrKind.String,
+            SpecialType.System_DateTime => ClrKind.DateTime,
+            SpecialType.System_UInt32 => ClrKind.UInt32,
+            SpecialType.System_UInt64 => ClrKind.UInt64,
+            _ => type.ToDisplayString() switch
+            {
+                "System.DateOnly" => ClrKind.DateOnly,
+                "System.DateTimeOffset" => ClrKind.DateTimeOffset,
+                "System.TimeSpan" => ClrKind.TimeSpan,
+                "System.TimeOnly" => ClrKind.TimeOnly,
+                "System.Guid" => ClrKind.Guid,
+                _ => ClrKind.Unsupported,
+            },
+        };
+
+        return type.IsReferenceType ? (kind, typeName, referenceNullable, referenceKnown, null) : (kind, typeName, false, true, null);
+    }
+
+    private static string TypeKeyword(INamedTypeSymbol type) =>
+        type.IsRecord
+            ? type.IsValueType ? "partial record struct" : "partial record"
+            : type.TypeKind == TypeKind.Struct ? "partial struct" : type.TypeKind == TypeKind.Interface ? "partial interface" : "partial class";
+
+
+    private static string QueryName(IMethodSymbol method) => method.ContainingType.ToDisplayString() + "." + method.Name;
+
+    private static string Escape(string name) => SyntaxFacts.GetKeywordKind(name) != SyntaxKind.None ? "@" + name : name;
+
+    private static uint StableHash(string text)
+    {
+        unchecked
+        {
+            var hash = 2166136261u;
+            foreach (var c in text)
+            {
+                hash = (hash ^ c) * 16777619u;
+            }
+
+            return hash;
+        }
+    }
+}
