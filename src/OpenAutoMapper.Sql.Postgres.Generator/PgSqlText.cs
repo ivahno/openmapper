@@ -178,7 +178,28 @@ internal static class PgSqlText
                     if (parenthesisLevel == 0)
                     {
                         boundaries.Add(i - 1);
-                        ch = '\0';
+
+                        // As Npgsql: skip white space, then read on with the next character as its own predecessor, so a
+                        // statement's first character never starts a placeholder, a dollar quote or E'…' there.
+                        while (i < end && char.IsWhiteSpace(sql[i]))
+                        {
+                            i++;
+                        }
+
+                        if (i < end)
+                        {
+                            var second = i + 1 < end ? sql[i + 1] : '\0';
+                            if (sql[i] == '$' && (second == '$' || IsIdentifierStart(second)))
+                            {
+                                Ambiguous(i, "Npgsql doesn't start a dollar quote at the start of a statement after ';', PostgreSQL does");
+                            }
+                            else if (sql[i] is 'e' or 'E' && second == '\'')
+                            {
+                                Ambiguous(i, "Npgsql reads e' at the start of a statement after ';' as a plain string, PostgreSQL as an escaped string");
+                            }
+                        }
+
+                        ch = i < end ? sql[i] : '\0';
                         goto None;
                     }
 
