@@ -61,7 +61,14 @@ public static class SqlExecution
                 return default;
             }
 
-            if (expectedColumns.Count > 0)
+            if (expectedColumns is string[] array)
+            {
+                if (array.Length > 0)
+                {
+                    SqlShape.VerifyArray(reader, array, query);
+                }
+            }
+            else if (expectedColumns.Count > 0)
             {
                 SqlShape.Verify(reader, expectedColumns, query);
             }
@@ -84,7 +91,14 @@ public static class SqlExecution
                 return Array.Empty<T>();
             }
 
-            if (expectedColumns.Count > 0)
+            if (expectedColumns is string[] array)
+            {
+                if (array.Length > 0)
+                {
+                    SqlShape.VerifyArray(reader, array, query);
+                }
+            }
+            else if (expectedColumns.Count > 0)
             {
                 SqlShape.Verify(reader, expectedColumns, query);
             }

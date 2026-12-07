@@ -35,6 +35,11 @@ public static class SqlShape
         ArgumentNullException.ThrowIfNull(reader);
         ArgumentNullException.ThrowIfNull(expectedColumns);
 
+        if (expectedColumns is string[] array)
+        {
+            return ResolveOrdinalsArray(reader, array, query);
+        }
+
         var count = expectedColumns.Count;
         if (count == 0)
         {
@@ -57,6 +62,47 @@ public static class SqlShape
             }
 
             // Build the field-name index once on the first out-of-order column so GetName() is never called O(M*N) times.
+            if (lookup is null)
+            {
+                lookup = new Dictionary<string, int>(fieldCount, StringComparer.OrdinalIgnoreCase);
+                for (var field = 0; field < fieldCount; field++)
+                {
+                    lookup.TryAdd(reader.GetName(field), field);
+                }
+            }
+
+            if (!lookup.TryGetValue(expected, out var ordinal) && !TryWithoutUnderscores(reader, expected, out ordinal))
+            {
+                throw new ShapeMismatchException(query, count, fieldCount, expected, null);
+            }
+
+            ordinals[i] = ordinal;
+        }
+
+        return ordinals;
+    }
+
+    private static int[] ResolveOrdinalsArray(DbDataReader reader, string[] expectedColumns, string query)
+    {
+        var count = expectedColumns.Length;
+        if (count == 0)
+        {
+            return Array.Empty<int>();
+        }
+
+        var fieldCount = reader.FieldCount;
+        var ordinals = new int[count];
+        Dictionary<string, int>? lookup = null;
+
+        for (var i = 0; i < expectedColumns.Length; i++)
+        {
+            var expected = expectedColumns[i];
+            if (i < fieldCount && SqlColumnNames.Match(reader.GetName(i), expected))
+            {
+                ordinals[i] = i;
+                continue;
+            }
+
             if (lookup is null)
             {
                 lookup = new Dictionary<string, int>(fieldCount, StringComparer.OrdinalIgnoreCase);
@@ -106,6 +152,12 @@ public static class SqlShape
         ArgumentNullException.ThrowIfNull(reader);
         ArgumentNullException.ThrowIfNull(expectedColumns);
 
+        if (expectedColumns is string[] array)
+        {
+            VerifyArray(reader, array, query);
+            return;
+        }
+
         if (reader.FieldCount != expectedColumns.Count)
         {
             throw new ShapeMismatchException(query, expectedColumns.Count, reader.FieldCount, null, null);
@@ -117,6 +169,23 @@ public static class SqlShape
             if (!string.Equals(actual, expectedColumns[i], StringComparison.OrdinalIgnoreCase))
             {
                 throw new ShapeMismatchException(query, expectedColumns.Count, reader.FieldCount, expectedColumns[i], actual);
+            }
+        }
+    }
+
+    internal static void VerifyArray(DbDataReader reader, string[] expectedColumns, string query)
+    {
+        if (reader.FieldCount != expectedColumns.Length)
+        {
+            throw new ShapeMismatchException(query, expectedColumns.Length, reader.FieldCount, null, null);
+        }
+
+        for (var i = 0; i < expectedColumns.Length; i++)
+        {
+            var actual = reader.GetName(i);
+            if (!string.Equals(actual, expectedColumns[i], StringComparison.OrdinalIgnoreCase))
+            {
+                throw new ShapeMismatchException(query, expectedColumns.Length, reader.FieldCount, expectedColumns[i], actual);
             }
         }
     }

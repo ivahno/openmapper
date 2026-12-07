@@ -127,4 +127,15 @@ public sealed class GeneratedQueryTests(PostgresFixture fixture)
         command.Parameters.Add(new NpgsqlParameter<decimal>("min", NpgsqlTypes.NpgsqlDbType.Numeric) { TypedValue = 20m });
         (await Queries.ReadIdSkusAsync(command, _none)).Select(r => r.Sku).Should().Equal("SKU-1", "SKU-3");
     });
+
+    [PgFact]
+    public async Task DataSource_and_connection_session_helpers_run_queries()
+    {
+        var item = await fixture.DataSource.WithSessionAsync((session, ct) => session.ItemBySkuAsync("SKU-1", ct), _none);
+        item.Should().NotBeNull();
+        item!.Sku.Should().Be("SKU-1");
+
+        await using var connection = await fixture.DataSource.OpenConnectionAsync(_none);
+        (await connection.AsSession().CountTaggedAsync(["kitchen"], _none)).Should().Be(2);
+    }
 }

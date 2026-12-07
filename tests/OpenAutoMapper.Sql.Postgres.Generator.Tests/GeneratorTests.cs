@@ -47,7 +47,7 @@ public sealed class GeneratorTests
         run.CompilationErrors.Should().BeEmpty();
         run.GeneratorDiagnostics.Should().BeEmpty();
         var code = run.GeneratedSources.Single();
-        code.Should().Contain("static __reader => new global::Shop.Item(__reader.GetFieldValue<long>(0), __reader.GetFieldValue<string>(1), __reader.IsDBNull(2) ? null : __reader.GetFieldValue<string>(2), __reader.GetFieldValue<decimal>(3))");
+        code.Should().Contain("static __reader => new global::Shop.Item(__reader.GetInt64(0), __reader.GetString(1), __reader.IsDBNull(2) ? null : __reader.GetString(2), __reader.GetDecimal(3))");
         code.Should().NotContain("NullColumn", "every non-nullable member reads a NOT NULL column");
     }
 
@@ -89,7 +89,7 @@ public sealed class GeneratorTests
 
         run.CompilationErrors.Should().BeEmpty();
         run.GeneratorDiagnostics.Should().BeEmpty();
-        run.GeneratedSources.Single().Should().Contain("__reader.IsDBNull(0) ? global::OpenAutoMapper.Sql.SqlShape.NullColumn<long>(@\"Shop.Q.StatsAsync\", @\"Total\") : __reader.GetFieldValue<long>(0)");
+        run.GeneratedSources.Single().Should().Contain("__reader.IsDBNull(0) ? global::OpenAutoMapper.Sql.SqlShape.NullColumn<long>(@\"Shop.Q.StatsAsync\", @\"Total\") : __reader.GetInt64(0)");
     }
 
     [Fact]
@@ -297,7 +297,75 @@ public sealed class GeneratorTests
         run.Output.GetDiagnostics().Where(d => d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Warning && d.Location.SourceTree?.FilePath.EndsWith(".g.cs", System.StringComparison.Ordinal) == true)
             .Should().BeEmpty("generated code is warning-free under nullable");
         run.GeneratedSources.Single(c => c.Contains("DataAsync")).Should().Contain("SqlShape.NullColumn<string>", "an unknown column into a non-nullable element is checked");
-        run.GeneratedSources.Single(c => c.Contains("SkusAsync")).Should().Contain("static __reader => __reader.GetFieldValue<string>(0)", "a NOT NULL column is read as it is");
-        run.GeneratedSources.Single(c => c.Contains("NamesAsync")).Should().Contain("__reader.IsDBNull(0) ? null : __reader.GetFieldValue<string>(0)");
+        run.GeneratedSources.Single(c => c.Contains("SkusAsync")).Should().Contain("static __reader => __reader.GetString(0)", "a NOT NULL column is read as it is");
+        run.GeneratedSources.Single(c => c.Contains("NamesAsync")).Should().Contain("__reader.IsDBNull(0) ? null : __reader.GetString(0)");
+    }
+
+    [Fact]
+    public void Positional_placeholders_are_rejected_to_prevent_aliasing_with_rewritten_parameters()
+    {
+        var body = """
+                [Sql("select item_id from shop.item where sku = @sku and item_id = $1")]
+                public static partial Task<long?> FindAsync(this ISqlSession session, string sku, CancellationToken cancellationToken);
+            """;
+
+        var run = Run(Queries(body));
+
+        run.GeneratorDiagnostics.Should().Contain(d => d.Id == "OMSQL001" && d.GetMessage(System.Globalization.CultureInfo.InvariantCulture).Contains("positional placeholders"));
+        run.GeneratedSources.Single().Should().Contain("throw new global::System.InvalidOperationException");
+    }
+
+    [Fact]
+    public void A_list_of_bytes_is_rejected_as_an_unsupported_array_parameter()
+    {
+        var body = """
+                [Sql("select count(*)::int from shop.item where grade = any(@grades)")]
+                public static partial Task<int> CountAsync(this ISqlSession session, List<byte> grades, CancellationToken cancellationToken);
+            """;
+
+        var run = Run(Queries(body));
+
+        run.Ids().Should().Contain("OMSQL015");
+    }
+
+    [Fact]
+    public void Overloaded_methods_match_their_own_descriptions_by_key()
+    {
+        const string byId = "select sku from shop.item where item_id = @id";
+        const string bySku = "select sku from shop.item where sku = @sku";
+        var body = $$"""
+                [Sql("{{byId}}")]
+                public static partial Task<string?> FindAsync(this ISqlSession session, long id, CancellationToken cancellationToken);
+
+                [Sql("{{bySku}}")]
+                public static partial Task<string?> FindAsync(this ISqlSession session, string sku, CancellationToken cancellationToken);
+            """;
+        var descriptions = Usings + "\n"
+            + Describe("Shop.Q.FindAsync", byId, [("id", "bigint")], ("sku", "character varying", "not null")) + "\n"
+            + Describe("Shop.Q.FindAsync", bySku, [("sku", "text")], ("sku", "character varying", "not null"));
+
+        var run = Run(Queries(body), descriptions);
+
+        run.CompilationErrors.Should().BeEmpty();
+        run.GeneratorDiagnostics.Should().BeEmpty("each overload resolves its own description by (Name, Key)");
+    }
+
+    [Fact]
+    public void Enum_columns_use_non_generic_integer_getters()
+    {
+        const string sql = "select grade from shop.item where item_id = @id";
+        var body = $$"""
+                public enum Grade : short { Low = 1, High = 2 }
+                public sealed record Rated(Grade Grade);
+                [Sql("{{sql}}")]
+                public static partial Task<Rated?> RateAsync(this ISqlSession session, long id, CancellationToken cancellationToken);
+            """;
+        var description = Usings + "\n" + Describe("Shop.Q.RateAsync", sql, [("id", "bigint")], ("grade", "smallint", "not null"));
+
+        var run = Run(Queries(body), description);
+
+        run.CompilationErrors.Should().BeEmpty();
+        run.GeneratorDiagnostics.Should().BeEmpty();
+        run.GeneratedSources.Single().Should().Contain("checked((global::Shop.Q.Grade)__reader.GetInt16(0))");
     }
 }

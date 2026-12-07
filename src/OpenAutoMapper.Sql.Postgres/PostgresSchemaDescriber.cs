@@ -84,9 +84,12 @@ public sealed class PostgresSchemaDescriber : ISqlSchemaDescriber
             }
             catch (PostgresException exception)
             {
+                var hint = exception.SqlState == PostgresErrorCodes.DatatypeMismatch
+                    ? " (if a parameter needs a specific PostgreSQL type such as jsonb or an enum, add [SqlParam(\"type\")] or cast it in SQL)"
+                    : "";
                 throw new SqlDescribeException(
                     exception.SqlState == PostgresErrorCodes.InsufficientPrivilege ? DescribeFailure.PermissionDenied : DescribeFailure.CompileError,
-                    $"{exception.SqlState}: {exception.MessageText}",
+                    $"{exception.SqlState}: {exception.MessageText}{hint}",
                     exception);
             }
         }

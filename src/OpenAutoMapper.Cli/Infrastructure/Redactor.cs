@@ -33,7 +33,7 @@ internal sealed partial class Redactor
             {
                 AddConnectionString(arg.Substring(3));
             }
-            else if (PasswordPattern().IsMatch(arg))
+            else if (PasswordPattern().IsMatch(arg) || UriPasswordPattern().IsMatch(arg))
             {
                 AddConnectionString(arg);
             }
@@ -70,11 +70,32 @@ internal sealed partial class Redactor
             if (!string.IsNullOrEmpty(npgsql.Password))
             {
                 Add(npgsql.Password);
+                Add(npgsql.Password.Replace("\"", "\"\"", StringComparison.Ordinal));
+                Add(npgsql.Password.Replace("'", "''", StringComparison.Ordinal));
             }
         }
         catch (Exception exception) when (exception is ArgumentException or FormatException or InvalidCastException)
         {
-            // Not a PostgreSQL connection string: the regex fallback below still masks Password=/Pwd= fragments.
+            // Not a PostgreSQL connection string: the URI and regex fallbacks below still mask embedded passwords.
+        }
+
+        if (Uri.TryCreate(connectionString, UriKind.Absolute, out var uri)
+            && (string.Equals(uri.Scheme, "postgres", StringComparison.OrdinalIgnoreCase) || string.Equals(uri.Scheme, "postgresql", StringComparison.OrdinalIgnoreCase))
+            && !string.IsNullOrEmpty(uri.UserInfo))
+        {
+            var colon = uri.UserInfo.IndexOf(':', StringComparison.Ordinal);
+            if (colon >= 0 && colon + 1 < uri.UserInfo.Length)
+            {
+                var rawPassword = uri.UserInfo.Substring(colon + 1);
+                Add(rawPassword);
+                try
+                {
+                    Add(Uri.UnescapeDataString(rawPassword));
+                }
+                catch (UriFormatException)
+                {
+                }
+            }
         }
 
         foreach (Match match in PasswordPattern().Matches(connectionString))
@@ -96,7 +117,8 @@ internal sealed partial class Redactor
             text = text.Replace(secret, Mask, StringComparison.Ordinal);
         }
 
-        return PasswordPattern().Replace(text, m => m.Groups["key"].Value + "=" + Mask);
+        text = PasswordPattern().Replace(text, m => m.Groups["key"].Value + "=" + Mask);
+        return UriPasswordPattern().Replace(text, m => m.Groups["prefix"].Value + Mask + "@");
     }
 
     private void Add(string secret)
@@ -118,6 +140,9 @@ internal sealed partial class Redactor
 
     [GeneratedRegex("(?<key>password|pwd)\\s*=\\s*(?<value>\"(?:[^\"]|\"\")*\"|'(?:[^']|'')*'|[^;]*)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex PasswordPattern();
+
+    [GeneratedRegex("(?<prefix>(?:postgres|postgresql)://[^/\\s:@]+:)(?<value>[^@\\s/]+)@", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex UriPasswordPattern();
 }
 
 /// <summary>A writer that redacts whole lines before they reach the console (a secret can't be split across writes).</summary>

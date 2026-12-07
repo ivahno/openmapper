@@ -36,6 +36,6 @@ internal sealed class PostgresRules : IProviderRules
         }
 
         var (kind, _, _, _, _) = MethodReader.Classify(element, unsignedIntegers: true);
-        return PgTypes.ScalarName(kind) is null || kind is ClrKind.Bytes or ClrKind.Enum ? null : (ClrKind.Array, kind);
+        return PgTypes.ScalarName(kind) is null || kind is ClrKind.Byte or ClrKind.Bytes or ClrKind.Enum ? null : (ClrKind.Array, kind);
     }
 }

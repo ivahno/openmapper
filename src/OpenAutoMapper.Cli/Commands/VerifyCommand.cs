@@ -20,7 +20,8 @@ internal sealed record VerifyTarget(
     IReadOnlyList<TableSource> Tables,
     IReadOnlyList<string> Duplicates,
     IReadOnlyList<string> Notes,
-    IReadOnlyDictionary<string, string> DescriptionKeys);
+    IReadOnlyDictionary<string, string> DescriptionKeys,
+    IReadOnlySet<(string Name, string Key)> DescribedPairs);
 
 /// <summary>
 /// oam sql verify: reads what a built project asks of the database (the [SqlQuery] registries and the [SqlColumn]
@@ -52,7 +53,7 @@ internal static class VerifyCommand
 
         // PostgreSQL: a query without a current description was not checked at build time (OMSQL021).
         var undescribed = target.Queries
-            .Where(q => Providers.IsPostgres(q) && (!target.DescriptionKeys.TryGetValue(q.Name, out var key) || key != q.DescriptionKey))
+            .Where(q => Providers.IsPostgres(q) && !target.DescribedPairs.Contains((q.Name, q.DescriptionKey)))
             .Select(q => q.Name)
             .ToList();
         if (undescribed.Count > 0)
@@ -193,6 +194,7 @@ internal static class VerifyCommand
         var primary = SqlAssemblyMetadata.ReadFile(build.Path);
         var queries = new List<RegisteredQuery>(primary.Queries);
         var descriptionKeys = new Dictionary<string, string>(primary.DescriptionKeys, StringComparer.Ordinal);
+        var describedPairs = new HashSet<(string Name, string Key)>(primary.DescribedPairs);
         var tables = primary.Tables.Select(t => new TableSource(t, Path.GetFileName(build.Path))).ToList();
         foreach (var candidate in candidates
             .Where(f => !string.Equals(Path.GetFullPath(f), Path.GetFullPath(build.Path), StringComparison.OrdinalIgnoreCase))
@@ -207,6 +209,8 @@ internal static class VerifyCommand
                 {
                     descriptionKeys.TryAdd(name, key);
                 }
+
+                describedPairs.UnionWith(info.DescribedPairs);
 
                 if (info.HasMetadataMarker)
                 {
@@ -231,6 +235,6 @@ internal static class VerifyCommand
             .Where(g => g.Count() > 1)
             .Select(g => $"{g.Key} is declared {g.Count()} times ({string.Join(", ", g.Select(c => c.Assembly))}); keep it in one metadata file.")
             .ToList();
-        return new VerifyTarget(build.Path, queries.OrderBy(q => q.Name, StringComparer.Ordinal).ToList(), tables, duplicates, notes, descriptionKeys);
+        return new VerifyTarget(build.Path, queries.OrderBy(q => q.Name, StringComparer.Ordinal).ToList(), tables, duplicates, notes, descriptionKeys, describedPairs);
     }
 }

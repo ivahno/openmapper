@@ -35,11 +35,12 @@ public static partial class ItemQueries
 }
 
 await using var dataSource = NpgsqlDataSource.Create(connectionString);
-await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
-var item = await new PostgresSession(connection).FindAsync("SKU-1", cancellationToken);
+var item = await dataSource.WithSessionAsync((session, ct) => session.FindAsync("SKU-1", ct), cancellationToken);
+// Or over an existing open connection / transaction:
+// var item = await connection.AsSession(transaction).FindAsync("SKU-1", cancellationToken);
 ```
 
 Also in the package: `PostgresSchemaDescriber`, for the schema checks in OpenAutoMapper.Sql.Testing and for `oam`.
 Retries: `NpgsqlException.IsTransient`, around the whole unit of work.
 
-Documentation: https://ivahno.github.io/openmapper/sql.html
+Documentation: https://ivahno.github.io/openmapper/postgres.html

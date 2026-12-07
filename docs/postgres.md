@@ -59,10 +59,10 @@ public sealed record Item(long ItemId, string Sku, string? Name, decimal Price, 
 public static partial class ItemQueries
 {
     [Sql("select item_id, sku, name, price, tags from shop.item where sku = @sku")]
-    public static partial Task<Item?> FindAsync(this ISqlSession session, string sku, CancellationToken cancellationToken);
+    public static partial Task<Item?> FindAsync(this ISqlSession session, string sku, CancellationToken cancellationToken = default);
 
     [Sql("select item_id, sku, name, price, tags from shop.item where item_id = any(@ids) order by item_id")]
-    public static partial Task<IReadOnlyList<Item>> ManyAsync(this ISqlSession session, long[] ids, CancellationToken cancellationToken);
+    public static partial Task<IReadOnlyList<Item>> ManyAsync(this ISqlSession session, long[] ids, CancellationToken cancellationToken = default);
 }
 ```
 
@@ -80,15 +80,18 @@ oam sql prepare --project . --connection-env MY_PG
     ColumnNullability = new string[] { @"not null", @"not null", @"null", @"not null", @"not null" })]
 ```
 
-Call them with a `PostgresSession` over an open connection:
+Call them with a `PostgresSession` over an open connection (or `WithSessionAsync` over an `NpgsqlDataSource`):
 
 ```csharp
 using Npgsql;
 using OpenAutoMapper.Sql.Postgres;
 
 await using var dataSource = NpgsqlDataSource.Create(connectionString);
+var item = await dataSource.WithSessionAsync((session, ct) => session.FindAsync("SKU-1", ct), cancellationToken);
+
+// Or over an open connection / transaction you manage directly:
 await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
-var item = await new PostgresSession(connection).FindAsync("SKU-1", cancellationToken);
+var item2 = await connection.AsSession().FindAsync("SKU-1", cancellationToken);
 ```
 
 `PostgresSession(connection, transaction, commandTimeout)` binds every command to the connection, an optional

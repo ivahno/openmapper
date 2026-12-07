@@ -78,6 +78,21 @@ public sealed class SqlShapeTests
         ((System.Action)(() => SqlShape.Verify(widened, ["ItemId", "Sku"], "Q"))).Should().Throw<ShapeMismatchException>();
     }
 
+    private static readonly string[] _snakeColumns = ["item_id", "sku"];
+    private static readonly string[] _pascalColumns = ["ItemId", "Sku"];
+
+    [Fact]
+    public void Array_fast_paths_match_IReadOnlyList_behavior()
+    {
+        using var inPlace = Reader("item_id", "sku");
+        using var reordered = Reader("sku", "item_id");
+
+        SqlShape.Verify(inPlace, _snakeColumns, "Q");
+        SqlShape.ResolveOrdinals(inPlace, _pascalColumns, "Q").Should().Equal(0, 1);
+        SqlShape.ResolveOrdinals(reordered, _pascalColumns, "Q").Should().Equal(1, 0);
+        ((System.Action)(() => SqlShape.Verify(reordered, _snakeColumns, "Q"))).Should().Throw<ShapeMismatchException>();
+    }
+
     private static DataTableReader Reader(params string[] columns)
     {
         var table = new DataTable();

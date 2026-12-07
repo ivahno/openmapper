@@ -430,6 +430,6 @@ internal static class SqlEmitter
         }
 
         var commandSql = mode == ReturnKind.RowCount ? sql + "\nSELECT @@ROWCOUNT;" : sql;
-        return RenderMethod(method, GeneratedCode, "global::Microsoft.Data.SqlClient.SqlCommand", sql, commandSql, "ScalarAsync<int>", "", parameters, registryParameters, columns, registryColumns, reader, mode);
+        return RenderMethod(method, new ProviderEmit(GeneratedCode, "global::Microsoft.Data.SqlClient.SqlCommand", "ScalarAsync<int>"), sql, commandSql, parameters, registryParameters, columns, registryColumns, reader, mode);
     }
 }

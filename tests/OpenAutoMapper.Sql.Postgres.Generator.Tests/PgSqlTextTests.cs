@@ -90,4 +90,12 @@ public sealed class PgSqlTextTests
         text.Should().Be("select a from t where a = $1 and c = $2 and d = $1 and e = @x");
         order.Should().Equal("b", "a");
     }
+
+    [Theory]
+    [InlineData("select * from t where id = $1", true)]
+    [InlineData("select * from t where a = @a and b = $2", true)]
+    [InlineData("select '$1', $$ $2 $$, \"a$1\" from t", false)]
+    [InlineData("select col$1 from t", false)]
+    public void Detects_unquoted_positional_placeholders(string sql, bool expected) =>
+        PgSqlText.Scan(sql).Statements.Single().HasPositionalPlaceholder.Should().Be(expected);
 }

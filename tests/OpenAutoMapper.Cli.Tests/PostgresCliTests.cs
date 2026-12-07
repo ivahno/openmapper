@@ -35,16 +35,19 @@ public sealed class PostgresCliTests
     }
 
     [Theory]
-    [InlineData("Host=db;Username=app;Password='p;a ss'")]
-    [InlineData("Host=db;Username=app;PSW=Sup3rS3cret")]
-    [InlineData("Host=db;Username=app;Password=Sup3rS3cret;SSL Mode=Require")]
-    public void An_Npgsql_password_is_masked(string connectionString)
+    [InlineData("Host=db;Username=app;Password='p;a ss'", "p;a ss")]
+    [InlineData("Host=db;Username=app;PSW=Sup3rS3cret", "Sup3rS3cret")]
+    [InlineData("Host=db;Username=app;Password=Sup3rS3cret;SSL Mode=Require", "Sup3rS3cret")]
+    [InlineData("postgres://app:Sup3rS3cret@db:5432/shop", "Sup3rS3cret")]
+    [InlineData("postgresql://app:p%21ss%40word@db/shop", "p!ss@word")]
+    public void An_Npgsql_password_is_masked(string connectionString, string password)
     {
         var redactor = new Redactor();
         redactor.AddConnectionString(connectionString);
-        var password = connectionString.Contains("'p;a ss'") ? "p;a ss" : "Sup3rS3cret";
 
-        redactor.Redact("failed: " + connectionString + " / " + password).Should().NotContain(password);
+        var redacted = redactor.Redact("failed: " + connectionString + " / " + password);
+        redacted.Should().NotContain(password);
+        redacted.Should().NotContain("p%21ss%40word");
     }
 
     [Theory]
@@ -117,5 +120,12 @@ public sealed class PostgresCliTests
         PrepareCommand.Changes(after, after).Should().BeEmpty();
         PrepareCommand.Changes(before, after, new HashSet<string> { "A.Gone" }).Should().NotContain(c => c.Contains("A.Gone"), "a query that failed to describe was reported as failed");
         PrepareCommand.Changes(after.Replace("Commit this file", "commit it", StringComparison.OrdinalIgnoreCase), after).Should().BeEmpty("the header's wording isn't a description");
+        PrepareCommand.Changes(after + "\n\n", after).Should().BeEmpty("trailing blank lines at EOF are not a drift");
+
+        static RegisteredQuery Keyed(string name, string key) => new(name, "select 1", "rows", [], []) { Provider = "postgres", DescriptionKey = key };
+        var overloaded = PrepareCommand.Render([(Keyed("A.Find", "k1"), Columns(("id", "bigint"))), (Keyed("A.Find", "k2"), Columns(("sku", "text")))]);
+        PrepareCommand.Changes(overloaded, overloaded).Should().BeEmpty("overloaded queries with distinct keys are both preserved");
+        var overloadedDrifted = PrepareCommand.Render([(Keyed("A.Find", "k1"), Columns(("id", "integer"))), (Keyed("A.Find", "k2"), Columns(("sku", "text")))]);
+        PrepareCommand.Changes(overloaded, overloadedDrifted).Should().Equal("  changed: A.Find");
     }
 }

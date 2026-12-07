@@ -58,7 +58,7 @@ public sealed class IncrementalityTests
 
         var outputs = result.TrackedOutputSteps.SelectMany(s => s.Value).SelectMany(s => s.Outputs).Select(o => o.Reason).ToList();
         outputs.Should().ContainSingle(r => r == IncrementalStepRunReason.Modified).And.ContainSingle(r => r == IncrementalStepRunReason.Cached);
-        result.GeneratedSources.Single(s => s.HintName.Contains("NameAsync")).SourceText.ToString().Should().Contain("__reader.GetFieldValue<string>(0)");
+        result.GeneratedSources.Single(s => s.HintName.Contains("NameAsync")).SourceText.ToString().Should().Contain("__reader.GetString(0)");
     }
 
     private static Compilation Replace(Compilation compilation, int index, string source) => compilation.ReplaceSyntaxTree(

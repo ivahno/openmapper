@@ -14,7 +14,7 @@ internal static class PostgresEmitter
     private const string Shape = "global::OpenAutoMapper.Sql.SqlShape";
     private const string DbType = "global::NpgsqlTypes.NpgsqlDbType";
 
-    public static void Emit(SourceProductionContext context, MethodModel method, bool ambiguous, DescriptionModel? description)
+    public static void Emit(SourceProductionContext context, MethodModel method, bool ambiguous, EquatableArray<DescriptionModel> descriptions)
     {
         foreach (var error in method.ShapeErrors.Items)
         {
@@ -44,7 +44,7 @@ internal static class PostgresEmitter
         string source;
         try
         {
-            source = EmitBody(method, description, Report, () => diagnostics.Any(d => d.Severity == DiagnosticSeverity.Error));
+            source = EmitBody(method, descriptions, Report, () => diagnostics.Any(d => d.Severity == DiagnosticSeverity.Error));
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
@@ -62,7 +62,7 @@ internal static class PostgresEmitter
         context.AddSource(method.HintName, source);
     }
 
-    private static string EmitBody(MethodModel method, DescriptionModel? description, Action<DiagnosticDescriptor, string[]> report, Func<bool> hasErrors)
+    private static string EmitBody(MethodModel method, EquatableArray<DescriptionModel> descriptions, Action<DiagnosticDescriptor, string[]> report, Func<bool> hasErrors)
     {
         if (method.IsReader)
         {
@@ -91,12 +91,18 @@ internal static class PostgresEmitter
             return Stub(method);
         }
 
+        if (statements.Any(s => s.HasPositionalPlaceholder))
+        {
+            // A single statement is rewritten to $1..$n at build time; a raw $1 in the SQL would alias the first parameter.
+            report(SqlDiagnostics.ParseError, new[] { method.QueryName, "positional placeholders ($1, $2) are not supported; use named @name placeholders matching the method's parameters" });
+        }
+
         var parameterCode = new List<string>();
         var registryParameters = new List<RegistryParameter>();
         var commandSql = BindParameters(method, statements, report, parameterCode, registryParameters);
 
         var key = DescriptionKey(method.Sql, registryParameters.Select(p => p.Name + ":" + p.Type));
-        var described = description is not null && description.Key == key ? description : null;
+        var described = descriptions.Items.FirstOrDefault(d => d.Key == key);
 
         bool? returnsRows;
         if (described is not null)
@@ -135,7 +141,7 @@ internal static class PostgresEmitter
 
         if (described is null)
         {
-            report(SqlDiagnostics.NotDescribed, new[] { method.QueryName, description is null ? "has no description" : "changed since it was described" });
+            report(SqlDiagnostics.NotDescribed, new[] { method.QueryName, descriptions.Count == 0 ? "has no description" : "changed since it was described" });
         }
 
         return Render(method, method.Sql, commandSql, parameterCode, registryParameters, columns, registryColumns, readerCode, mode, key);
@@ -441,11 +447,28 @@ internal static class PostgresEmitter
 
     private static string Read(ClrKind kind, string typeName, string ordinal, string? columnType, NullRead onNull, string query, string column)
     {
+        // Use non-generic typed getters on DbDataReader for standard primitives to avoid generic virtual dispatch
+        // (GetFieldValue<T>) on every column read and trim Native AOT generic metadata.
         var read = kind switch
         {
+            ClrKind.Boolean => $"__reader.GetBoolean({ordinal})",
+            ClrKind.Byte => $"checked((byte)__reader.GetInt16({ordinal}))",
+            ClrKind.Int16 => $"__reader.GetInt16({ordinal})",
+            ClrKind.Int32 => $"__reader.GetInt32({ordinal})",
+            ClrKind.Int64 => $"__reader.GetInt64({ordinal})",
+            ClrKind.Decimal => $"__reader.GetDecimal({ordinal})",
+            ClrKind.Double => $"__reader.GetDouble({ordinal})",
+            ClrKind.Single => $"__reader.GetFloat({ordinal})",
+            ClrKind.String => $"__reader.GetString({ordinal})",
+            ClrKind.DateTime => $"__reader.GetDateTime({ordinal})",
+            ClrKind.Guid => $"__reader.GetGuid({ordinal})",
             // Undescribed, an enum is read as int (its column's integer type when described).
-            ClrKind.Enum => $"checked(({typeName})__reader.GetFieldValue<{PgTypes.EnumStorage(columnType) ?? "int"}>({ordinal}))",
-            ClrKind.Byte => $"checked((byte)__reader.GetFieldValue<short>({ordinal}))",
+            ClrKind.Enum => PgTypes.EnumStorage(columnType) switch
+            {
+                "short" => $"checked(({typeName})__reader.GetInt16({ordinal}))",
+                "long" => $"checked(({typeName})__reader.GetInt64({ordinal}))",
+                _ => $"checked(({typeName})__reader.GetInt32({ordinal}))",
+            },
             _ => $"__reader.GetFieldValue<{typeName}>({ordinal})",
         };
 
@@ -463,7 +486,7 @@ internal static class PostgresEmitter
     private static string Stub(MethodModel method) => EmitText.Stub(method, GeneratedCode);
 
     private static string Render(MethodModel method, string sql, string commandSql, List<string> parameters, List<RegistryParameter> registryParameters, List<string> columns, List<RegistryColumn> registryColumns, string? reader, ReturnKind mode, string key) =>
-        RenderMethod(method, GeneratedCode, "global::Npgsql.NpgsqlCommand", sql, commandSql, "ExecuteNonQueryAsync", $", Provider = \"postgres\", DescriptionKey = \"{key}\"", parameters, registryParameters, columns, registryColumns, reader, mode);
+        RenderMethod(method, new ProviderEmit(GeneratedCode, "global::Npgsql.NpgsqlCommand", "ExecuteNonQueryAsync", $", Provider = \"postgres\", DescriptionKey = \"{key}\""), sql, commandSql, parameters, registryParameters, columns, registryColumns, reader, mode);
 
     /// <summary>
     /// The key a description must carry to apply: a 64-bit FNV-1a hash of the SQL and of each parameter's name and the

@@ -162,19 +162,35 @@ internal static class EmitText
 
     public static string Sanitize(string value) => new string(value.Select(c => char.IsLetterOrDigit(c) ? c : '_').ToArray());
 
-    /// <summary>
-    /// A generated [Sql] method: header, registry entry (not for a [SqlReader]), the expected-columns field, and the body
-    /// that creates the command, binds the parameters and calls SqlExecution. A provider gives what differs as text: its
-    /// command type (for parameter code), the SQL the command sends, the SqlExecution call that returns a row count and
-    /// the registry entry's extra fields.
-    /// </summary>
-    public static string RenderMethod(MethodModel method, string generatedCode, string commandType, string sql, string commandSql, string rowCountCall, string registryExtra, List<string> parameters, IReadOnlyList<RegistryParameter> registryParameters, List<string> columns, IReadOnlyList<RegistryColumn> registryColumns, string? reader, ReturnKind mode)
+    /// <summary>Provider-specific strings that <see cref="RenderMethod"/> stamps into the generated method.</summary>
+    public readonly struct ProviderEmit
+    {
+        public ProviderEmit(string generatedCode, string commandType, string rowCountCall, string registryExtra = "")
+        {
+            GeneratedCode = generatedCode;
+            CommandType = commandType;
+            RowCountCall = rowCountCall;
+            RegistryExtra = registryExtra;
+        }
+
+        public string GeneratedCode { get; }
+
+        public string CommandType { get; }
+
+        public string RowCountCall { get; }
+
+        public string RegistryExtra { get; }
+    }
+
+    /// <summary>A generated [Sql] method: header, registry entry (not for a [SqlReader]), the expected-columns field, and the body
+    /// that creates the command, binds the parameters and calls SqlExecution.</summary>
+    public static string RenderMethod(MethodModel method, ProviderEmit provider, string sql, string commandSql, List<string> parameters, IReadOnlyList<RegistryParameter> registryParameters, List<string> columns, IReadOnlyList<RegistryColumn> registryColumns, string? reader, ReturnKind mode)
     {
         var sb = new StringBuilder();
         Header(sb, method);
         if (!method.IsReader)
         {
-            Registry(sb, method, sql, mode, registryParameters, registryColumns, registryExtra);
+            Registry(sb, method, sql, mode, registryParameters, registryColumns, provider.RegistryExtra);
         }
 
         sb.Append('\n');
@@ -186,14 +202,14 @@ internal static class EmitText
             sb.Append('\n');
         }
 
-        Line(sb, $"{indent}{generatedCode}");
+        Line(sb, $"{indent}{provider.GeneratedCode}");
         Line(sb, $"{indent}{method.Signature}");
         Line(sb, $"{indent}{{");
         var body = indent + "    ";
         Line(sb, method.IsReader
             ? $"{body}var __command = {Identifier(method.SessionParameter)};"
             : parameters.Count > 0
-                ? $"{body}var __command = ({commandType}){Identifier(method.SessionParameter)}.CreateCommand({Literal(commandSql)});"
+                ? $"{body}var __command = ({provider.CommandType}){Identifier(method.SessionParameter)}.CreateCommand({Literal(commandSql)});"
                 : $"{body}var __command = {Identifier(method.SessionParameter)}.CreateCommand({Literal(commandSql)});");
         foreach (var line in parameters)
         {
@@ -207,7 +223,7 @@ internal static class EmitText
         {
             ReturnKind.Execute => $"{Execution}.ExecuteAsync(__command, {ct})",
             ReturnKind.Scalar => $"{Execution}.QueryFirstOrDefaultAsync<{method.ElementType}>(__command, {reader}, {ct})",
-            ReturnKind.RowCount => $"{Execution}.{rowCountCall}(__command, {ct})",
+            ReturnKind.RowCount => $"{Execution}.{provider.RowCountCall}(__command, {ct})",
             ReturnKind.FirstOrDefault => hasColumns
                 ? $"{Execution}.QueryFirstOrDefaultAsync<{method.ElementType}>(__command, {columnsField}, {name}, {reader}, {ct})"
                 : $"{Execution}.QueryFirstOrDefaultAsync<{method.ElementType}>(__command, {reader}, {ct})",

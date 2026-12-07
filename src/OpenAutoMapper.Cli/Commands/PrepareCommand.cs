@@ -109,10 +109,34 @@ internal static class PrepareCommand
 
         if (!upToDate)
         {
-            // Written beside it and moved into place, so an interrupted run leaves the old file whole.
-            var temporary = file + ".tmp";
-            await File.WriteAllTextAsync(temporary, text, cancellationToken).ConfigureAwait(false);
-            File.Move(temporary, file, overwrite: true);
+            var directory = Path.GetDirectoryName(file);
+            if (!string.IsNullOrEmpty(directory))
+            {
+                Directory.CreateDirectory(directory);
+            }
+
+            // Written to a unique sibling file and moved into place, so concurrent or interrupted runs leave the old file whole.
+            var temporary = $"{file}.{Guid.NewGuid():N}.tmp";
+            try
+            {
+                await File.WriteAllTextAsync(temporary, text, cancellationToken).ConfigureAwait(false);
+                File.Move(temporary, file, overwrite: true);
+            }
+            catch
+            {
+                try
+                {
+                    if (File.Exists(temporary))
+                    {
+                        File.Delete(temporary);
+                    }
+                }
+                catch (IOException)
+                {
+                }
+
+                throw;
+            }
         }
 
         output.WriteLine($"{(upToDate ? "Up to date" : "Wrote")} {file}: {described.Count} quer{(described.Count == 1 ? "y" : "ies")} described. Build again to check them at build time.");
@@ -127,7 +151,7 @@ internal static class PrepareCommand
         text.Append("// the queries against it. Run oam sql prepare again after changing a query or the schema; commit this file.\n");
         text.Append("// </auto-generated>\n\n");
         text.Append("using OpenAutoMapper.Sql;\n\n");
-        foreach (var (query, description) in described.OrderBy(d => d.Query.Name, StringComparer.Ordinal))
+        foreach (var (query, description) in described.OrderBy(d => d.Query.Name, StringComparer.Ordinal).ThenBy(d => d.Query.DescriptionKey, StringComparer.Ordinal))
         {
             var columns = description.Columns;
             text.Append("[assembly: SqlDescribed(").Append(Literal(query.Name)).Append(", ").Append(Literal(query.DescriptionKey));
@@ -152,7 +176,7 @@ internal static class PrepareCommand
             {
                 yield return "  missing: " + name;
             }
-            else if (previous != entry)
+            else if (!previous.SequenceEqual(entry, StringComparer.Ordinal))
             {
                 yield return "  changed: " + name;
             }
@@ -164,15 +188,29 @@ internal static class PrepareCommand
         }
     }
 
-    private static Dictionary<string, string> Entries(string text)
+    private static Dictionary<string, List<string>> Entries(string text)
     {
-        var entries = new Dictionary<string, string>(StringComparer.Ordinal);
+        var entries = new Dictionary<string, List<string>>(StringComparer.Ordinal);
         foreach (var block in Normalize(text).Split("[assembly: SqlDescribed(", StringSplitOptions.None).Skip(1))
         {
             var end = block.IndexOf("\", ", StringComparison.Ordinal);
             if (block.StartsWith("@\"", StringComparison.Ordinal) && end > 2)
             {
-                entries[block.Substring(2, end - 2).Replace("\"\"", "\"", StringComparison.Ordinal)] = block;
+                var name = block.Substring(2, end - 2).Replace("\"\"", "\"", StringComparison.Ordinal);
+                if (!entries.TryGetValue(name, out var list))
+                {
+                    entries[name] = list = new List<string>(1);
+                }
+
+                list.Add(block.TrimEnd());
+            }
+        }
+
+        foreach (var list in entries.Values)
+        {
+            if (list.Count > 1)
+            {
+                list.Sort(StringComparer.Ordinal);
             }
         }
 

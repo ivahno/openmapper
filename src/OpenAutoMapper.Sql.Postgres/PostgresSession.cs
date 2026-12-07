@@ -2,6 +2,8 @@
 
 using System;
 using System.Data.Common;
+using System.Threading;
+using System.Threading.Tasks;
 using Npgsql;
 
 namespace OpenAutoMapper.Sql.Postgres;
@@ -45,5 +47,39 @@ public sealed class PostgresSession : ISqlSession
         command.Transaction = Transaction;
         command.CommandTimeout = CommandTimeout ?? Connection.CommandTimeout;
         return command;
+    }
+}
+
+/// <summary>Convenience helpers for creating and scoping <see cref="PostgresSession"/> instances.</summary>
+public static class PostgresSessionExtensions
+{
+    /// <summary>Wraps an open <see cref="NpgsqlConnection"/> in a <see cref="PostgresSession"/>.</summary>
+    public static PostgresSession AsSession(this NpgsqlConnection connection, NpgsqlTransaction? transaction = null, int? commandTimeout = null) =>
+        new(connection, transaction, commandTimeout);
+
+    /// <summary>Opens a connection from <paramref name="dataSource"/>, runs <paramref name="work"/> with a <see cref="PostgresSession"/>, and disposes the connection.</summary>
+    public static Task<T> WithSessionAsync<T>(this NpgsqlDataSource dataSource, Func<PostgresSession, CancellationToken, Task<T>> work, CancellationToken cancellationToken = default) =>
+        WithSessionAsync(dataSource, work, commandTimeout: null, cancellationToken);
+
+    /// <summary>Opens a connection from <paramref name="dataSource"/>, runs <paramref name="work"/> with a <see cref="PostgresSession"/> using <paramref name="commandTimeout"/>, and disposes the connection.</summary>
+    public static async Task<T> WithSessionAsync<T>(this NpgsqlDataSource dataSource, Func<PostgresSession, CancellationToken, Task<T>> work, int? commandTimeout, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(dataSource);
+        ArgumentNullException.ThrowIfNull(work);
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        return await work(new PostgresSession(connection, commandTimeout: commandTimeout), cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Opens a connection from <paramref name="dataSource"/>, runs <paramref name="work"/> with a <see cref="PostgresSession"/>, and disposes the connection.</summary>
+    public static Task WithSessionAsync(this NpgsqlDataSource dataSource, Func<PostgresSession, CancellationToken, Task> work, CancellationToken cancellationToken = default) =>
+        WithSessionAsync(dataSource, work, commandTimeout: null, cancellationToken);
+
+    /// <summary>Opens a connection from <paramref name="dataSource"/>, runs <paramref name="work"/> with a <see cref="PostgresSession"/> using <paramref name="commandTimeout"/>, and disposes the connection.</summary>
+    public static async Task WithSessionAsync(this NpgsqlDataSource dataSource, Func<PostgresSession, CancellationToken, Task> work, int? commandTimeout, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(dataSource);
+        ArgumentNullException.ThrowIfNull(work);
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await work(new PostgresSession(connection, commandTimeout: commandTimeout), cancellationToken).ConfigureAwait(false);
     }
 }

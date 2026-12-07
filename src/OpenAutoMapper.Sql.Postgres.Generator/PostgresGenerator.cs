@@ -59,11 +59,11 @@ public sealed class PostgresGenerator : IIncrementalGenerator
         // One lookup per method; a changed description re-emits only the methods whose description changed.
         var emitInputs = methods
             .Combine(descriptions)
-            .Select(static (pair, _) => (Routed: pair.Left, Description: pair.Right.Find(pair.Left.Method.QueryName)))
+            .Select(static (pair, _) => (Routed: pair.Left, Descriptions: pair.Right.FindAll(pair.Left.Method.QueryName)))
             .WithTrackingName("PgEmitInput");
 
-        context.RegisterSourceOutput(emitInputs, static (spc, input) => PostgresEmitter.Emit(spc, input.Routed.Method, input.Routed.Ambiguous, input.Description));
-        context.RegisterSourceOutput(readers, static (spc, routed) => PostgresEmitter.Emit(spc, routed.Method, routed.Ambiguous, null));
+        context.RegisterSourceOutput(emitInputs, static (spc, input) => PostgresEmitter.Emit(spc, input.Routed.Method, input.Routed.Ambiguous, input.Descriptions));
+        context.RegisterSourceOutput(readers, static (spc, routed) => PostgresEmitter.Emit(spc, routed.Method, routed.Ambiguous, EquatableArray<DescriptionModel>.Empty));
     }
 
     // [assembly: SqlDescribed(...)], [assembly: SqlDescribedAttribute(...)], qualified or not.
@@ -141,20 +141,41 @@ internal sealed record DescriptionModel(string Name, string Key, EquatableArray<
 /// <summary>All descriptions of the project, by query name (built once per change of any description).</summary>
 internal sealed class DescriptionIndex : IEquatable<DescriptionIndex>
 {
-    private readonly Dictionary<string, DescriptionModel> _byName = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, EquatableArray<DescriptionModel>> _byName = new(StringComparer.Ordinal);
 
     public DescriptionIndex(EquatableArray<DescriptionModel> items)
     {
         Items = items;
+        var grouped = new Dictionary<string, List<DescriptionModel>>(StringComparer.Ordinal);
         foreach (var item in items.Items)
         {
-            _byName[item.Name] = item;
+            if (!grouped.TryGetValue(item.Name, out var list))
+            {
+                grouped[item.Name] = list = new List<DescriptionModel>(1);
+            }
+
+            // Last wins when the same (name, key) appears twice; distinct keys stay separate for overloaded methods.
+            var existing = list.FindIndex(d => d.Key == item.Key);
+            if (existing >= 0)
+            {
+                list[existing] = item;
+            }
+            else
+            {
+                list.Add(item);
+            }
+        }
+
+        foreach (var pair in grouped)
+        {
+            _byName[pair.Key] = EquatableArray<DescriptionModel>.From(pair.Value);
         }
     }
 
     public EquatableArray<DescriptionModel> Items { get; }
 
-    public DescriptionModel? Find(string name) => _byName.TryGetValue(name, out var description) ? description : null;
+    public EquatableArray<DescriptionModel> FindAll(string name) =>
+        _byName.TryGetValue(name, out var descriptions) ? descriptions : EquatableArray<DescriptionModel>.Empty;
 
     public bool Equals(DescriptionIndex? other) => other is not null && Items.Equals(other.Items);
 

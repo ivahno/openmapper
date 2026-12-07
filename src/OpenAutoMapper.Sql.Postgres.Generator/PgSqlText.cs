@@ -51,6 +51,9 @@ internal static class PgSqlText
         /// </summary>
         public bool MayNullTableColumns { get; internal set; }
 
+        /// <summary>Whether the statement contains an unquoted PostgreSQL positional placeholder ($1, $2, ...).</summary>
+        public bool HasPositionalPlaceholder { get; internal set; }
+
         internal bool HasText { get; set; }
 
         /// <summary>
@@ -116,6 +119,7 @@ internal static class PgSqlText
         // What the port finds, in order; statements are built from it afterwards, so nothing here changes how the
         // state machine (Npgsql's) moves through the text.
         var placeholders = new List<Placeholder>();
+        var positionalPlaceholders = new List<int>();
         var boundaries = new List<int>();
         var code = sql.ToCharArray();
 
@@ -435,6 +439,11 @@ internal static class PgSqlText
                 goto DollarQuotedInFirstDelim;
             }
 
+            if (ch is >= '0' and <= '9')
+            {
+                positionalPlaceholders.Add(i - 1);
+            }
+
             if (ch >= 0x100)
             {
                 // PostgreSQL takes any non-ASCII character into a tag, Npgsql none above U+00FF ($€a$ is a tag to one only).
@@ -596,12 +605,19 @@ internal static class PgSqlText
         boundaries.Add(end);
         var from = 0;
         var next = 0;
+        var nextPositional = 0;
         foreach (var boundary in boundaries)
         {
             var statement = new Statement { Start = from, End = boundary };
             while (next < placeholders.Count && placeholders[next].Start < boundary)
             {
                 statement.Placeholders.Add(placeholders[next++]);
+            }
+
+            while (nextPositional < positionalPlaceholders.Count && positionalPlaceholders[nextPositional] < boundary)
+            {
+                statement.HasPositionalPlaceholder = true;
+                nextPositional++;
             }
 
             ReadWords(code, from, boundary, statement);
@@ -667,31 +683,31 @@ internal static class PgSqlText
     /// </summary>
     public static (string Sql, List<string> Order) ToPositional(string sql, Statement statement, ICollection<string> parameters)
     {
-        var order = new List<string>();
+        var canonical = new Dictionary<string, string>(parameters.Count, StringComparer.OrdinalIgnoreCase);
+        foreach (var parameter in parameters)
+        {
+            if (!canonical.ContainsKey(parameter))
+            {
+                canonical[parameter] = parameter;
+            }
+        }
+
+        var order = new List<string>(parameters.Count);
+        var positions = new Dictionary<string, int>(parameters.Count, StringComparer.OrdinalIgnoreCase);
         var text = new StringBuilder(statement.End - statement.Start);
         var copied = statement.Start;
         foreach (var placeholder in statement.Placeholders)
         {
-            string? name = null;
-            foreach (var parameter in parameters)
-            {
-                if (string.Equals(parameter, placeholder.Name, StringComparison.OrdinalIgnoreCase))
-                {
-                    name = parameter;
-                    break;
-                }
-            }
-
-            if (name is null)
+            if (!canonical.TryGetValue(placeholder.Name, out var name))
             {
                 continue;
             }
 
-            var index = order.FindIndex(n => string.Equals(n, name, StringComparison.OrdinalIgnoreCase));
-            if (index < 0)
+            if (!positions.TryGetValue(name, out var index))
             {
+                index = order.Count;
                 order.Add(name);
-                index = order.Count - 1;
+                positions[name] = index;
             }
 
             text.Append(sql, copied, placeholder.Start - copied).Append('$').Append(index + 1);
