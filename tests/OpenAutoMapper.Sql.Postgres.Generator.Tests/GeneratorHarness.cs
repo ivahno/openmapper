@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.Diagnostics;
 
 namespace OpenAutoMapper.Sql.Postgres.Generator.Tests;
 
@@ -57,7 +58,22 @@ internal static class GeneratorHarness
             generators.Add(new OpenAutoMapper.Sql.SqlServer.Generator.SqlServerGenerator().AsSourceGenerator());
         }
 
-        GeneratorDriver driver = CSharpGeneratorDriver.Create(generators, driverOptions: new GeneratorDriverOptions(IncrementalGeneratorOutputKind.None, trackIncrementalGeneratorSteps: true));
+        // What the packages' buildTransitive props say: which SQL generators run (ADR 0003 D5).
+        var properties = new Dictionary<string, string>();
+        if (includeSqlServerGenerator)
+        {
+            properties["build_property.OamSqlServerGenerator"] = "true";
+        }
+
+        if (includePostgresGenerator)
+        {
+            properties["build_property.OamSqlPostgresGenerator"] = "true";
+        }
+
+        GeneratorDriver driver = CSharpGeneratorDriver.Create(
+            generators,
+            optionsProvider: new Options(properties),
+            driverOptions: new GeneratorDriverOptions(IncrementalGeneratorOutputKind.None, trackIncrementalGeneratorSteps: true));
         driver = driver.RunGeneratorsAndUpdateCompilation(compilation, out var output, out var diagnostics);
         var errors = output.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).ToImmutableArray();
         var generated = driver.GetRunResult().GeneratedTrees.Select(t => t.ToString()).ToArray();
@@ -72,4 +88,20 @@ internal static class GeneratorHarness
         $"ColumnNames = new string[] {{ {string.Join(", ", columns.Select(c => "\"" + c.Name + "\""))} }}, " +
         $"ColumnTypes = new string[] {{ {string.Join(", ", columns.Select(c => "\"" + c.Type + "\""))} }}, " +
         $"ColumnNullability = new string[] {{ {string.Join(", ", columns.Select(c => "\"" + c.Nullability + "\""))} }})]";
+}
+
+internal sealed class Options(Dictionary<string, string> global) : AnalyzerConfigOptionsProvider
+{
+    public override AnalyzerConfigOptions GlobalOptions { get; } = new Values(global);
+
+    public override AnalyzerConfigOptions GetOptions(SyntaxTree tree) => Values.Empty;
+
+    public override AnalyzerConfigOptions GetOptions(AdditionalText textFile) => Values.Empty;
+
+    private sealed class Values(Dictionary<string, string> values) : AnalyzerConfigOptions
+    {
+        public static readonly Values Empty = new([]);
+
+        public override bool TryGetValue(string key, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out string? value) => values.TryGetValue(key, out value);
+    }
 }

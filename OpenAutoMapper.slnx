@@ -27,6 +27,7 @@
     <Project Path="tests/OpenAutoMapper.Sql.Postgres.Generator.Tests/OpenAutoMapper.Sql.Postgres.Generator.Tests.csproj" />
     <Project Path="tests/OpenAutoMapper.Cli.Tests/OpenAutoMapper.Cli.Tests.csproj" />
     <Project Path="tests/OpenAutoMapper.Sql.IntegrationTests/OpenAutoMapper.Sql.IntegrationTests.csproj" />
+    <Project Path="tests/OpenAutoMapper.Sql.Postgres.IntegrationTests/OpenAutoMapper.Sql.Postgres.IntegrationTests.csproj" />
   </Folder>
   <Folder Name="/samples/">
     <Project Path="samples/OpenAutoMapper.Samples.Basic/OpenAutoMapper.Samples.Basic.csproj" />

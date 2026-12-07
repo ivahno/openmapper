@@ -1,0 +1,13 @@
+<Project>
+  <!--
+    Packed as buildTransitive/OpenAutoMapper.Sql.SqlServer.props, beside the generator it announces: it flows to
+    consumers exactly as that generator does. Each SQL generator reads the other's property to know whether both run;
+    an [Sql] method on ISqlSession then needs a provider's session type (ADR 0003 D5, OMSQL022).
+  -->
+  <PropertyGroup>
+    <OamSqlServerGenerator>true</OamSqlServerGenerator>
+  </PropertyGroup>
+  <ItemGroup>
+    <CompilerVisibleProperty Include="OamSqlServerGenerator" />
+  </ItemGroup>
+</Project>

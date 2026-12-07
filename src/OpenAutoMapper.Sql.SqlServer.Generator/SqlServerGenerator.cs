@@ -24,13 +24,11 @@ public sealed class SqlServerGenerator : IIncrementalGenerator
 
     public void Initialize(IncrementalGeneratorInitializationContext context)
     {
-        // ADR 0003 D5: a method on ISqlSession is SQL Server's unless only the PostgreSQL provider is referenced; a
-        // PostgresSession method is never this generator's.
-        var postgresOnly = context.CompilationProvider
-            .Select(static (compilation, _) =>
-                compilation.GetTypeByMetadataName("OpenAutoMapper.Sql.Postgres.PostgresSession") is not null
-                && compilation.GetTypeByMetadataName("OpenAutoMapper.Sql.SqlServer.SqlServerSession") is null)
-            .WithTrackingName("SqlPostgresOnly");
+        // ADR 0003 D5: a method on ISqlSession is SQL Server's unless the PostgreSQL generator runs too (announced by its
+        // package's build property); then the PostgreSQL generator reports OMSQL022. PostgresSession methods are never mine.
+        var postgresGenerator = context.AnalyzerConfigOptionsProvider
+            .Select(static (options, _) => options.GlobalOptions.TryGetValue("build_property.OamSqlPostgresGenerator", out var value) && string.Equals(value, "true", StringComparison.OrdinalIgnoreCase))
+            .WithTrackingName("SqlPostgresGenerator");
 
         var methods = context.SyntaxProvider.ForAttributeWithMetadataName(
                 SqlNames.SqlAttribute,
@@ -38,7 +36,7 @@ public sealed class SqlServerGenerator : IIncrementalGenerator
                 static (ctx, ct) => MethodReader.Read(ctx, isReader: false, SqlServerRules.Instance, ct))
             .Where(static m => m is not null)
             .Select(static (m, _) => m!)
-            .Combine(postgresOnly)
+            .Combine(postgresGenerator)
             .Where(static pair => IsMine(pair.Left, pair.Right))
             .Select(static (pair, _) => pair.Left)
             .WithTrackingName("SqlMethods");
@@ -49,7 +47,7 @@ public sealed class SqlServerGenerator : IIncrementalGenerator
                 static (ctx, ct) => MethodReader.Read(ctx, isReader: true, SqlServerRules.Instance, ct))
             .Where(static m => m is not null)
             .Select(static (m, _) => m!)
-            .Combine(postgresOnly)
+            .Combine(postgresGenerator)
             .Where(static pair => IsMine(pair.Left, pair.Right))
             .Select(static (pair, _) => pair.Left)
             .WithTrackingName("SqlReaders");
@@ -106,8 +104,8 @@ public sealed class SqlServerGenerator : IIncrementalGenerator
         context.RegisterSourceOutput(readers, static (spc, method) => SqlEmitter.Emit(spc, method, BoundSql.Reader));
     }
 
-    private static bool IsMine(MethodModel method, bool postgresOnly) =>
-        method.Session == SessionKind.SqlServer || method.Session == SessionKind.Neutral && !postgresOnly;
+    private static bool IsMine(MethodModel method, bool postgresGenerator) =>
+        method.Session == SessionKind.SqlServer || method.Session == SessionKind.Neutral && !postgresGenerator;
 
     private static ColumnModel? ReadColumn(AttributeData attribute)
     {

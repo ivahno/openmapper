@@ -19,6 +19,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="OpenAutoMapper.Cli.Tests" />
     <InternalsVisibleTo Include="OpenAutoMapper.Sql.IntegrationTests" />
+    <InternalsVisibleTo Include="OpenAutoMapper.Sql.Postgres.IntegrationTests" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../OpenAutoMapper.Sql.SqlServer/OpenAutoMapper.Sql.SqlServer.csproj" />

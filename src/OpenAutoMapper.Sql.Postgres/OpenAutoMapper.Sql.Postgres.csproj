@@ -46,6 +46,7 @@
   <ItemGroup>
     <!-- A clear build error instead of silently generating nothing on a compiler too old to load the generator. -->
     <None Include="$(MSBuildThisFileDirectory)../../eng/packaging/compiler-check.targets" Pack="true" PackagePath="buildTransitive/OpenAutoMapper.Sql.Postgres.targets" Visible="false" />
+    <None Include="$(MSBuildThisFileDirectory)../../eng/packaging/postgres-generator.props" Pack="true" PackagePath="buildTransitive/OpenAutoMapper.Sql.Postgres.props" Visible="false" />
     <None Include="$(_StagedPgGeneratorPath)"
           Pack="true"
           PackagePath="analyzers/dotnet/cs"

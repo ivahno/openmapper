@@ -71,9 +71,8 @@ internal static class SqlDiagnostics
         "The SQL of '{0}' {1}, so its result is mapped by name and checked when it runs; run 'oam sql prepare' to check it at build time",
         Category, DiagnosticSeverity.Warning, isEnabledByDefault: true);
 
-    public static readonly DiagnosticDescriptor AmbiguousProvider = new("OMSQL022", "ISqlSession with both providers",
-        "'{0}' takes ISqlSession and the project references both SQL Server and PostgreSQL, so it is written as a SQL Server query; take PostgresSession for PostgreSQL (or SqlServerSession to say it's SQL Server)",
-        Category, DiagnosticSeverity.Warning, isEnabledByDefault: true);
+    public static readonly DiagnosticDescriptor AmbiguousProvider = Error("OMSQL022", "Provider is ambiguous",
+        "'{0}' takes ISqlSession, and the project has both the SQL Server and the PostgreSQL generator; take SqlServerSession or PostgresSession instead");
 
     private static readonly System.Collections.Generic.Dictionary<string, DiagnosticDescriptor> _byId = new[]
     {

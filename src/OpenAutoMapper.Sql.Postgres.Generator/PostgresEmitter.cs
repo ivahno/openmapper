@@ -23,12 +23,10 @@ internal static class PostgresEmitter
 
         if (ambiguous)
         {
-            // The SQL Server generator writes it (ADR 0003 D5); this one only says so.
             context.ReportDiagnostic(Diagnostic.Create(SqlDiagnostics.AmbiguousProvider, method.Location.ToLocation(), method.QueryName));
-            return;
         }
 
-        if (method.ShapeErrors.Count > 0)
+        if (method.ShapeErrors.Count > 0 || ambiguous)
         {
             // ADR 0001 D5: always a body, so the build shows the OMSQL error and not CS8795 as well. It throws.
             if (method.CanStub)

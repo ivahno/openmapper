@@ -152,7 +152,11 @@ internal static class PrepareCommand
 
     private static string Normalize(string text) => text.Replace("\r\n", "\n", StringComparison.Ordinal);
 
-    private static string Array(IEnumerable<string> values) => "new string[] { " + string.Join(", ", values.Select(Literal)) + " }";
+    private static string Array(IEnumerable<string> values)
+    {
+        var items = string.Join(", ", values.Select(Literal));
+        return items.Length == 0 ? "new string[] { }" : "new string[] { " + items + " }";
+    }
 
     private static string Literal(string value) => "@\"" + value.Replace("\"", "\"\"", StringComparison.Ordinal) + "\"";
 }

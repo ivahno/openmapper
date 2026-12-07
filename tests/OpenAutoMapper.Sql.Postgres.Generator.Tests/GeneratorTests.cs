@@ -157,22 +157,23 @@ public sealed class GeneratorTests
     }
 
     [Fact]
-    public void ISqlSession_with_both_providers_is_SQL_Server_s_with_a_warning()
+    public void ISqlSession_with_both_generators_is_ambiguous()
     {
         var run = Run([Queries(Find)], withSqlServer: true, includeSqlServerGenerator: true);
 
-        run.Ids().Should().Contain("OMSQL022");
-        run.GeneratedSources.Should().ContainSingle().Which.Should().Contain("OpenAutoMapper.Sql.SqlServer.Generator", "SQL Server keeps ISqlSession methods, as in 1.1");
+        run.Ids().Should().Equal("OMSQL022");
+        run.CompilationErrors.Should().BeEmpty("the PostgreSQL generator writes a throwing body; the SQL Server generator stays out");
+        run.GeneratedSources.Should().ContainSingle().Which.Should().Contain("throw new global::System.InvalidOperationException");
     }
 
     [Fact]
-    public void A_provider_referenced_without_its_generator_takes_nothing_away()
+    public void A_provider_s_runtime_without_its_generator_takes_nothing_away()
     {
-        // A SQL Server project that gets the PostgreSQL runtime transitively (no PostgreSQL generator) keeps its methods.
-        var run = Run([Queries(Find)], withSqlServer: true, includeSqlServerGenerator: true, includePostgresGenerator: false);
-
-        run.Ids().Should().NotContain("OMSQL022");
-        run.GeneratedSources.Should().ContainSingle().Which.Should().Contain("OpenAutoMapper.Sql.SqlServer.Generator");
+        // A project that gets the SQL Server runtime transitively (not its generator) keeps its methods PostgreSQL's,
+        // and the reverse: only the generators that run decide.
+        Run([Queries(Find)], withSqlServer: true).Ids().Should().Equal("OMSQL021");
+        var sqlServerOnly = Run([Queries(Find)], withSqlServer: true, includeSqlServerGenerator: true, includePostgresGenerator: false);
+        sqlServerOnly.GeneratedSources.Should().ContainSingle().Which.Should().Contain("OpenAutoMapper.Sql.SqlServer.Generator");
     }
 
     [Fact]

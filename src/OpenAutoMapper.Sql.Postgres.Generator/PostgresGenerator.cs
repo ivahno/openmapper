@@ -17,11 +17,12 @@ public sealed class PostgresGenerator : IIncrementalGenerator
 
     public void Initialize(IncrementalGeneratorInitializationContext context)
     {
-        // ADR 0003 D5: a method on ISqlSession is PostgreSQL's unless SQL Server is referenced too; then the SQL Server
-        // generator writes it and this one only warns (OMSQL022). A SqlServerSession method is never this generator's.
-        var sqlServerReferenced = context.CompilationProvider
-            .Select(static (compilation, _) => compilation.GetTypeByMetadataName("OpenAutoMapper.Sql.SqlServer.SqlServerSession") is not null)
-            .WithTrackingName("PgSqlServerReferenced");
+        // ADR 0003 D5: a method on ISqlSession is PostgreSQL's unless the SQL Server generator runs too (announced by its
+        // package's build property): then it is ambiguous, reported here (OMSQL022) with a throwing body, and the SQL
+        // Server generator stays out. A SqlServerSession method is never this generator's.
+        var sqlServerGenerator = context.AnalyzerConfigOptionsProvider
+            .Select(static (options, _) => options.GlobalOptions.TryGetValue("build_property.OamSqlServerGenerator", out var value) && string.Equals(value, "true", System.StringComparison.OrdinalIgnoreCase))
+            .WithTrackingName("PgSqlServerGenerator");
 
         var methods = context.SyntaxProvider.ForAttributeWithMetadataName(
                 SqlNames.SqlAttribute,
@@ -29,7 +30,7 @@ public sealed class PostgresGenerator : IIncrementalGenerator
                 static (ctx, ct) => MethodReader.Read(ctx, isReader: false, PostgresRules.Instance, ct))
             .Where(static m => m is not null && m.Session != SessionKind.SqlServer)
             .Select(static (m, _) => m!)
-            .Combine(sqlServerReferenced)
+            .Combine(sqlServerGenerator)
             .Select(static (pair, _) => new RoutedMethod(pair.Left, pair.Left.Session == SessionKind.Neutral && pair.Right))
             .WithTrackingName("PgMethods");
 
@@ -39,7 +40,7 @@ public sealed class PostgresGenerator : IIncrementalGenerator
                 static (ctx, ct) => MethodReader.Read(ctx, isReader: true, PostgresRules.Instance, ct))
             .Where(static m => m is not null && m.Session != SessionKind.SqlServer)
             .Select(static (m, _) => m!)
-            .Combine(sqlServerReferenced)
+            .Combine(sqlServerGenerator)
             .Select(static (pair, _) => new RoutedMethod(pair.Left, pair.Left.Session == SessionKind.Neutral && pair.Right))
             .WithTrackingName("PgReaders");
 
