@@ -67,7 +67,7 @@ For a detailed walkthrough, see the [Getting Started guide](getting-started.md).
 
 ## Architecture
 
-OpenAutoMapper is composed of five packages:
+OpenAutoMapper is composed of four packages and a source generator:
 
 ```
 OpenAutoMapper.Abstractions (netstandard2.0; net8.0; net10.0; net11.0)
@@ -76,7 +76,7 @@ OpenAutoMapper.Abstractions (netstandard2.0; net8.0; net10.0; net11.0)
 OpenAutoMapper.Core (net8.0; net10.0; net11.0)
     Profile, MapperConfiguration, fluent API implementation.
         |
-OpenAutoMapper.Generator (netstandard2.0)
+OpenAutoMapper.Generator (netstandard2.0, not a package of its own)
     Roslyn incremental source generator. Emits mapping code at compile time.
         |
 OpenAutoMapper (net8.0; net10.0; net11.0)

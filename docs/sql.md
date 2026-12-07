@@ -142,7 +142,7 @@ A `[Sql]` method is `static partial` in a `partial` (non-generic) type. It takes
 `Task<int>` is a row count only when the statement that runs last modifies data: `PRINT`, `SET`, `COMMIT` and the
 end of a `TRY` block reset the count, so SQL that ends with one is an error (OMSQL002), not a silent 0.
 
-Result types are classes with settable properties or positional records. Readers resolve column positions by name once per result set. The generated code follows your
+Result types are classes with settable properties or positional records (`[SqlIgnore]` on a member, or on a record's constructor parameter, leaves it out). For SQL written in code, readers check the result's column names once per result set and then read by position; a procedure's result is matched to members by name. The generated code follows your
 project's nullable context, with or without nullable reference types.
 
 ## Parameters

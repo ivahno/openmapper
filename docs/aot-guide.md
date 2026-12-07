@@ -189,7 +189,7 @@ Add an AOT publish step to your CI pipeline to catch regressions early:
 
 This means the source generator did not emit a mapper implementation. Common causes:
 
-1. The `OpenAutoMapper.Generator` package is not referenced (or not referenced as an analyzer).
+1. The generator isn't loaded: reference the `OpenAutoMapper` package (it carries the generator; `oam doctor` checks this), and build with the .NET SDK 10.0.100 or later (an older compiler can't load it, error `OM0001`).
 2. There are no `CreateMap` calls or `[AutoMap]` attributes in the project.
 3. A diagnostic error (OM1001-OM1004) prevented code generation.
 
