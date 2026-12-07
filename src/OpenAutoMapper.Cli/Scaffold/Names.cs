@@ -115,7 +115,7 @@ internal static class Names
         if (name.EndsWith("[]", StringComparison.Ordinal))
         {
             var element = PostgresClrType(name.Substring(0, name.Length - 2));
-            return element is null or "byte[]" ? null : element + "[]";
+            return element is null || element.EndsWith("[]", StringComparison.Ordinal) ? null : element + "[]";
         }
 
         return name switch

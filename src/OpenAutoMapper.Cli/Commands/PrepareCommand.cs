@@ -217,7 +217,7 @@ internal static class PrepareCommand
         return entries;
     }
 
-    private static string Normalize(string text) => text.Replace("\r\n", "\n", StringComparison.Ordinal);
+    private static string Normalize(string text) => text.ReplaceLineEndings("\n");
 
     private static string Array(IEnumerable<string> values)
     {

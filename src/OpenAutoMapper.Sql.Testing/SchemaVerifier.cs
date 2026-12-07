@@ -201,12 +201,13 @@ public sealed class SchemaVerifier
             return;
         }
 
+        var isPostgres = string.Equals(query.Provider, "postgres", StringComparison.OrdinalIgnoreCase);
         if (query.Returns == "scalar")
         {
             // Read by position; a NULL in a non-nullable value-type scalar gives default (documented), so no nullability check.
             if (query.Columns.Count > 0)
             {
-                CheckType(query.Columns[0], columns[0], "The first column", exactTypes, findings);
+                CheckType(query.Columns[0], columns[0], "The first column", exactTypes, isPostgres, findings);
             }
 
             return;
@@ -227,7 +228,7 @@ public sealed class SchemaVerifier
 
             used.Add(actual);
             var label = expected.Name.Length == 0 ? "The first column" : $"Column '{expected.Name}'";
-            CheckType(expected, actual, label, exactTypes, findings);
+            CheckType(expected, actual, label, exactTypes, isPostgres, findings);
             if (actual.IsNullable && actual.NullabilityKnown && !expected.AcceptsNull)
             {
                 // The build knew it was NOT NULL: the database changed. Otherwise (expressions, CAST, procedures)
@@ -244,12 +245,13 @@ public sealed class SchemaVerifier
         }
     }
 
-    private void CheckType(RegisteredColumn expected, DescribedColumn actual, string what, bool exactTypes, List<QueryFinding> findings)
+    private void CheckType(RegisteredColumn expected, DescribedColumn actual, string what, bool exactTypes, bool isPostgres, List<QueryFinding> findings)
     {
         var fits = _describer.Fits(actual.StoreType, expected.Kind);
         if (exactTypes && expected.StoreType.Length > 0 && !_describer.SameType(expected.StoreType, actual.StoreType))
         {
-            findings.Add(Error($"{what} is {actual.StoreType} in the database but was {expected.StoreType} when the code was built{(fits ? "" : $", and it can't be read into {expected.Kind}")}; regenerate the table metadata."));
+            var action = isPostgres ? "run oam sql prepare" : "regenerate the table metadata";
+            findings.Add(Error($"{what} is {actual.StoreType} in the database but was {expected.StoreType} when the code was built{(fits ? "" : $", and it can't be read into {expected.Kind}")}; {action}."));
         }
         else if (!fits)
         {

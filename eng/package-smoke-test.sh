@@ -436,6 +436,37 @@ if (cd "$STRICT" && dotnet build -c "$CONFIG" -f "$tfm") >"$WORK/pg-strict-3.log
 fi
 echo "    OK: OMSQL021 an error, a warning with OamSqlPrepare=true, an error again in the next ordinary build"
 
+# A multi-line SQL literal checked out with CRLF must match a description prepared with LF (without exempting OMSQL021).
+echo "==> PostgreSQL: CRLF multi-line SQL matches LF-prepared description"
+PG_CRLF="$WORK/pg-crlf"
+mkdir -p "$PG_CRLF"
+cp "$STRICT/pg-consumer.csproj" "$PG_CRLF/pg-crlf.csproj"
+printf '%s\r\n' \
+  'using OpenAutoMapper.Sql;' \
+  'namespace PgCrlf;' \
+  'public static partial class Queries' \
+  '{' \
+  '    [Sql("""' \
+  '        select sku' \
+  '        from shop.item' \
+  '        where sku = @sku' \
+  '        """)]' \
+  '    public static partial Task<string?> FindSkuAsync(this ISqlSession session, string sku, CancellationToken cancellationToken);' \
+  '}' \
+  'public static class Program { public static int Main() => 0; }' \
+  > "$PG_CRLF/Program.cs"
+cat > "$PG_CRLF/SqlDescriptions.cs" <<'EOF'
+using OpenAutoMapper.Sql;
+
+[assembly: SqlDescribed(@"PgCrlf.Queries.FindSkuAsync", @"79d07efaae64fd19",
+    ColumnNames = new string[] { @"sku" },
+    ColumnTypes = new string[] { @"character varying" },
+    ColumnNullability = new string[] { @"not null" })]
+EOF
+(cd "$PG_CRLF" && dotnet build -c "$CONFIG" -f "$tfm") >"$WORK/pg-crlf.log" 2>&1 \
+  || fail "a CRLF multi-line query failed to match its LF description under warnings-as-errors" "$WORK/pg-crlf.log"
+echo "    OK: CRLF multi-line SQL matches LF-prepared description cleanly"
+
 echo "==> Both SQL generators: a library on one provider, an app on the other"
 if (cd "$WORK/routing-both/App" && dotnet build -c "$CONFIG") >"$WORK/routing-both.log" 2>&1; then
   fail "an ISqlSession method with both generators built; expected OMSQL022" "$WORK/routing-both.log"

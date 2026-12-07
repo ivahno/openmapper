@@ -16,6 +16,9 @@ public sealed class PostgresCliTests
     [Theory]
     [InlineData("Host=db;Database=shop;Username=app;Password=x", true)]
     [InlineData("host = db ; database = shop", true)]
+    [InlineData("Server=db;Port=5432;Database=shop;Username=app", true)]
+    [InlineData("postgres://app:x@db:5432/shop", true)]
+    [InlineData("postgresql://app:x@db/shop", true)]
     [InlineData("Server=db;Database=shop;Integrated Security=true", false)]
     [InlineData("Data Source=db;Initial Catalog=shop", false)]
     [InlineData("not a connection string at all", false)]
@@ -58,6 +61,8 @@ public sealed class PostgresCliTests
     [InlineData("numeric(12,2)[]", "decimal[]")]
     [InlineData("xid", "uint")]
     [InlineData("bytea[]", null)]
+    [InlineData("integer[][]", null)]
+    [InlineData("text[][]", null)]
     [InlineData("shop.status", null)]
     public void PostgreSQL_types_to_CSharp(string type, string? expected) =>
         Names.PostgresClrType(type).Should().Be(expected);
@@ -121,6 +126,8 @@ public sealed class PostgresCliTests
         PrepareCommand.Changes(before, after, new HashSet<string> { "A.Gone" }).Should().NotContain(c => c.Contains("A.Gone"), "a query that failed to describe was reported as failed");
         PrepareCommand.Changes(after.Replace("Commit this file", "commit it", StringComparison.OrdinalIgnoreCase), after).Should().BeEmpty("the header's wording isn't a description");
         PrepareCommand.Changes(after + "\n\n", after).Should().BeEmpty("trailing blank lines at EOF are not a drift");
+        PrepareCommand.Changes(after.Replace("\n", "\r\n", StringComparison.Ordinal), after).Should().BeEmpty("CRLF checkouts are not a drift");
+        PrepareCommand.Changes(after.Replace("\n", "\r", StringComparison.Ordinal), after).Should().BeEmpty("lone CR line endings are not a drift");
 
         static RegisteredQuery Keyed(string name, string key) => new(name, "select 1", "rows", [], []) { Provider = "postgres", DescriptionKey = key };
         var overloaded = PrepareCommand.Render([(Keyed("A.Find", "k1"), Columns(("id", "bigint"))), (Keyed("A.Find", "k2"), Columns(("sku", "text")))]);

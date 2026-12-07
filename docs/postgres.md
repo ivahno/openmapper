@@ -152,7 +152,9 @@ SQL (`@attrs::jsonb`) works too. A placeholder `@name` without a method paramete
 leave it in the SQL, where PostgreSQL reads `@` as its absolute-value operator.
 
 The generator reads placeholders, strings and comments exactly as Npgsql does, and sends a single statement with
-positional placeholders (`$1`), rewritten once at build time, so Npgsql doesn't rewrite it on every call. The few
+positional placeholders (`$1`), rewritten once at build time, so Npgsql doesn't rewrite it on every call. Because the
+SQL text is constant and every parameter is typed, enabling Npgsql's `Max Auto Prepare` in the connection string lets
+Npgsql auto-prepare hot queries with no code changes. The few
 spellings Npgsql and PostgreSQL read differently (a `$` or a dollar-quote tag next to a character above U+00FF, `e'`
 right after a digit or `_`, a placeholder named `e` before a string) are an error (OMSQL001): a space fixes them. This
 assumes `standard_conforming_strings` is on, PostgreSQL's default since 9.1 (`oam sql prepare` refuses a database with

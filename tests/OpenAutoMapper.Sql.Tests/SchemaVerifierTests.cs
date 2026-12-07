@@ -88,7 +88,13 @@ public sealed class SchemaVerifierTests
     {
         var report = await Verify(_rows, [_matching[0], _matching[1] with { StoreType = "nvarchar(80)" }, _matching[2]]);
 
-        report.Errors.Single().Message.Should().Contain("is nvarchar(80) in the database but was nvarchar(50)").And.NotContain("can't be read");
+        report.Errors.Single().Message.Should().Contain("is nvarchar(80) in the database but was nvarchar(50)")
+            .And.Contain("regenerate the table metadata")
+            .And.NotContain("can't be read");
+
+        var postgresReport = await Verify(_rows with { Provider = "postgres" }, [_matching[0], _matching[1] with { StoreType = "nvarchar(80)" }, _matching[2]]);
+        postgresReport.Errors.Single().Message.Should().Contain("run oam sql prepare")
+            .And.NotContain("regenerate the table metadata");
     }
 
     [Fact]

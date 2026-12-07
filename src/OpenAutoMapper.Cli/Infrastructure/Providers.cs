@@ -24,13 +24,20 @@ internal static class Providers
             _ => throw new CliException($"Unknown provider '{value}'; use sqlserver or postgres."),
         };
 
-    /// <summary>The provider of a connection string: PostgreSQL when it names a Host (Npgsql's key), else SQL Server.</summary>
+    /// <summary>The provider of a connection string: PostgreSQL when it is a postgres/postgresql URI or names a Host or Username (Npgsql's keys), else SQL Server.</summary>
     public static SqlProvider Detect(string connectionString)
     {
+        var trimmed = connectionString.TrimStart();
+        if (trimmed.StartsWith("postgres://", StringComparison.OrdinalIgnoreCase)
+            || trimmed.StartsWith("postgresql://", StringComparison.OrdinalIgnoreCase))
+        {
+            return SqlProvider.Postgres;
+        }
+
         try
         {
             var builder = new DbConnectionStringBuilder { ConnectionString = connectionString };
-            return builder.ContainsKey("Host") ? SqlProvider.Postgres : SqlProvider.SqlServer;
+            return builder.ContainsKey("Host") || builder.ContainsKey("Username") ? SqlProvider.Postgres : SqlProvider.SqlServer;
         }
         catch (ArgumentException)
         {

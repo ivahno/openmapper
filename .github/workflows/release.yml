@@ -54,6 +54,16 @@ jobs:
       - name: Assert SQL integration tests ran
         run: python3 eng/assert-tests-ran.py TestResults/sql 2
 
+      - name: PostgreSQL integration tests (PostgreSQL 18 via Testcontainers)
+        env:
+          OAM_SQL_INTEGRATION: '1'
+        run: >
+          dotnet test tests/OpenAutoMapper.Sql.Postgres.IntegrationTests --no-build -c Release
+          --logger trx --results-directory TestResults/pg
+
+      - name: Assert PostgreSQL integration tests ran
+        run: python3 eng/assert-tests-ran.py TestResults/pg 2
+
       # Same script as the CI release dry run and the package smoke test.
       - name: Pack and verify
         run: PACK_VERSION="${{ env.VERSION }}" GENERATE_SBOM=1 ./eng/pack-and-verify.sh nupkg

@@ -95,4 +95,12 @@ public sealed class DotnetOutputTests
         analyzers.Should().ContainSingle();
         assets.Should().Be("/src/App/obj/project.assets.json");
     }
+
+    [Fact]
+    public void Tail_normalizes_CRLF_line_endings()
+    {
+        var tailed = Dotnet.Tail("line 1\r\n\r\nline 2\r\n");
+
+        tailed.Should().Be("line 1\nline 2");
+    }
 }

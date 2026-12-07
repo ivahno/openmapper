@@ -146,7 +146,7 @@ internal static class Dotnet
 
     public static string Tail(string text)
     {
-        var lines = text.Split('\n').Where(l => l.Trim().Length > 0).ToList();
+        var lines = text.ReplaceLineEndings("\n").Split('\n').Where(l => l.Trim().Length > 0).ToList();
         return string.Join("\n", lines.Skip(Math.Max(0, lines.Count - 15)));
     }
 }

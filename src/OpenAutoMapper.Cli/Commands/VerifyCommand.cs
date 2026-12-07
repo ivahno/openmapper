@@ -20,7 +20,6 @@ internal sealed record VerifyTarget(
     IReadOnlyList<TableSource> Tables,
     IReadOnlyList<string> Duplicates,
     IReadOnlyList<string> Notes,
-    IReadOnlyDictionary<string, string> DescriptionKeys,
     IReadOnlySet<(string Name, string Key)> DescribedPairs);
 
 /// <summary>
@@ -193,7 +192,6 @@ internal static class VerifyCommand
 
         var primary = SqlAssemblyMetadata.ReadFile(build.Path);
         var queries = new List<RegisteredQuery>(primary.Queries);
-        var descriptionKeys = new Dictionary<string, string>(primary.DescriptionKeys, StringComparer.Ordinal);
         var describedPairs = new HashSet<(string Name, string Key)>(primary.DescribedPairs);
         var tables = primary.Tables.Select(t => new TableSource(t, Path.GetFileName(build.Path))).ToList();
         foreach (var candidate in candidates
@@ -205,11 +203,6 @@ internal static class VerifyCommand
             {
                 var info = SqlAssemblyMetadata.ReadFile(candidate);
                 queries.AddRange(info.Queries);
-                foreach (var (name, key) in info.DescriptionKeys)
-                {
-                    descriptionKeys.TryAdd(name, key);
-                }
-
                 describedPairs.UnionWith(info.DescribedPairs);
 
                 if (info.HasMetadataMarker)
@@ -235,6 +228,6 @@ internal static class VerifyCommand
             .Where(g => g.Count() > 1)
             .Select(g => $"{g.Key} is declared {g.Count()} times ({string.Join(", ", g.Select(c => c.Assembly))}); keep it in one metadata file.")
             .ToList();
-        return new VerifyTarget(build.Path, queries.OrderBy(q => q.Name, StringComparer.Ordinal).ToList(), tables, duplicates, notes, descriptionKeys, describedPairs);
+        return new VerifyTarget(build.Path, queries.OrderBy(q => q.Name, StringComparer.Ordinal).ToList(), tables, duplicates, notes, describedPairs);
     }
 }
