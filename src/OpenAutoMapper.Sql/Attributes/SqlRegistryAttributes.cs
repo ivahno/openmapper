@@ -68,4 +68,45 @@ public sealed class SqlQueryAttribute : Attribute
     /// (expressions, CAST, procedures). The schema check fails a nullable column only when the build said "not null".
     /// </summary>
     public string[] ColumnNullability { get; set; } = [];
+
+    /// <summary>The provider whose generator wrote the entry: "sqlserver" (also when absent, as in 1.1) or "postgres".</summary>
+    public string Provider { get; set; } = "sqlserver";
+
+    /// <summary>
+    /// PostgreSQL: the key of the description this query needs (<see cref="SqlDescribedAttribute"/>), a hash of its
+    /// SQL and parameter types; "" for SQL Server.
+    /// </summary>
+    public string DescriptionKey { get; set; } = "";
+}
+
+/// <summary>
+/// What a database reported about a query's result (PostgreSQL, ADR 0003 D1): written by <c>oam sql prepare</c>
+/// into the project and read by the generator, which checks the query's result type against it at build time.
+/// Not meant to be written by hand. The column arrays have the same length and are read by index.
+/// </summary>
+[AttributeUsage(AttributeTargets.Assembly, AllowMultiple = true)]
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1819:Properties should not return arrays",
+    Justification = "Attribute arguments can only be arrays; this is constant data written by oam.")]
+public sealed class SqlDescribedAttribute : Attribute
+{
+    public SqlDescribedAttribute(string name, string key)
+    {
+        Name = name;
+        Key = key;
+    }
+
+    /// <summary>The query's name, as in <see cref="SqlQueryAttribute.Name"/>.</summary>
+    public string Name { get; }
+
+    /// <summary>The <see cref="SqlQueryAttribute.DescriptionKey"/> it was described for; another key means it is stale.</summary>
+    public string Key { get; }
+
+    /// <summary>The result columns, in order; empty when the SQL returns no rows.</summary>
+    public string[] ColumnNames { get; set; } = [];
+
+    /// <summary>Each column's type, as the database names it ("bigint", "text", "timestamp with time zone", "integer[]").</summary>
+    public string[] ColumnTypes { get; set; } = [];
+
+    /// <summary>"not null", "null", or "" when the database can't tell (expressions, outer joins).</summary>
+    public string[] ColumnNullability { get; set; } = [];
 }

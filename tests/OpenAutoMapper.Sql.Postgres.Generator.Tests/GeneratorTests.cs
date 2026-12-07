@@ -1,0 +1,194 @@
+using System.Linq;
+using FluentAssertions;
+using Xunit;
+using static OpenAutoMapper.Sql.Postgres.Generator.Tests.GeneratorHarness;
+
+namespace OpenAutoMapper.Sql.Postgres.Generator.Tests;
+
+public sealed class GeneratorTests
+{
+    private const string Row = """
+        public sealed record Item(long ItemId, string Sku, string? Name, decimal Price);
+        """;
+
+    private const string FindSql = "select item_id as ItemId, sku, name, price from shop.item where sku = @sku";
+
+    private static string Queries(string body) => Usings + "\nnamespace Shop;\n" + Row + "\npublic static partial class Q\n{\n" + body + "\n}\n";
+
+    private const string Find = $$"""
+            [Sql("{{FindSql}}")]
+            public static partial Task<Item?> FindAsync(this ISqlSession session, string sku, CancellationToken cancellationToken);
+        """;
+
+    [Fact]
+    public void An_undescribed_query_builds_with_a_warning_and_maps_by_name()
+    {
+        var run = Run(Queries(Find));
+
+        run.CompilationErrors.Should().BeEmpty();
+        run.Ids().Should().Equal("OMSQL021");
+        var code = run.GeneratedSources.Single();
+        code.Should().Contain("new global::Npgsql.NpgsqlParameter<string> { ParameterName = @\"sku\", NpgsqlDbType = global::NpgsqlTypes.NpgsqlDbType.Text, TypedValue = sku }");
+        code.Should().Contain("(__reader, __o) =>", "an undescribed result is resolved by name once");
+        code.Should().Contain("SqlShape.NullColumn<string>", "a non-nullable member of an unknown column is checked");
+        code.Should().Contain("Provider = \"postgres\"");
+    }
+
+    [Fact]
+    public void A_described_query_is_checked_and_read_by_position()
+    {
+        var description = Describe("Shop.Q.FindAsync", FindSql, [("sku", "text")],
+            ("itemid", "bigint", "not null"), ("sku", "character varying", "not null"), ("name", "text", "null"), ("price", "numeric", "not null"));
+
+        var run = Run(Queries(Find), Usings + "\n" + description);
+
+        run.CompilationErrors.Should().BeEmpty();
+        run.GeneratorDiagnostics.Should().BeEmpty();
+        var code = run.GeneratedSources.Single();
+        code.Should().Contain("static __reader => new global::Shop.Item(__reader.GetFieldValue<long>(0), __reader.GetFieldValue<string>(1), __reader.IsDBNull(2) ? null : __reader.GetFieldValue<string>(2), __reader.GetFieldValue<decimal>(3))");
+        code.Should().NotContain("NullColumn", "every non-nullable member reads a NOT NULL column");
+    }
+
+    [Fact]
+    public void A_stale_description_is_ignored_with_a_warning()
+    {
+        var description = Describe("Shop.Q.FindAsync", FindSql + " ", [("sku", "text")], ("itemid", "bigint", "not null"));
+
+        var run = Run(Queries(Find), Usings + "\n" + description);
+
+        run.CompilationErrors.Should().BeEmpty();
+        run.GeneratorDiagnostics.Should().ContainSingle(d => d.Id == "OMSQL021" && d.GetMessage(System.Globalization.CultureInfo.InvariantCulture).Contains("changed since it was described"));
+    }
+
+    [Fact]
+    public void Described_columns_must_fit_the_members()
+    {
+        var description = Describe("Shop.Q.FindAsync", FindSql, [("sku", "text")],
+            ("itemid", "bigint", "not null"), ("sku", "integer", "not null"), ("name", "text", "null"), ("price", "numeric", "null"), ("extra", "text", ""));
+
+        var run = Run(Queries(Find), Usings + "\n" + description);
+
+        run.Ids().Should().BeEquivalentTo(["OMSQL012", "OMSQL012", "OMSQL010"], "sku is an integer, a nullable price meets a decimal, nothing reads extra");
+        run.GeneratedSources.Single().Should().Contain("throw new global::System.InvalidOperationException", "a method with build errors gets a throwing body");
+    }
+
+    [Fact]
+    public void An_unknown_nullability_is_checked_when_read()
+    {
+        const string sql = "select count(*) as total, max(sku) as sku from shop.item";
+        var description = Describe("Shop.Q.StatsAsync", sql, [], ("total", "bigint", ""), ("sku", "character varying", ""));
+        var body = $$"""
+                public sealed record Stats(long Total, string? Sku);
+                [Sql("{{sql}}")]
+                public static partial Task<Stats?> StatsAsync(this ISqlSession session, CancellationToken cancellationToken);
+            """;
+
+        var run = Run(Queries(body), Usings + "\n" + description);
+
+        run.CompilationErrors.Should().BeEmpty();
+        run.GeneratorDiagnostics.Should().BeEmpty();
+        run.GeneratedSources.Single().Should().Contain("__reader.IsDBNull(0) ? global::OpenAutoMapper.Sql.SqlShape.NullColumn<long>(@\"Shop.Q.StatsAsync\", @\"Total\") : __reader.GetFieldValue<long>(0)");
+    }
+
+    [Fact]
+    public void Parameters_are_checked_against_the_sql()
+    {
+        var body = """
+                [Sql("select item_id from shop.item where sku = @sku and name = @nmae")]
+                public static partial Task<long?> IdAsync(this ISqlSession session, string sku, string name, CancellationToken cancellationToken);
+            """;
+
+        var run = Run(Queries(body));
+
+        run.Ids().Should().BeEquivalentTo(["OMSQL003", "OMSQL004"], "@nmae is no parameter (PostgreSQL would read '@' as an operator), name is unused");
+    }
+
+    [Fact]
+    public void A_colon_placeholder_uses_the_parameter()
+    {
+        var body = """
+                [Sql("select item_id from shop.item where sku = :sku")]
+                public static partial Task<long?> IdAsync(this ISqlSession session, string sku, CancellationToken cancellationToken);
+            """;
+
+        Run(Queries(body)).Ids().Should().Equal("OMSQL021");
+    }
+
+    [Fact]
+    public void Parameter_types_follow_the_CSharp_types()
+    {
+        var body = """
+                public enum Grade : byte { A, B }
+                [Sql("update shop.item set grade = @grade, seen = @seen, at = @at, day = @day, attrs = @attrs, tags = @tags, version = @version where item_id = any(@ids) and owner = @owner")]
+                public static partial Task<int> UpdateAsync(this ISqlSession session, Grade grade, DateTimeOffset? seen, DateTime at, DateOnly day,
+                    [SqlParam("jsonb")] string attrs, List<string> tags, uint version, IReadOnlyList<long> ids, Guid? owner, CancellationToken cancellationToken);
+            """;
+
+        var run = Run(Queries(body));
+
+        run.CompilationErrors.Should().BeEmpty();
+        var code = run.GeneratedSources.Single();
+        code.Should().Contain("new global::Npgsql.NpgsqlParameter<short> { ParameterName = @\"grade\", NpgsqlDbType = global::NpgsqlTypes.NpgsqlDbType.Smallint, TypedValue = (short)grade }");
+        code.Should().Contain("new global::Npgsql.NpgsqlParameter<global::System.DateTimeOffset?> { ParameterName = @\"seen\", NpgsqlDbType = global::NpgsqlTypes.NpgsqlDbType.TimestampTz, TypedValue = seen?.ToUniversalTime() }");
+        code.Should().Contain("new global::Npgsql.NpgsqlParameter<global::System.DateTime> { ParameterName = @\"at\", TypedValue = at }", "Npgsql types a DateTime by its Kind");
+        code.Should().Contain("{ ParameterName = @\"attrs\", DataTypeName = @\"jsonb\", TypedValue = attrs }");
+        code.Should().Contain("new global::Npgsql.NpgsqlParameter<global::System.Collections.Generic.List<string>> { ParameterName = @\"tags\", NpgsqlDbType = global::NpgsqlTypes.NpgsqlDbType.Array | global::NpgsqlTypes.NpgsqlDbType.Text, TypedValue = tags }");
+        code.Should().Contain("NpgsqlDbType = global::NpgsqlTypes.NpgsqlDbType.Xid, TypedValue = version");
+        code.Should().Contain("new global::Npgsql.NpgsqlParameter<long[]> { ParameterName = @\"ids\", NpgsqlDbType = global::NpgsqlTypes.NpgsqlDbType.Array | global::NpgsqlTypes.NpgsqlDbType.Bigint, TypedValue = global::System.Linq.Enumerable.ToArray(ids) }");
+        code.Should().Contain("ExecuteNonQueryAsync", "Task<int> on SQL that returns no rows is the row count");
+    }
+
+    [Fact]
+    public void A_count_is_a_scalar_and_an_update_with_returning_returns_a_value()
+    {
+        var body = """
+                [Sql("select count(*)::int from shop.item")]
+                public static partial Task<int> CountAsync(this ISqlSession session, CancellationToken cancellationToken);
+
+                [Sql("update shop.item set price = @price where item_id = @id and xmin = @version returning xmin")]
+                public static partial Task<uint?> SetPriceAsync(this ISqlSession session, decimal price, long id, uint version, CancellationToken cancellationToken);
+            """;
+
+        var run = Run(Queries(body));
+
+        run.CompilationErrors.Should().BeEmpty();
+        run.GeneratedSources.Should().Contain(c => c.Contains("CountAsync") && c.Contains("QueryFirstOrDefaultAsync<int>"));
+        run.GeneratedSources.Should().Contain(c => c.Contains("SetPriceAsync") && c.Contains("QueryFirstOrDefaultAsync<uint?>"));
+    }
+
+    [Fact]
+    public void ISqlSession_with_both_providers_is_ambiguous()
+    {
+        var run = Run([Queries(Find)], withSqlServer: true, includeSqlServerGenerator: true);
+
+        run.Ids().Should().Equal("OMSQL022");
+        run.CompilationErrors.Should().BeEmpty("the PostgreSQL generator writes a throwing body; the SQL Server generator stays out");
+        run.GeneratedSources.Should().ContainSingle();
+    }
+
+    [Fact]
+    public void Each_provider_writes_its_own_session_type_s_methods()
+    {
+        var body = """
+                [Sql("select item_id as ItemId, sku, name, price from shop.item where sku = @sku")]
+                public static partial Task<Item?> PgAsync(this PostgresSession session, string sku, CancellationToken cancellationToken);
+            """;
+
+        var run = Run([Queries(body)], withSqlServer: true, includeSqlServerGenerator: true);
+
+        run.CompilationErrors.Should().BeEmpty();
+        run.Ids().Should().Equal("OMSQL021");
+        run.GeneratedSources.Should().ContainSingle().Which.Should().Contain("OpenAutoMapper.Sql.Postgres.Generator");
+    }
+
+    [Fact]
+    public void More_than_one_row_returning_statement_is_an_error()
+    {
+        var body = """
+                [Sql("select 1 as a; select 2 as a")]
+                public static partial Task<int> TwoAsync(this ISqlSession session, CancellationToken cancellationToken);
+            """;
+
+        Run(Queries(body)).Ids().Should().Contain("OMSQL014");
+    }
+}

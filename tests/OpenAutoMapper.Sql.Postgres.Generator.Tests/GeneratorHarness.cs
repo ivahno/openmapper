@@ -1,0 +1,70 @@
+using System;
+using System.Collections.Generic;
+using System.Collections.Immutable;
+using System.IO;
+using System.Linq;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+
+namespace OpenAutoMapper.Sql.Postgres.Generator.Tests;
+
+internal sealed record GeneratorRun(
+    ImmutableArray<Diagnostic> GeneratorDiagnostics,
+    ImmutableArray<Diagnostic> CompilationErrors,
+    string[] GeneratedSources,
+    Compilation Output);
+
+internal static class GeneratorHarness
+{
+    public const string Usings = """
+        using System;
+        using System.Collections.Generic;
+        using System.Threading;
+        using System.Threading.Tasks;
+        using OpenAutoMapper.Sql;
+        using OpenAutoMapper.Sql.Postgres;
+        """;
+
+    // The test host's trusted assemblies include OpenAutoMapper.Sql, .Postgres, .SqlServer, Npgsql and SqlClient.
+    private static readonly Lazy<List<MetadataReference>> _all = new(() =>
+        ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!)
+            .Split(Path.PathSeparator)
+            .Where(p => p.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
+            .Select(p => (MetadataReference)MetadataReference.CreateFromFile(p))
+            .ToList());
+
+    /// <summary>References without the SQL Server provider, as a PostgreSQL-only consumer has them.</summary>
+    private static readonly Lazy<List<MetadataReference>> _postgresOnly = new(() =>
+        _all.Value.Where(r => !Path.GetFileName(r.Display!).StartsWith("OpenAutoMapper.Sql.SqlServer", StringComparison.Ordinal)).ToList());
+
+    public static GeneratorRun Run(params string[] sources) => Run(sources, withSqlServer: false);
+
+    public static GeneratorRun Run(string[] sources, bool withSqlServer, bool includeSqlServerGenerator = false, NullableContextOptions nullable = NullableContextOptions.Enable)
+    {
+        var compilation = CSharpCompilation.Create(
+            "Consumer",
+            sources.Select((s, i) => CSharpSyntaxTree.ParseText(s, new CSharpParseOptions(LanguageVersion.Latest), path: $"Source{i}.cs")),
+            withSqlServer ? _all.Value : _postgresOnly.Value,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: nullable));
+        var generators = new List<ISourceGenerator> { new PostgresGenerator().AsSourceGenerator() };
+        if (includeSqlServerGenerator)
+        {
+            generators.Add(new OpenAutoMapper.Sql.SqlServer.Generator.SqlServerGenerator().AsSourceGenerator());
+        }
+
+        GeneratorDriver driver = CSharpGeneratorDriver.Create(generators, driverOptions: new GeneratorDriverOptions(IncrementalGeneratorOutputKind.None, trackIncrementalGeneratorSteps: true));
+        driver = driver.RunGeneratorsAndUpdateCompilation(compilation, out var output, out var diagnostics);
+        var errors = output.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).ToImmutableArray();
+        var generated = driver.GetRunResult().GeneratedTrees.Select(t => t.ToString()).ToArray();
+        return new GeneratorRun(diagnostics, errors, generated, output);
+    }
+
+    public static IEnumerable<string> Ids(this GeneratorRun run) => run.GeneratorDiagnostics.Select(d => d.Id);
+
+    /// <summary>A description of <paramref name="name"/> with the key the generator expects for its SQL and parameters.</summary>
+    public static string Describe(string name, string sql, (string Name, string Type)[] parameters, params (string Name, string Type, string Nullability)[] columns) =>
+        $"[assembly: SqlDescribed(\"{name}\", \"{PostgresEmitter.DescriptionKey(sql, parameters.Select(p => p.Name + ":" + p.Type))}\", " +
+        $"ColumnNames = new string[] {{ {string.Join(", ", columns.Select(c => "\"" + c.Name + "\""))} }}, " +
+        $"ColumnTypes = new string[] {{ {string.Join(", ", columns.Select(c => "\"" + c.Type + "\""))} }}, " +
+        $"ColumnNullability = new string[] {{ {string.Join(", ", columns.Select(c => "\"" + c.Nullability + "\""))} }})]";
+}

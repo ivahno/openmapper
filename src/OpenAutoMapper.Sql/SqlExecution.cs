@@ -149,6 +149,15 @@ public static class SqlExecution
         }
     }
 
+    /// <summary>Runs the command and returns the number of rows its statements changed.</summary>
+    public static async Task<int> ExecuteNonQueryAsync(DbCommand command, CancellationToken cancellationToken)
+    {
+        await using (command.ConfigureAwait(false))
+        {
+            return await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }
+    }
+
     /// <summary>The first column of the first row; default for no row or DBNull.</summary>
     public static async Task<T?> ScalarAsync<T>(DbCommand command, CancellationToken cancellationToken)
     {

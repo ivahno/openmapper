@@ -45,9 +45,16 @@ public sealed record RegisteredQuery(
     /// <summary>The query reads rows ("row" or "rows"), so its columns are matched by name.</summary>
     public bool ReturnsRows => Returns is "row" or "rows";
 
+    /// <summary>The provider whose generator wrote it: "sqlserver" or "postgres".</summary>
+    public string Provider { get; init; } = "sqlserver";
+
+    /// <summary>PostgreSQL: the key its description must carry (see <see cref="SqlDescribedAttribute"/>); "" otherwise.</summary>
+    public string DescriptionKey { get; init; } = "";
+
     /// <summary>Value equality, including the parameters and columns.</summary>
     public bool Equals(RegisteredQuery? other) =>
         other is not null && Name == other.Name && Sql == other.Sql && Returns == other.Returns
+        && Provider == other.Provider && DescriptionKey == other.DescriptionKey
         && Parameters.SequenceEqual(other.Parameters) && Columns.SequenceEqual(other.Columns);
 
     public override int GetHashCode() => HashCode.Combine(Name, Sql, Returns, Parameters.Count, Columns.Count);
@@ -125,7 +132,11 @@ public static class QueryRegistry
             sql,
             Text("Returns"),
             parameterNames.Select((n, i) => new RegisteredParameter(n, parameterTypes[i], parameterIsTable[i], parameterIsExplicit[i])).ToList(),
-            columnNames.Select((n, i) => new RegisteredColumn(n, columnTypes[i], columnTargets[i], columnNullability[i])).ToList());
+            columnNames.Select((n, i) => new RegisteredColumn(n, columnTypes[i], columnTargets[i], columnNullability[i])).ToList())
+        {
+            Provider = attribute.Text("Provider") ?? "sqlserver",
+            DescriptionKey = attribute.Text("DescriptionKey") ?? "",
+        };
     }
 
     // Arrays added after the first registry format may be absent; absent means "not recorded".

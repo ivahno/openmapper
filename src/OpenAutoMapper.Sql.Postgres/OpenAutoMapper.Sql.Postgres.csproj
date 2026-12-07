@@ -1,0 +1,54 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- PostgreSQL provider for OpenAutoMapper.Sql (ADR 0003): Npgsql session and the schema describer that
+       `oam sql prepare` and the schema checks use, plus the build-time generator for [Sql] methods, which reads the
+       descriptions written into the project and parses nothing. -->
+  <PropertyGroup>
+    <TargetFrameworks>net8.0;net10.0;net11.0</TargetFrameworks>
+    <IsPackable>true</IsPackable>
+    <IsAotCompatible>true</IsAotCompatible>
+    <Description>PostgreSQL provider for OpenAutoMapper.Sql: build-time SQL mapping for Npgsql without an ORM, checked against what PostgreSQL itself describes, typed parameters, no runtime reflection (Native AOT).</Description>
+    <OamPackageReadme>$(MSBuildThisFileDirectory)README.md</OamPackageReadme>
+    <PackageTags>$(PackageTags);sql;postgresql;postgres;npgsql;dapper-alternative</PackageTags>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="OpenAutoMapper.Sql.Postgres.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../OpenAutoMapper.Sql/OpenAutoMapper.Sql.csproj" />
+    <!-- 9.0.x on net8.0, 10.0.x on net10.0/net11.0 (ADR 0003 D6; see Directory.Packages.props). -->
+    <PackageReference Include="Npgsql" />
+    <!-- Build order only: the generator is shipped as an analyzer of this package, below. -->
+    <ProjectReference Include="../OpenAutoMapper.Sql.Postgres.Generator/OpenAutoMapper.Sql.Postgres.Generator.csproj"
+                      ReferenceOutputAssembly="false"
+                      PrivateAssets="all" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The describer reads SQL as the generator does (statements, outer joins). -->
+    <Compile Include="../OpenAutoMapper.Sql.Postgres.Generator/PgSqlText.cs" Link="PgSqlText.cs" />
+  </ItemGroup>
+
+  <!-- Ship the generator in this package (as OpenAutoMapper.Sql.SqlServer does): staged into obj/ during the build,
+       packed from that copy. It has no dependencies, so nothing is merged. -->
+  <PropertyGroup>
+    <_PgGeneratorAssemblyPath>$(MSBuildThisFileDirectory)../OpenAutoMapper.Sql.Postgres.Generator/bin/$(Configuration)/netstandard2.0/OpenAutoMapper.Sql.Postgres.Generator.dll</_PgGeneratorAssemblyPath>
+    <_StagedPgGeneratorDir>$(BaseIntermediateOutputPath)gen-analyzer</_StagedPgGeneratorDir>
+    <_StagedPgGeneratorPath>$(_StagedPgGeneratorDir)/OpenAutoMapper.Sql.Postgres.Generator.dll</_StagedPgGeneratorPath>
+  </PropertyGroup>
+
+  <Target Name="StagePgGeneratorAnalyzer" AfterTargets="Build">
+    <Error Condition="!Exists('$(_PgGeneratorAssemblyPath)')"
+           Text="The PostgreSQL generator was not found at '$(_PgGeneratorAssemblyPath)'; cannot bundle it into the package." />
+    <Copy SourceFiles="$(_PgGeneratorAssemblyPath)"
+          DestinationFolder="$(_StagedPgGeneratorDir)"
+          SkipUnchangedFiles="true" />
+  </Target>
+
+  <ItemGroup>
+    <!-- A clear build error instead of silently generating nothing on a compiler too old to load the generator. -->
+    <None Include="$(MSBuildThisFileDirectory)../../eng/packaging/compiler-check.targets" Pack="true" PackagePath="buildTransitive/OpenAutoMapper.Sql.Postgres.targets" Visible="false" />
+    <None Include="$(_StagedPgGeneratorPath)"
+          Pack="true"
+          PackagePath="analyzers/dotnet/cs"
+          Visible="false" />
+  </ItemGroup>
+</Project>

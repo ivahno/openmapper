@@ -8,7 +8,14 @@ using System.Threading.Tasks;
 namespace OpenAutoMapper.Sql.Schema;
 
 /// <summary>A result column as the database describes it.</summary>
-public sealed record DescribedColumn(int Ordinal, string Name, string StoreType, bool IsNullable);
+public sealed record DescribedColumn(int Ordinal, string Name, string StoreType, bool IsNullable)
+{
+    /// <summary>
+    /// False when the database can't tell whether the column can be NULL (PostgreSQL: expressions, views, outer joins);
+    /// <see cref="IsNullable"/> is then true. Generated readers check such columns when they read a NULL.
+    /// </summary>
+    public bool NullabilityKnown { get; init; } = true;
+}
 
 /// <summary>A parameter type the database infers from how the SQL uses it.</summary>
 public sealed record DescribedParameter(string Name, string StoreType);

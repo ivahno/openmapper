@@ -7,6 +7,8 @@
     <Project Path="src/OpenAutoMapper.DependencyInjection/OpenAutoMapper.DependencyInjection.csproj" />
     <Project Path="src/OpenAutoMapper.Sql/OpenAutoMapper.Sql.csproj" />
     <Project Path="src/OpenAutoMapper.Sql.SqlServer/OpenAutoMapper.Sql.SqlServer.csproj" />
+    <Project Path="src/OpenAutoMapper.Sql.Postgres/OpenAutoMapper.Sql.Postgres.csproj" />
+    <Project Path="src/OpenAutoMapper.Sql.Postgres.Generator/OpenAutoMapper.Sql.Postgres.Generator.csproj" />
     <Project Path="src/OpenAutoMapper.Sql.SqlServer.Generator/OpenAutoMapper.Sql.SqlServer.Generator.csproj" />
     <Project Path="src/OpenAutoMapper.Sql.Testing/OpenAutoMapper.Sql.Testing.csproj" />
     <Project Path="src/OpenAutoMapper.Cli/OpenAutoMapper.Cli.csproj" />
@@ -22,6 +24,7 @@
     <Project Path="tests/OpenAutoMapper.Runtime.Tests/OpenAutoMapper.Runtime.Tests.csproj" />
     <Project Path="tests/OpenAutoMapper.Sql.Tests/OpenAutoMapper.Sql.Tests.csproj" />
     <Project Path="tests/OpenAutoMapper.Sql.SqlServer.Generator.Tests/OpenAutoMapper.Sql.SqlServer.Generator.Tests.csproj" />
+    <Project Path="tests/OpenAutoMapper.Sql.Postgres.Generator.Tests/OpenAutoMapper.Sql.Postgres.Generator.Tests.csproj" />
     <Project Path="tests/OpenAutoMapper.Cli.Tests/OpenAutoMapper.Cli.Tests.csproj" />
     <Project Path="tests/OpenAutoMapper.Sql.IntegrationTests/OpenAutoMapper.Sql.IntegrationTests.csproj" />
   </Folder>

@@ -1,0 +1,58 @@
+using System.Linq;
+using FluentAssertions;
+using Xunit;
+
+namespace OpenAutoMapper.Sql.Postgres.Generator.Tests;
+
+/// <summary>The scan must read placeholders exactly as Npgsql does (ADR 0003 D4), or a parameter is checked that Npgsql won't send.</summary>
+public sealed class PgSqlTextTests
+{
+    private static string[] Names(string sql) => PgSqlText.Scan(sql).SelectMany(s => s.Placeholders).Select(p => p.Prefix + p.Name).ToArray();
+
+    [Theory]
+    [InlineData("select * from t where a = @a and b = :b", new[] { "@a", ":b" })]
+    [InlineData("select a::text, b::int from t where c = @c", new[] { "@c" })]
+    [InlineData("select 1 where doc @@ to_tsquery(@q) and x @> @y", new[] { "@q", "@y" })]
+    [InlineData("select 1 where doc @@to_tsquery(@q)", new[] { "@q" })]
+    [InlineData("select make_interval(secs => @p1)", new[] { "@p1" })]
+    [InlineData("select '@a', E'it\\'s @b', $$ @c $$, $tag$ @d $tag$, \"@e\" from t where x = @f", new[] { "@f" })]
+    [InlineData("select 1 -- @a\n/* @b /* nested @c */ @d */ where x = @e", new[] { "@e" })]
+    [InlineData("select @a.b, @_x1", new[] { "@a.b", "@_x1" })]
+    [InlineData("select $1, arr[1:2] from t", new[] { ":2" })]
+    public void Finds_placeholders_as_Npgsql_does(string sql, string[] expected) =>
+        Names(sql).Should().Equal(expected);
+
+    [Fact]
+    public void Splits_statements_at_top_level_semicolons_only()
+    {
+        var statements = PgSqlText.Scan("insert into t values (@a); select ';' as x; ; do $$ begin perform 1; end $$;");
+        statements.Should().HaveCount(3);
+        statements[0].ReturnsRows.Should().BeFalse();
+        statements[1].ReturnsRows.Should().BeTrue();
+        statements[2].ReturnsRows.Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData("select 1", true)]
+    [InlineData("insert into t (a) values (1)", false)]
+    [InlineData("insert into t (a) values (1) returning id", true)]
+    [InlineData("update t set a = 1 where id = (select max(id) from u returning_table)", false)]
+    [InlineData("with x as (select 1) update t set a = 1", false)]
+    [InlineData("with x as (delete from t returning id) select count(*) from x", true)]
+    [InlineData("with recursive r(n) as (select 1 union all select n + 1 from r) select n from r", true)]
+    [InlineData("delete from t where id = @id returning *", true)]
+    [InlineData("call p(@a)", false)]
+    public void Knows_whether_a_statement_returns_rows(string sql, bool rows) =>
+        PgSqlText.Scan(sql).Single().ReturnsRows.Should().Be(rows);
+
+    [Theory]
+    [InlineData("select a.x from a left join b on b.id = a.id", true)]
+    [InlineData("select a.x from a left outer join b on true", true)]
+    [InlineData("select x from (select a.x from a full join b on true) s", true)]
+    [InlineData("select a.x from a join b on true", false)]
+    [InlineData("select a, count(*) from t group by rollup (a)", true)]
+    [InlineData("select a, count(*) from t group by grouping sets ((a), ())", true)]
+    [InlineData("select 'left join' from t", false)]
+    public void Knows_when_table_columns_may_be_null(string sql, bool mayNull) =>
+        PgSqlText.Scan(sql).Single().MayNullTableColumns.Should().Be(mayNull);
+}

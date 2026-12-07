@@ -228,7 +228,7 @@ public sealed class SchemaVerifier
             used.Add(actual);
             var label = expected.Name.Length == 0 ? "The first column" : $"Column '{expected.Name}'";
             CheckType(expected, actual, label, exactTypes, findings);
-            if (actual.IsNullable && !expected.AcceptsNull)
+            if (actual.IsNullable && actual.NullabilityKnown && !expected.AcceptsNull)
             {
                 // The build knew it was NOT NULL: the database changed. Otherwise (expressions, CAST, procedures)
                 // SQL Server's answer can be conservative.

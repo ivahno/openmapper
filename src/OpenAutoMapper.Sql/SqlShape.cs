@@ -64,6 +64,9 @@ public static class SqlShape
         return ordinals;
     }
 
+    /// <summary>Throws <see cref="UnexpectedNullException"/>; typed so a generated reader can use it in an expression.</summary>
+    public static T NullColumn<T>(string query, string column) => throw new UnexpectedNullException(query, column);
+
     public static void Verify(DbDataReader reader, IReadOnlyList<string> expectedColumns, string query)
     {
         ArgumentNullException.ThrowIfNull(reader);
@@ -83,6 +86,24 @@ public static class SqlShape
             }
         }
     }
+}
+
+/// <summary>
+/// A column the database can't promise is NOT NULL (an expression, an outer join) returned NULL into a member that
+/// isn't nullable. Make the member nullable, or make the SQL return a value (<c>coalesce</c>).
+/// </summary>
+public sealed class UnexpectedNullException : InvalidOperationException
+{
+    public UnexpectedNullException(string query, string column)
+        : base($"Query '{query}' returned NULL in column '{column}', which is read into a member that is not nullable. Make the member nullable or return a value (coalesce).")
+    {
+        Query = query;
+        Column = column;
+    }
+
+    public string Query { get; }
+
+    public string Column { get; }
 }
 
 /// <summary>The database returned a result shape the generated reader was not built for.</summary>
