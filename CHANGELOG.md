@@ -5,6 +5,27 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0] - Unreleased
+
+### Added
+
+- PostgreSQL: the new package `OpenAutoMapper.Sql.Postgres` (Npgsql 9.0.4 or later on net8.0, 10.0.3 or later on net10.0/net11.0) brings `PostgresSession`, `PostgresSchemaDescriber` and a generator for `[Sql]` methods that parses no SQL: `oam sql prepare` has PostgreSQL describe each query without running it and writes `SqlDescriptions.cs` (`[assembly: SqlDescribed]`) into the project, and the build checks every result column against it (names, types, NOT NULL). Whatever PostgreSQL accepts works: CTEs, `ON CONFLICT`, `RETURNING`, `LATERAL`, jsonb, arrays, full-text search. A query without a current description still builds (warning OMSQL021), mapped by name and checked when it runs. Columns PostgreSQL can't promise are NOT NULL (expressions, views, outer joins, grouping sets) may map to non-nullable members, which the reader checks (`UnexpectedNullException`). Parameters are typed from their C# types as `NpgsqlParameter<T>` (arrays for `= any(@ids)`, `uint`/`ulong` as `xid`/`xid8` for `xmin` compare-and-set, `DateTimeOffset` in UTC, `[SqlParam("jsonb")]` for the rest), placeholders are read exactly as Npgsql reads them, and a single statement is sent positionally (`$1`), rewritten at build time. Native AOT with no trim or AOT warning. See ADR 0003 and the PostgreSQL guide.
+- `oam sql prepare` (`--check` for CI, `--force`); `oam sql scaffold`, `verify` and `doctor` work with PostgreSQL (`--provider`, or `Host=` in the connection string); `oam sql scaffold` writes PostgreSQL row types (`text[]` as `string[]`, `timestamptz` as `DateTimeOffset`, `xid` as `uint`).
+- Sample `OpenAutoMapper.Samples.Postgres`, published with Native AOT and run against PostgreSQL in CI; a PostgreSQL integration test lane.
+- Benchmarks of OpenAutoMapper.Sql against EF Core (AsNoTracking, compiled queries) and hand-written ADO.NET, speed and allocations (`tests/OpenAutoMapper.Benchmarks.Sql`, `eng/sql-benchmarks.sh`).
+- Core: `SqlDescribedAttribute`, the registry's `Provider` and `DescriptionKey`, `SqlShape.NullColumn`/`UnexpectedNullException`, `SqlExecution.ExecuteNonQueryAsync`, `DescribedColumn.NullabilityKnown`.
+
+### Changed
+
+- A `[Sql]` method belongs to the provider of its session type; with `ISqlSession` to the one SQL generator the project runs, and with both it is an error (OMSQL022). The packages' targets read which generators run from the compiler's analyzer list.
+- Results matched by name at runtime (`[SqlReader]`, procedures, undescribed PostgreSQL queries) also match a column to a member ignoring underscores when no name matches exactly: `item_id` reads into `ItemId`.
+- `oam sql verify` and `prepare` build with OMSQL021 kept a warning (`OamSqlPrepare`), not with warnings-as-errors off.
+- The 1.1.0 analyzer rules are recorded as shipped. SQL Server's generated code is unchanged (byte-identical for the repository's projects).
+
+### Fixed
+
+- The Performance Benchmarks CI job: its regression check pointed at a path that doesn't exist; it now reads the report and keeps its baseline in the Actions cache.
+
 ## [1.1.1] - 2026-12-07
 
 ### Security

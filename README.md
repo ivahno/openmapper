@@ -26,7 +26,7 @@ If you already use AutoMapper, migrating is a namespace change — the API is id
 
 ---
 
-## New in 1.1: SQL mapping without an ORM
+## SQL mapping without an ORM: SQL Server and, new in 1.2, PostgreSQL
 
 `OpenAutoMapper.Sql` maps SQL results to C# types at build time. You write the SQL on a `partial` method; the generator checks it against table metadata compiled into your project (parameter types, result columns, nullability) and writes the ADO.NET code: typed parameters, a reader per row, no reflection, Native AOT ready. The `oam` tool scaffolds that metadata from your database (like `dotnet ef dbcontext scaffold`) and checks a built project's queries against a database in CI.
 
@@ -47,10 +47,11 @@ public static partial class ItemQueries
 | Package | What it is |
 |---|---|
 | [OpenAutoMapper.Sql.SqlServer](https://www.nuget.org/packages/OpenAutoMapper.Sql.SqlServer) | The SQL Server generator and runtime (brings `OpenAutoMapper.Sql`) |
+| [OpenAutoMapper.Sql.Postgres](https://www.nuget.org/packages/OpenAutoMapper.Sql.Postgres) | The PostgreSQL generator and runtime over Npgsql: queries checked against what PostgreSQL itself describes (`oam sql prepare`) |
 | [OpenAutoMapper.Sql.Testing](https://www.nuget.org/packages/OpenAutoMapper.Sql.Testing) | Schema checks: every query and table against a real database, one test each |
-| [OpenAutoMapper.Cli](https://www.nuget.org/packages/OpenAutoMapper.Cli) | The `oam` tool: scaffolding, `oam sql verify`, `oam doctor` |
+| [OpenAutoMapper.Cli](https://www.nuget.org/packages/OpenAutoMapper.Cli) | The `oam` tool: scaffolding, `oam sql prepare`, `oam sql verify`, `oam doctor` |
 
-Guides: [SQL Mapping](https://ivahno.github.io/openmapper/sql.html) · [The oam Tool](https://ivahno.github.io/openmapper/cli.html)
+Guides: [SQL Mapping](https://ivahno.github.io/openmapper/sql.html) · [PostgreSQL](https://ivahno.github.io/openmapper/postgres.html) · [The oam Tool](https://ivahno.github.io/openmapper/cli.html)
 
 ---
 

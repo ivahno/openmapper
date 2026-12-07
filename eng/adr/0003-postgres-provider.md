@@ -1,6 +1,6 @@
 # ADR 0003 — PostgreSQL provider: the database describes the SQL
 
-- **Status:** Proposed (2026-12-07)
+- **Status:** Accepted for 1.2.0 (2026-12-07; implemented on feat/1.2.0-postgres, pending maintainer review)
 - **Date:** 2026-12-07
 - **Scope:** new package `OpenAutoMapper.Sql.Postgres`; additions to `OpenAutoMapper.Sql`, `OpenAutoMapper.Sql.Testing`
   and `OpenAutoMapper.Cli`
