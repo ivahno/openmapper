@@ -497,10 +497,23 @@ internal static class PostgresEmitter
         unchecked
         {
             var hash = 14695981039346656037UL;
+            // Line endings don't count: a checkout on Windows turns a multi-line literal's LF into CRLF, and the
+            // description written on another system must still apply (CRLF and a lone CR hash as LF).
             void Add(string text)
             {
-                foreach (var c in text)
+                for (var i = 0; i < text.Length; i++)
                 {
+                    var c = text[i];
+                    if (c == '\r')
+                    {
+                        if (i + 1 < text.Length && text[i + 1] == '\n')
+                        {
+                            continue;
+                        }
+
+                        c = '\n';
+                    }
+
                     hash = (hash ^ c) * 1099511628211UL;
                 }
 

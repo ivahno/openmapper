@@ -368,4 +368,31 @@ public sealed class GeneratorTests
         run.GeneratorDiagnostics.Should().BeEmpty();
         run.GeneratedSources.Single().Should().Contain("checked((global::Shop.Q.Grade)__reader.GetInt16(0))");
     }
+
+    // Shipped in 1.2.0 and found by Windows CI: a Windows checkout gives a multi-line SQL literal CRLF line endings, so
+    // the key no longer matched a description prepared on macOS or Linux (OMSQL021, an error under warnings-as-errors).
+    [Fact]
+    public void Line_endings_do_not_change_the_description_key()
+    {
+        PostgresEmitter.DescriptionKey("select sku\r\nfrom shop.item\r\nwhere sku = @sku", ["sku:text"])
+            .Should().Be(PostgresEmitter.DescriptionKey("select sku\nfrom shop.item\nwhere sku = @sku", ["sku:text"]))
+            .And.Be(PostgresEmitter.DescriptionKey("select sku\rfrom shop.item\rwhere sku = @sku", ["sku:text"]));
+        PostgresEmitter.DescriptionKey("select sku\nfrom shop.item", []).Should().NotBe(PostgresEmitter.DescriptionKey("select sku from shop.item", []), "other whitespace still counts");
+    }
+
+    [Fact]
+    public void A_description_prepared_with_LF_applies_to_the_same_SQL_checked_out_with_CRLF()
+    {
+        const string lf = "select sku\nfrom shop.item\nwhere sku = @sku";
+        var body = """
+                [Sql("select sku\r\nfrom shop.item\r\nwhere sku = @sku")]
+                public static partial Task<string?> SkuAsync(this ISqlSession session, string sku, CancellationToken cancellationToken);
+            """;
+        var description = Describe("Shop.Q.SkuAsync", lf, [("sku", "text")], ("sku", "character varying", "not null"));
+
+        var run = Run(Queries(body), Usings + "\n" + description);
+
+        run.Ids().Should().NotContain("OMSQL021");
+        run.CompilationErrors.Should().BeEmpty();
+    }
 }

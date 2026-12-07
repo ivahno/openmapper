@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.1] - 2026-12-07
+
+### Fixed
+
+- PostgreSQL: a description written by `oam sql prepare` on macOS or Linux didn't apply to a multi-line SQL literal checked out on Windows (or the reverse): the key the build compares included the literal's line endings, which a Windows checkout turns into CRLF, so the query built with OMSQL021 ("changed since it was described"; an error under warnings-as-errors) and without its build-time checks. Line endings no longer count in the key; keys of LF text are unchanged, so existing `SqlDescriptions.cs` files stay valid.
+
 ## [1.2.0] - 2026-12-07
 
 ### Added
