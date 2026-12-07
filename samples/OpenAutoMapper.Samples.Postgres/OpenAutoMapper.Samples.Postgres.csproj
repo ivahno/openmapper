@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- OpenAutoMapper.Sql against PostgreSQL end to end, published with Native AOT and run against PostgreSQL in CI
+       (eng/pg-sample-ci.sh). Data/ holds `oam sql scaffold` row types; SqlDescriptions.cs is `oam sql prepare` output. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <PublishAot>true</PublishAot>
+    <TrimMode>full</TrimMode>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../src/OpenAutoMapper.Sql.Postgres/OpenAutoMapper.Sql.Postgres.csproj" />
+    <!-- The generator the package ships (it has no dependencies to merge). -->
+    <ProjectReference Include="../../src/OpenAutoMapper.Sql.Postgres.Generator/OpenAutoMapper.Sql.Postgres.Generator.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false" />
+  </ItemGroup>
+</Project>

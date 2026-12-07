@@ -132,9 +132,26 @@ jobs:
       - name: Setup, scaffold again, check, publish with Native AOT and run
         run: ./eng/sql-sample-ci.sh
 
+  # The PostgreSQL sample end to end against PostgreSQL, published with Native AOT and run (as in CI).
+  pg-sample:
+    name: PostgreSQL AOT Sample (linux-x64, PostgreSQL)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: |
+            10.0.x
+            11.0.x
+
+      - name: Setup, scaffold again, check, prepare --check, publish with Native AOT and run
+        run: ./eng/pg-sample-ci.sh linux-x64
+
   publish:
     name: Publish
-    needs: [test, smoke, sql-sample]
+    needs: [test, smoke, sql-sample, pg-sample]
     runs-on: ubuntu-latest
     # NuGet trusted publishing is bound to this workflow file and environment.
     environment: production

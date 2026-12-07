@@ -35,7 +35,9 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-WORK="$(mktemp -d)"
+# The physical path: on macOS mktemp answers /var/folders/..., a symlink to /private/var, and NuGet's restore then
+# drops a ProjectReference it resolves to the other spelling (the library-to-app check below would pass vacuously).
+WORK="$(cd "$(mktemp -d)" && pwd -P)"
 SQL_CONTAINER=""
 cleanup() {
   if [ -n "$SQL_CONTAINER" ]; then docker rm -f "$SQL_CONTAINER" >/dev/null 2>&1 || true; fi
@@ -299,10 +301,92 @@ return 0;
 EOF
 }
 
+# Consumer 3: PostgreSQL. Its generator from the package, on every target framework with warnings as errors (only
+# OMSQL021, "not described", stays a warning: there is no database here to describe against), and a net8.0 app that
+# pins Microsoft.Extensions 8.x restores with the Npgsql floor of ADR 0003 D6.
+write_pg_consumer() {
+  local dir="$1" tfms="$2"
+  mkdir -p "$dir"
+  cat > "$dir/pg-consumer.csproj" <<EOF
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFrameworks>$tfms</TargetFrameworks>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <WarningsNotAsErrors>NU1901;NU1902;NU1903;NU1904;OMSQL021</WarningsNotAsErrors>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="OpenAutoMapper.Sql.Postgres" Version="$PKG_VERSION" />
+  </ItemGroup>
+  <ItemGroup Condition="'\$(TargetFramework)' == 'net8.0'">
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="8.0.2" />
+  </ItemGroup>
+</Project>
+EOF
+  cat > "$dir/Program.cs" <<'EOF'
+using OpenAutoMapper.Sql;
+
+namespace PgSmoke;
+
+public sealed record Item(long ItemId, string Sku, string? Name, decimal Price, string[] Tags);
+
+public static partial class Queries
+{
+    [Sql("select item_id, sku, name, price, tags from shop.item where item_id = any(@ids) and sku <> @sku")]
+    public static partial Task<IReadOnlyList<Item>> ItemsAsync(this ISqlSession session, long[] ids, string sku, CancellationToken cancellationToken);
+
+    [Sql("update shop.item set price = @price where item_id = @id and xmin = @version returning xmin")]
+    public static partial Task<uint?> SetPriceAsync(this ISqlSession session, decimal price, long id, uint version, CancellationToken cancellationToken);
+}
+
+public static class Program
+{
+    public static int Main()
+    {
+        // The generated bodies exist (a missing one is CS8795 at build time); nothing here needs a database.
+        Func<ISqlSession, long[], string, CancellationToken, Task<IReadOnlyList<Item>>> items = Queries.ItemsAsync;
+        Console.WriteLine(items.Method.Name == "ItemsAsync" ? "PG SMOKE OK (built)" : "?");
+        return 0;
+    }
+}
+EOF
+}
+
+# A library on one provider referenced by an app on the other (ADR 0003 D5): through a project reference the library's
+# generator reaches the app too, so the app's ISqlSession method is ambiguous (OMSQL022); with the library's reference
+# PrivateAssets="all" only the app's own generator runs and the method is SQL Server's.
+write_routing_consumers() {
+  local dir="$1" private="$2"
+  mkdir -p "$dir/PgLib" "$dir/App"
+  cat > "$dir/PgLib/PgLib.csproj" <<EOF
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><TargetFramework>net10.0</TargetFramework><Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings></PropertyGroup>
+  <ItemGroup><PackageReference Include="OpenAutoMapper.Sql.Postgres" Version="$PKG_VERSION" $private /></ItemGroup>
+</Project>
+EOF
+  printf '%s\n' 'using OpenAutoMapper.Sql; namespace Lib; public static partial class P { [Sql("select 1::int")] public static partial Task<int> OneAsync(this ISqlSession s, CancellationToken ct); }' > "$dir/PgLib/P.cs"
+  cat > "$dir/App/App.csproj" <<EOF
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><TargetFramework>net10.0</TargetFramework><Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings></PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="OpenAutoMapper.Sql.SqlServer" Version="$PKG_VERSION" />
+    <ProjectReference Include="../PgLib/PgLib.csproj" />
+  </ItemGroup>
+</Project>
+EOF
+  printf '%s\n' 'using OpenAutoMapper.Sql; namespace App; public static partial class Q { [Sql("SELECT 1 AS One;")] public static partial Task<int> OneAsync(this ISqlSession s, CancellationToken ct); }' > "$dir/App/Q.cs"
+}
+
 MAPPER="$WORK/mapper"
 SQL="$WORK/sql"
+PG="$WORK/pg"
 write_mapper_consumer "$MAPPER"
 write_sql_consumer "$SQL" "$FRAMEWORKS"
+write_pg_consumer "$PG" "$FRAMEWORKS"
+write_routing_consumers "$WORK/routing-both" ""
+write_routing_consumers "$WORK/routing-private" 'PrivateAssets="all"'
 
 echo "==> Mapper consumer: build and run"
 (cd "$MAPPER" && dotnet run -c "$CONFIG") >"$WORK/mapper-run.log" 2>&1 || fail "mapper consumer failed: generator likely not delivered" "$WORK/mapper-run.log"
@@ -322,6 +406,29 @@ for tfm in $(frameworks "$FRAMEWORKS"); do
   grep -q "SQL SMOKE OK (built" "$WORK/sql-run-$tfm.log" || fail "SQL consumer did not print its success marker ($tfm)" "$WORK/sql-run-$tfm.log"
 done
 echo "    OK: both generators once, generated SQL code compiles warning-free and runs on $FRAMEWORKS"
+
+echo "==> PostgreSQL consumer: its generator an analyzer exactly once, build and run ($FRAMEWORKS)"
+for tfm in $(frameworks "$FRAMEWORKS"); do
+  (cd "$PG" && dotnet build -c "$CONFIG" -f "$tfm" -t:Build -getItem:Analyzer) >"$WORK/pg-analyzers-$tfm.json" 2>&1 \
+    || fail "PostgreSQL consumer build failed ($tfm)" "$WORK/pg-analyzers-$tfm.json"
+  count="$(grep -c "\"Filename\": \"OpenAutoMapper.Sql.Postgres.Generator\"," "$WORK/pg-analyzers-$tfm.json" || true)"
+  [ "$count" = "1" ] || fail "OpenAutoMapper.Sql.Postgres.Generator.dll is an analyzer $count times for $tfm (expected exactly once)" "$WORK/pg-analyzers-$tfm.json"
+  (cd "$PG" && dotnet build -c "$CONFIG" -f "$tfm" --no-incremental) >"$WORK/pg-build-$tfm.log" 2>&1 || fail "PostgreSQL consumer rebuild failed ($tfm)" "$WORK/pg-build-$tfm.log"
+  grep -q "OMSQL021" "$WORK/pg-build-$tfm.log" || fail "the PostgreSQL generator did not run ($tfm): no OMSQL021" "$WORK/pg-build-$tfm.log"
+  (cd "$PG" && dotnet run -c "$CONFIG" -f "$tfm" --no-build) >"$WORK/pg-run-$tfm.log" 2>&1 || fail "PostgreSQL consumer run failed ($tfm)" "$WORK/pg-run-$tfm.log"
+  grep -q "PG SMOKE OK (built)" "$WORK/pg-run-$tfm.log" || fail "PostgreSQL consumer did not print its success marker ($tfm)" "$WORK/pg-run-$tfm.log"
+done
+echo "    OK: the PostgreSQL generator once, generated code compiles warning-free and runs on $FRAMEWORKS"
+
+echo "==> Both SQL generators: a library on one provider, an app on the other"
+if (cd "$WORK/routing-both/App" && dotnet build -c "$CONFIG") >"$WORK/routing-both.log" 2>&1; then
+  fail "an ISqlSession method with both generators built; expected OMSQL022" "$WORK/routing-both.log"
+fi
+grep -q "error OMSQL022" "$WORK/routing-both.log" || fail "expected OMSQL022 (ambiguous provider)" "$WORK/routing-both.log"
+if grep -q "error CS8795" "$WORK/routing-both.log"; then fail "a method was left without a body" "$WORK/routing-both.log"; fi
+(cd "$WORK/routing-private/App" && dotnet build -c "$CONFIG") >"$WORK/routing-private.log" 2>&1 \
+  || fail "with the library's PostgreSQL reference private, the app should build with SQL Server's generator alone" "$WORK/routing-private.log"
+echo "    OK: OMSQL022 when both generators reach a project; PrivateAssets=\"all\" keeps a library's generator to itself"
 
 # ---------------------------------------------------------------------------------------------------------------
 echo "==> The oam tool: install from the feed, start, check consumers"

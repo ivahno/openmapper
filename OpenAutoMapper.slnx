@@ -20,6 +20,7 @@
     <Project Path="tests/OpenAutoMapper.Integration.Tests/OpenAutoMapper.Integration.Tests.csproj" />
     <Project Path="tests/OpenAutoMapper.Benchmarks/OpenAutoMapper.Benchmarks.csproj" />
     <Project Path="tests/OpenAutoMapper.Benchmarks.Aot/OpenAutoMapper.Benchmarks.Aot.csproj" />
+    <Project Path="tests/OpenAutoMapper.Benchmarks.Sql/OpenAutoMapper.Benchmarks.Sql.csproj" />
     <Project Path="tests/OpenAutoMapper.Projection.Tests/OpenAutoMapper.Projection.Tests.csproj" />
     <Project Path="tests/OpenAutoMapper.Runtime.Tests/OpenAutoMapper.Runtime.Tests.csproj" />
     <Project Path="tests/OpenAutoMapper.Sql.Tests/OpenAutoMapper.Sql.Tests.csproj" />
@@ -35,5 +36,6 @@
     <Project Path="samples/OpenAutoMapper.Samples.Advanced/OpenAutoMapper.Samples.Advanced.csproj" />
     <Project Path="samples/OpenAutoMapper.Samples.EfCore/OpenAutoMapper.Samples.EfCore.csproj" />
     <Project Path="samples/OpenAutoMapper.Samples.Sql/OpenAutoMapper.Samples.Sql.csproj" />
+    <Project Path="samples/OpenAutoMapper.Samples.Postgres/OpenAutoMapper.Samples.Postgres.csproj" />
   </Folder>
 </Solution>

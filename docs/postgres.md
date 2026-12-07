@@ -187,8 +187,9 @@ runs. Add `NpgsqlParameter<T>` parameters to it; never put values into the SQL t
 ## Both providers in one project
 
 A method on `PostgresSession` is always PostgreSQL's and one on `SqlServerSession` SQL Server's. A method on
-`ISqlSession` belongs to the one SQL generator the project has; with both packages referenced it is an error
-(OMSQL022): take the concrete session type.
+`ISqlSession` belongs to the one SQL generator the project runs; with both it is an error (OMSQL022): take the
+concrete session type. A generator also reaches a project through a project reference to a library that uses it; a
+library can keep it to itself with `PrivateAssets="all"` on its package reference.
 
 ## Native AOT
 

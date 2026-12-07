@@ -1,0 +1,13 @@
+Items:
+  1 SKU-1 Kettle 25.00 tags [kitchen,steel] attrs {"color": "red"} grade 1 shipped 2026-01-15 external a3b1c2d4-0000-4000-8000-000000000001 photo 2 bytes created in UTC True
+  2 SKU-2 - 9.50 tags [] attrs - grade 0 shipped - external - photo - created in UTC True
+  3 SKU-3 Toaster 40.00 tags [kitchen] attrs {"color": "black"} grade 2 shipped - external - photo - created in UTC True
+Notes of items [1, 3]: 1: first note, 1: second note, 3: toast
+Notes per item (left join): SKU-1 Kettle 2, SKU-2 - 0, SKU-3 Toaster 1
+Tagged kitchen: 2
+Color of SKU-1 (jsonb ->>): red
+Reader over SQL built at runtime: SKU-1, SKU-3
+Compare-and-set on xmin: fresh updated, stale conflict
+Upsert (on conflict): same row True, color green
+Deleted notes of item 1: 2
+After rollback, notes per item: SKU-1 2, SKU-2 0, SKU-3 1

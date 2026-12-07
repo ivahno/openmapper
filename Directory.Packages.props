@@ -38,6 +38,8 @@
     <PackageVersion Include="Npgsql" Version="9.0.4" Condition="'$(TargetFramework)' == 'net8.0'" />
     <PackageVersion Include="Npgsql" Version="10.0.3" Condition="'$(TargetFramework)' != 'net8.0'" />
     <PackageVersion Include="Testcontainers.PostgreSql" Version="4.17.0" />
+    <!-- Benchmarks only (tests/OpenAutoMapper.Benchmarks.Sql). -->
+    <PackageVersion Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.4" />
     <!-- T-SQL parser used by the SQL Server generator; merged into the generator assembly (ADR 0001 D2). -->
     <PackageVersion Include="Microsoft.SqlServer.TransactSql.ScriptDom" Version="180.154.0" />
     <PackageVersion Include="ILRepack.Lib.MSBuild.Task" Version="2.0.48" />

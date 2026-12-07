@@ -34,6 +34,7 @@ for proj in \
   OpenAutoMapper.DependencyInjection \
   OpenAutoMapper.Sql \
   OpenAutoMapper.Sql.SqlServer \
+  OpenAutoMapper.Sql.Postgres \
   OpenAutoMapper.Sql.Testing \
   OpenAutoMapper.Cli; do
   echo "==> Packing $proj"
@@ -51,7 +52,7 @@ VERSION="${PACK_VERSION:-$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' "$REPO_
 META_PKG="$OUT/OpenAutoMapper.$VERSION.nupkg"
 
 echo "==> Verifying packages ($VERSION)"
-for id in OpenAutoMapper.Abstractions OpenAutoMapper.Core OpenAutoMapper OpenAutoMapper.DependencyInjection OpenAutoMapper.Sql OpenAutoMapper.Sql.SqlServer OpenAutoMapper.Sql.Testing OpenAutoMapper.Cli; do
+for id in OpenAutoMapper.Abstractions OpenAutoMapper.Core OpenAutoMapper OpenAutoMapper.DependencyInjection OpenAutoMapper.Sql OpenAutoMapper.Sql.SqlServer OpenAutoMapper.Sql.Postgres OpenAutoMapper.Sql.Testing OpenAutoMapper.Cli; do
   if [ ! -f "$OUT/$id.$VERSION.nupkg" ]; then
     echo "FAIL: $id.$VERSION.nupkg was not produced in $OUT"
     ls -la "$OUT"
@@ -67,7 +68,7 @@ for pkg in "$OUT"/*.nupkg "$OUT"/*.snupkg; do
   id="${id%.$VERSION.snupkg}"
   case "$id" in
     OpenAutoMapper.Abstractions|OpenAutoMapper.Core|OpenAutoMapper|OpenAutoMapper.DependencyInjection|\
-    OpenAutoMapper.Sql|OpenAutoMapper.Sql.SqlServer|OpenAutoMapper.Sql.Testing|OpenAutoMapper.Cli) ;;
+    OpenAutoMapper.Sql|OpenAutoMapper.Sql.SqlServer|OpenAutoMapper.Sql.Postgres|OpenAutoMapper.Sql.Testing|OpenAutoMapper.Cli) ;;
     *)
       echo "FAIL: unexpected package in $OUT: $name (expected version $VERSION of a known package)"
       exit 1
@@ -79,14 +80,14 @@ done
 for id in OpenAutoMapper.Sql OpenAutoMapper.Sql.Testing OpenAutoMapper.Cli; do
   LISTING="$(unzip -l "$OUT/$id.$VERSION.nupkg" | awk '{ print $4 }')"
   if grep -q '^analyzers/' <<<"$LISTING"; then
-    echo "FAIL: $id.$VERSION.nupkg carries an analyzers/ folder; only OpenAutoMapper and OpenAutoMapper.Sql.SqlServer may."
+    echo "FAIL: $id.$VERSION.nupkg carries an analyzers/ folder; only OpenAutoMapper and the SQL provider packages may."
     exit 1
   fi
 done
 
 # Each package shows a README on nuget.org: the SQL packages and the tool their own, the others the repository's.
 REPO_README_TITLE="$(head -1 "$REPO_ROOT/README.md")"
-for id in OpenAutoMapper.Abstractions OpenAutoMapper.Core OpenAutoMapper OpenAutoMapper.DependencyInjection OpenAutoMapper.Sql OpenAutoMapper.Sql.SqlServer OpenAutoMapper.Sql.Testing OpenAutoMapper.Cli; do
+for id in OpenAutoMapper.Abstractions OpenAutoMapper.Core OpenAutoMapper OpenAutoMapper.DependencyInjection OpenAutoMapper.Sql OpenAutoMapper.Sql.SqlServer OpenAutoMapper.Sql.Postgres OpenAutoMapper.Sql.Testing OpenAutoMapper.Cli; do
   case "$id" in
     OpenAutoMapper.Sql*|OpenAutoMapper.Cli) expected="# $id" ;;
     *) expected="$REPO_README_TITLE" ;;
@@ -112,13 +113,21 @@ for pkg in "$OUT"/*."$VERSION".nupkg; do
   fi
 done
 
-# Both generator packages stop a build on a compiler too old to load their generator (OM0001), not silently.
-for id in OpenAutoMapper OpenAutoMapper.Sql.SqlServer; do
+# The generator packages stop a build on a compiler too old to load their generator (OM0001), not silently; the SQL
+# provider packages' targets also say which SQL generators run (ADR 0003 D5) and import the compiler check beside them.
+for id in OpenAutoMapper OpenAutoMapper.Sql.SqlServer OpenAutoMapper.Sql.Postgres; do
   LISTING="$(unzip -l "$OUT/$id.$VERSION.nupkg" | awk '{ print $4 }')"
   if ! grep -qx "buildTransitive/$id.targets" <<<"$LISTING"; then
     echo "FAIL: $id.$VERSION.nupkg lacks buildTransitive/$id.targets (the OM0001 compiler check)."
     echo "$LISTING"
     exit 1
+  fi
+  if [ "$id" != "OpenAutoMapper" ]; then
+    TARGETS="$(unzip -p "$OUT/$id.$VERSION.nupkg" "buildTransitive/$id.targets")"
+    if ! grep -qx "buildTransitive/compiler-check.targets" <<<"$LISTING" || ! grep -q "_OpenAutoMapperDetectSqlGenerators" <<<"$TARGETS"; then
+      echo "FAIL: $id.$VERSION.nupkg's targets lack the generator detection or the compiler check beside them."
+      exit 1
+    fi
   fi
 done
 echo "    OK: exactly the expected packages, each with its README; generators only where they belong, with the compiler check"
@@ -167,6 +176,26 @@ if ! grep -q 'id="OpenAutoMapper.Sql"' <<<"$SQL_NUSPEC"; then
   exit 1
 fi
 echo "    OK: merged SQL generator ($SQL_ANALYZER_SIZE bytes) is bundled in OpenAutoMapper.Sql.SqlServer.$VERSION.nupkg"
+
+# The PostgreSQL package carries its generator (nothing merged: it has no dependencies) and depends on Npgsql at the
+# floors of ADR 0003 D6: 9.0.4 on net8.0, 10.0.3 on net10.0 and net11.0.
+PG_PKG="$OUT/OpenAutoMapper.Sql.Postgres.$VERSION.nupkg"
+PG_LISTING="$(unzip -l "$PG_PKG" | awk '{ print $4 }')"
+if ! grep -qx "analyzers/dotnet/cs/OpenAutoMapper.Sql.Postgres.Generator.dll" <<<"$PG_LISTING" || ! grep -qx "THIRD-PARTY-NOTICES.md" <<<"$PG_LISTING"; then
+  echo "FAIL: OpenAutoMapper.Sql.Postgres.$VERSION.nupkg lacks its generator or THIRD-PARTY-NOTICES.md."
+  echo "$PG_LISTING"
+  exit 1
+fi
+PG_NUSPEC="$(unzip -p "$PG_PKG" OpenAutoMapper.Sql.Postgres.nuspec)"
+for pair in "net8.0:9.0.4" "net10.0:10.0.3" "net11.0:10.0.3"; do
+  tfm="${pair%%:*}"; floor="${pair##*:}"
+  found="$(awk -v tfm="$tfm" '$0 ~ "targetFramework=\"" tfm "\"" { inside = 1; next } inside && /<\/group>/ { inside = 0 } inside' <<<"$PG_NUSPEC" | grep -oE 'id="Npgsql" version="[^"]*"' | sed -E 's/.*version="([^"]*)"/\1/')"
+  if [ "$found" != "$floor" ]; then
+    echo "FAIL: OpenAutoMapper.Sql.Postgres on $tfm depends on Npgsql '${found:-none}', expected $floor (ADR 0003 D6)."
+    exit 1
+  fi
+done
+echo "    OK: the PostgreSQL generator is bundled in OpenAutoMapper.Sql.Postgres.$VERSION.nupkg; Npgsql floors 9.0.4 (net8.0), 10.0.3 (net10.0, net11.0)"
 
 # The CLI must pack as a dotnet tool (oam), or `dotnet tool install` refuses it.
 CLI_NUSPEC="$(unzip -p "$OUT/OpenAutoMapper.Cli.$VERSION.nupkg" OpenAutoMapper.Cli.nuspec)"

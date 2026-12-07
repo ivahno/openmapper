@@ -38,6 +38,13 @@ updates:
       #   doesn't support net8.0; not a security fix (10.0.401 already clears GHSA-23fw-v26w-5fgq).
       - dependency-name: "Microsoft.SourceLink.GitHub"
         update-types: ["version-update:semver-major"]
+      # - Npgsql: its major sets the PostgreSQL package's dependency floor (ADR 0003 D6: 9.0.x on net8.0, 10.0.x on
+      #   net10.0/net11.0; Npgsql 11 needs Microsoft.Extensions 11 and has no net8.0 build). The EF Core provider is
+      #   benchmarks only and follows Npgsql.
+      - dependency-name: "Npgsql"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "Npgsql.EntityFrameworkCore.PostgreSQL"
+        update-types: ["version-update:semver-major"]
       # - AutoMapper 17.x: only the comparison tests and benchmarks use AutoMapper; not a security fix.
       - dependency-name: "AutoMapper"
         update-types: ["version-update:semver-major"]

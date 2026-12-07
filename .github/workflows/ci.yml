@@ -147,6 +147,35 @@ jobs:
       - name: Assert SQL integration tests ran
         run: python3 eng/assert-tests-ran.py TestResults/sql 2
 
+  pg-integration:
+    name: SQL Integration (PostgreSQL container)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+            11.0.x
+
+      - name: Build
+        run: dotnet build tests/OpenAutoMapper.Sql.Postgres.IntegrationTests -c Release
+
+      # net8.0 with Npgsql 9, net11.0 with Npgsql 10 (ADR 0003 D6); includes oam sql prepare --check of the
+      # committed descriptions against the container.
+      - name: Test (PostgreSQL 18 via Testcontainers)
+        env:
+          OAM_SQL_INTEGRATION: '1'
+        run: >
+          dotnet test tests/OpenAutoMapper.Sql.Postgres.IntegrationTests --no-build -c Release
+          --logger trx --results-directory TestResults/pg
+
+      - name: Assert PostgreSQL integration tests ran
+        run: python3 eng/assert-tests-ran.py TestResults/pg 2
+
   release-dry-run:
     name: Release Dry Run (pack + guards, no publish)
     runs-on: ubuntu-latest
@@ -195,10 +224,12 @@ jobs:
             10.0.x
             11.0.x
 
-      # The SQL integration tests use the merged SQL generator's output file as their analyzer;
-      # without it their [Sql] partial methods have no bodies and their parameters look unused.
-      - name: Build the SQL generator
-        run: dotnet build src/OpenAutoMapper.Sql.SqlServer.Generator
+      # The SQL integration tests use the SQL generators' output files as their analyzers;
+      # without them their [Sql] partial methods have no bodies and their parameters look unused.
+      - name: Build the SQL generators
+        run: |
+          dotnet build src/OpenAutoMapper.Sql.SqlServer.Generator
+          dotnet build src/OpenAutoMapper.Sql.Postgres.Generator
 
       - name: Check Formatting
         run: dotnet format --verify-no-changes --severity warn
@@ -237,6 +268,13 @@ jobs:
         shell: bash
         run: ./eng/sql-aot-sample.sh ${{ matrix.rid }} --publish-only
 
+      # Npgsql under Native AOT on every OS: no trim or AOT warning at all (the Linux job below also runs it).
+      - name: Publish the PostgreSQL sample with Native AOT (zero trim warnings required)
+        run: >
+          dotnet publish samples/OpenAutoMapper.Samples.Postgres/
+          -c Release
+          -r ${{ matrix.rid }}
+
   sql-aot-sample:
     # OM6: the scaffold → build → check → run chain against a real SQL Server, and the sample published with
     # Native AOT and run (the AOT job above only publishes). release.yml runs the same script.
@@ -254,6 +292,24 @@ jobs:
 
       - name: Setup, scaffold again, check, publish with Native AOT and run
         run: ./eng/sql-sample-ci.sh
+
+  pg-aot-sample:
+    # The PostgreSQL chain against a real PostgreSQL: scaffold again, prepare --check, verify, then the sample published
+    # with Native AOT and run. release.yml runs the same script.
+    name: PostgreSQL AOT Sample (linux-x64, PostgreSQL)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: |
+            10.0.x
+            11.0.x
+
+      - name: Setup, scaffold again, check, publish with Native AOT and run
+        run: ./eng/pg-sample-ci.sh linux-x64
 
   security-scan:
     name: Security Scan
@@ -286,7 +342,6 @@ jobs:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     permissions:
       contents: read
-      pull-requests: write
     steps:
       - uses: actions/checkout@v7
 
@@ -297,7 +352,7 @@ jobs:
             10.0.x
             11.0.x
 
-      - name: Run Benchmarks (short mode)
+      - name: Run Benchmarks
         run: >
           dotnet run --project tests/OpenAutoMapper.Benchmarks/ -c Release --
           --filter '*FlatMappingBenchmarks*'
@@ -310,13 +365,21 @@ jobs:
           name: benchmark-results
           path: benchmark-results/
 
+      # The baseline is the previous run's results, kept in the Actions cache (no gh-pages branch). A cache key can't be
+      # overwritten, so each run saves under its own key and restores the newest earlier one.
+      - name: Restore the previous results
+        uses: actions/cache@v6
+        with:
+          path: benchmark-baseline
+          key: benchmark-baseline-${{ github.run_id }}
+          restore-keys: benchmark-baseline-
+
       - name: Performance Regression Check
         uses: benchmark-action/github-action-benchmark@v1
         with:
           tool: 'benchmarkdotnet'
-          output-file-path: benchmark-results/results/BenchmarkDotNet.Artifacts/results/*.json
+          # One file, no glob: BenchmarkDotNet's json exporter writes <class>-report-full-compressed.json under results/.
+          output-file-path: benchmark-results/results/OpenAutoMapper.Benchmarks.FlatMappingBenchmarks-report-full-compressed.json
+          external-data-json-path: benchmark-baseline/benchmark-data.json
           alert-threshold: '150%'
           fail-on-alert: true
-          comment-on-alert: true
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          auto-push: false
