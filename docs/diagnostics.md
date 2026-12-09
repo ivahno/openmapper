@@ -351,6 +351,7 @@ error gets no generated code. See [OData](odata.md).
 | OMODATA006 | The type is `static` or `abstract`. | Use a concrete type. |
 | OMODATA007 | No constructor the generated reader can call: none is parameterless, and none has parameters that all match members by name. | Add one. |
 | OMODATA008 | An OData name isn't an identifier: a letter or `_`, then letters, digits or `_`, at most 128 characters. | Change the `[JsonPropertyName]`. |
+| OMODATA009 | A navigation has no usable foreign key. A single-valued navigation `X` joins the target's key with a member of this type (`XId`, or the one `[ForeignKey]` names); a collection joins this type's key with a member of the target (this type's name without a `Dto`, `ViewModel` or `Model` suffix plus `Id`, or the one `[ForeignKey]` names). The member is missing or not an OData member, the two aren't both integers, both strings or both Guids, or the key has several members. | Name the member with `[ForeignKey]` (`System.ComponentModel.DataAnnotations.Schema`) on the navigation, fix its type, or mark the navigation `[ODataIgnore]`. |
 
 ## Suppressing Diagnostics
 
