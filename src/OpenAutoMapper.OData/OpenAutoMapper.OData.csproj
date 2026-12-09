@@ -6,6 +6,7 @@
     <TargetFrameworks>net8.0;net10.0;net11.0</TargetFrameworks>
     <IsPackable>true</IsPackable>
     <IsAotCompatible>true</IsAotCompatible>
+    <OamPackageReadme>$(MSBuildThisFileDirectory)README.md</OamPackageReadme>
     <Description>OData over view models without runtime reflection (Native AOT): $select, $filter, $orderby, $expand, $apply, paging and $metadata, composed as parameterized SQL around build-time-checked OpenAutoMapper.Sql queries.</Description>
     <PackageTags>$(PackageTags);odata;sql;rest;native-aot</PackageTags>
   </PropertyGroup>
