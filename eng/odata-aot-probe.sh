@@ -32,8 +32,10 @@ echo "    OK: published with 0 warnings ($(du -h "$WORK/out/OpenAutoMapper.OData
 echo "==> Running the native probe"
 BINARY="$WORK/out/OpenAutoMapper.OData.AotProbe"
 [ -f "$BINARY" ] || BINARY="$BINARY.exe"
-"$BINARY" >"$WORK/actual.txt"
-if ! diff -u "$PROBE/expected-output.txt" "$WORK/actual.txt"; then
+# Compared without carriage returns: on Windows the binary writes CRLF, and a checkout may give the file either ending.
+"$BINARY" | tr -d '\r' >"$WORK/actual.txt"
+tr -d '\r' <"$PROBE/expected-output.txt" >"$WORK/expected.txt"
+if ! diff -u "$WORK/expected.txt" "$WORK/actual.txt"; then
   echo "FAIL: the native probe's output differs from expected-output.txt"
   exit 1
 fi

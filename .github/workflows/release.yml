@@ -159,9 +159,38 @@ jobs:
       - name: Setup, scaffold again, check, prepare --check, publish with Native AOT and run
         run: ./eng/pg-sample-ci.sh linux-x64
 
+  # The OData AOT probe and the native OData sample against PostgreSQL and SQL Server, published with Native AOT and run
+  # (as in CI).
+  odata-sample:
+    name: OData AOT Sample (linux-x64, PostgreSQL and SQL Server)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: |
+            10.0.x
+            11.0.x
+
+      - name: Publish and run the OData AOT probe (zero warnings required)
+        run: ./eng/odata-aot-probe.sh linux-x64
+
+      - name: Publish with Native AOT, start the databases, run the corpus, parity, direct SQL, fuzz and JWT checks
+        run: ./eng/odata-sample-ci.sh linux-x64
+
+      - name: Upload the logs
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: odata-sample-logs
+          path: validation-screenshots/odata/logs/
+          if-no-files-found: ignore
+
   publish:
     name: Publish
-    needs: [test, smoke, sql-sample, pg-sample]
+    needs: [test, smoke, sql-sample, pg-sample, odata-sample]
     runs-on: ubuntu-latest
     # NuGet trusted publishing is bound to this workflow file and environment.
     environment: production

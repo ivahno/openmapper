@@ -275,6 +275,19 @@ jobs:
           -c Release
           -r ${{ matrix.rid }}
 
+      # The OData generator's code under Native AOT (ADR 0004 D11): published with no warning of any kind, then run.
+      - name: Publish and run the OData AOT probe (zero warnings required)
+        shell: bash
+        run: ./eng/odata-aot-probe.sh ${{ matrix.rid }}
+
+      # The OData sample's PostgreSQL-only build (IlcTreatWarningsAsErrors); the odata-aot-sample job runs both variants.
+      - name: Publish the OData sample with Native AOT, PostgreSQL only (zero trim warnings required)
+        run: >
+          dotnet publish samples/OpenAutoMapper.Samples.OData/
+          -c Release
+          -r ${{ matrix.rid }}
+          -p:Providers=postgres
+
   sql-aot-sample:
     # OM6: the scaffold → build → check → run chain against a real SQL Server, and the sample published with
     # Native AOT and run (the AOT job above only publishes). release.yml runs the same script.
@@ -310,6 +323,33 @@ jobs:
 
       - name: Setup, scaffold again, check, publish with Native AOT and run
         run: ./eng/pg-sample-ci.sh linux-x64
+
+  odata-aot-sample:
+    # ADR 0004 D11: the native OData sample published with Native AOT (PostgreSQL-only: no IL warning; both providers:
+    # only SqlClient's own) and run against PostgreSQL 18 and SQL Server 2022 (docker compose): the query corpus on each
+    # provider, parity between them, hand-written SQL, fuzzing and JWT. release.yml runs the same script.
+    name: OData AOT Sample (linux-x64, PostgreSQL and SQL Server)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: |
+            10.0.x
+            11.0.x
+
+      - name: Publish with Native AOT, start the databases, run the corpus, parity, direct SQL, fuzz and JWT checks
+        run: ./eng/odata-sample-ci.sh linux-x64
+
+      - name: Upload the logs
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: odata-sample-logs
+          path: validation-screenshots/odata/logs/
+          if-no-files-found: ignore
 
   security-scan:
     name: Security Scan
