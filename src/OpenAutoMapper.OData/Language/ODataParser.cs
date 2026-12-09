@@ -133,42 +133,16 @@ internal static class ODataParser
             (apply, applyFilter) = ParseApply(a, root, budget, aliases);
         }
 
-        var output = apply?.Output ?? root;
+        if (apply is not null && Get("expand") is not null)
+        {
+            throw ODataException.NotSupported("$expand together with $apply", "$expand");
+        }
 
-        var filter = Get("filter") is { } f ? ParseFilter(f, output, "$filter", budget, aliases) : null;
+        var o = ParseOptions(Get, apply?.Output ?? root, "", budget, aliases, depth: 1, defaultTop: null);
+        var filter = o.Filter;
         if (applyFilter is not null)
         {
             filter = filter is null ? applyFilter : new LogicalExpr(false, applyFilter, filter);
-        }
-
-        var orderBy = Get("orderby") is { } ob ? ParseOrderBy(ob, output, "$orderby", limits) : [];
-
-        ExpandSpec[] expand = [];
-        if (Get("expand") is { } ex)
-        {
-            if (apply is not null)
-            {
-                throw ODataException.NotSupported("$expand together with $apply", "$expand");
-            }
-
-            expand = ParseExpand(ex, type, budget, aliases, depth: 1);
-        }
-
-        var (select, explicitSelect) = Get("select") is { } s ? ParseSelect(s, output, expand, "$select") : (output.Members, false);
-
-        int? top = null;
-        if (Get("top") is { } t)
-        {
-            top = ParseInt(t, "$top", limits.MaxTop);
-        }
-
-        var skip = Get("skip") is { } sk ? ParseInt(sk, "$skip", int.MaxValue) : 0;
-        var count = Get("count") is { } c && ParseBool(c, "$count");
-
-        SqlValue? keyValue = null;
-        if (kind == ODataRequestKind.Entity)
-        {
-            keyValue = ParseKey(type, key ?? "");
         }
 
         return new ODataQueryPlan
@@ -177,16 +151,41 @@ internal static class ODataParser
             Root = root,
             Kind = kind,
             Apply = apply,
+            Select = o.Select,
+            SelectExplicit = o.SelectExplicit,
+            Filter = filter,
+            OrderBy = o.OrderBy,
+            Top = o.Top,
+            Skip = o.Skip,
+            Count = o.Count,
+            Expand = o.Expand,
+            Key = kind == ODataRequestKind.Entity ? ParseKey(type, key ?? "") : null,
+            Limits = limits,
+        };
+    }
+
+    /// <summary>
+    /// The option set of the request (<paramref name="prefix"/> "") or of an <c>$expand</c> item
+    /// (<c>"$expand(Lines)/"</c>, which also names the option in errors), over <paramref name="scope"/>.
+    /// </summary>
+    private static QueryOptions ParseOptions(Func<string, string?> get, Scope scope, string prefix, ExpressionBudget budget,
+        IReadOnlyDictionary<string, string> aliases, int depth, int? defaultTop)
+    {
+        var limits = budget.Limits;
+        var filter = get("filter") is { } f ? ParseFilter(f, scope, prefix + "$filter", budget, aliases) : null;
+        var orderBy = get("orderby") is { } ob ? ParseOrderBy(ob, scope, prefix + "$orderby", limits) : [];
+        var expand = get("expand") is { } ex ? ParseExpand(ex, scope.Entity!, budget, aliases, depth) : [];
+        var (select, explicitSelect) = get("select") is { } s ? ParseSelect(s, scope, expand, prefix + "$select") : (scope.Members, false);
+        return new QueryOptions
+        {
             Select = select,
             SelectExplicit = explicitSelect,
             Filter = filter,
             OrderBy = orderBy,
-            Top = top,
-            Skip = skip,
-            Count = count,
+            Top = get("top") is { } t ? ParseInt(t, prefix + "$top", limits.MaxTop) : defaultTop,
+            Skip = get("skip") is { } sk ? ParseInt(sk, prefix + "$skip", int.MaxValue) : 0,
+            Count = get("count") is { } c && ParseBool(c, prefix + "$count"),
             Expand = expand,
-            Key = keyValue,
-            Limits = limits,
         };
     }
 
@@ -448,23 +447,20 @@ internal static class ODataParser
                 }
             }
 
-            var target = nav.Target;
-            var scope = Scope.Of(target);
-            string? Get(string k) => options.TryGetValue(k, out var v) ? v : null;
-            var nested = Get("expand") is { } ne ? ParseExpand(ne, target, budget, aliases, depth + 1) : [];
-            var (select, explicitSelect) = Get("select") is { } s ? ParseSelect(s, scope, nested, $"$expand({name})/$select") : (target.Members, false);
+            var scope = Scope.Of(nav.Target);
+            var o = ParseOptions(k => options.TryGetValue(k, out var v) ? v : null, scope, $"$expand({name})/", budget, aliases, depth + 1, limits.MaxTop);
             result.Add(new ExpandSpec
             {
                 Navigation = nav,
                 Scope = scope,
-                Select = select,
-                SelectExplicit = explicitSelect,
-                Filter = Get("filter") is { } f ? ParseFilter(f, scope, $"$expand({name})/$filter", budget, aliases) : null,
-                OrderBy = Get("orderby") is { } o ? ParseOrderBy(o, scope, $"$expand({name})/$orderby", limits) : [],
-                Top = Get("top") is { } t ? ParseInt(t, $"$expand({name})/$top", limits.MaxTop) : limits.MaxTop,
-                Skip = Get("skip") is { } sk ? ParseInt(sk, $"$expand({name})/$skip", int.MaxValue) : 0,
-                Count = Get("count") is { } c && ParseBool(c, $"$expand({name})/$count"),
-                Expand = nested,
+                Select = o.Select,
+                SelectExplicit = o.SelectExplicit,
+                Filter = o.Filter,
+                OrderBy = o.OrderBy,
+                Top = o.Top,
+                Skip = o.Skip,
+                Count = o.Count,
+                Expand = o.Expand,
             });
         }
 

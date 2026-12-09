@@ -489,7 +489,7 @@ internal sealed class SqlComposer
     private static void AppendNestedPageCondition(SqlWriter w, ExpandNode node)
     {
         var spec = node.Spec;
-        node.UpToParam ??= new SqlParam(SqlValue.Of((long)spec.Skip + spec.Top));
+        node.UpToParam ??= new SqlParam(SqlValue.Of((long)spec.Skip + spec.Take));
         if (spec.Skip > 0)
         {
             node.SkipParam ??= new SqlParam(SqlValue.Of((long)spec.Skip));

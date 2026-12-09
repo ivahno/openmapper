@@ -32,6 +32,36 @@ internal sealed class FilterParser
         "cast", "isof", "hassubset", "hassubsequence", "case", "geo.distance", "geo.intersects", "geo.length",
     ];
 
+    /// <summary>
+    /// The canonical functions: how many arguments each takes and what it becomes (a LIKE for contains, startswith and
+    /// endswith; a scalar function otherwise). Their argument types are checked in <see cref="CheckArgument"/>.
+    /// </summary>
+    private static readonly Dictionary<string, (int Min, int Max, ScalarFunction Function, LikeKind? Like)> _functions = new(StringComparer.Ordinal)
+    {
+        ["contains"] = (2, 2, default, LikeKind.Contains),
+        ["startswith"] = (2, 2, default, LikeKind.StartsWith),
+        ["endswith"] = (2, 2, default, LikeKind.EndsWith),
+        ["indexof"] = (2, 2, ScalarFunction.IndexOf, null),
+        ["concat"] = (2, 2, ScalarFunction.Concat, null),
+        ["substring"] = (2, 3, ScalarFunction.Substring, null),
+        ["tolower"] = (1, 1, ScalarFunction.ToLower, null),
+        ["toupper"] = (1, 1, ScalarFunction.ToUpper, null),
+        ["trim"] = (1, 1, ScalarFunction.Trim, null),
+        ["length"] = (1, 1, ScalarFunction.Length, null),
+        ["year"] = (1, 1, ScalarFunction.Year, null),
+        ["month"] = (1, 1, ScalarFunction.Month, null),
+        ["day"] = (1, 1, ScalarFunction.Day, null),
+        ["hour"] = (1, 1, ScalarFunction.Hour, null),
+        ["minute"] = (1, 1, ScalarFunction.Minute, null),
+        ["second"] = (1, 1, ScalarFunction.Second, null),
+        ["date"] = (1, 1, ScalarFunction.Date, null),
+        ["time"] = (1, 1, ScalarFunction.Time, null),
+        ["round"] = (1, 1, ScalarFunction.Round, null),
+        ["floor"] = (1, 1, ScalarFunction.Floor, null),
+        ["ceiling"] = (1, 1, ScalarFunction.Ceiling, null),
+        ["now"] = (0, 0, ScalarFunction.Now, null),
+    };
+
     private readonly Scope _scope;
     private readonly ExpressionBudget _budget;
     private readonly ODataLimits _limits;
@@ -514,16 +544,7 @@ internal sealed class FilterParser
 
     private Expr ParseCall(string fn, int pos)
     {
-        var arity = fn switch
-        {
-            "contains" or "startswith" or "endswith" or "indexof" or "concat" => (2, 2),
-            "tolower" or "toupper" or "trim" or "length" or "year" or "month" or "day" or "hour" or "minute" or "second"
-                or "date" or "time" or "round" or "floor" or "ceiling" => (1, 1),
-            "substring" => (2, 3),
-            "now" => (0, 0),
-            _ => (-1, -1),
-        };
-        if (arity.Item1 < 0)
+        if (!_functions.TryGetValue(fn, out var definition))
         {
             if (Array.IndexOf(_knownUnsupportedFunctions, fn) >= 0 || fn.Contains('.', StringComparison.Ordinal))
             {
@@ -563,9 +584,9 @@ internal sealed class FilterParser
         }
 
         _lx.Expect(Tok.RParen, "')'");
-        if (args.Count < arity.Item1 || args.Count > arity.Item2)
+        if (args.Count < definition.Min || args.Count > definition.Max)
         {
-            throw _lx.Error("SyntaxError", $"{fn} takes {(arity.Item1 == arity.Item2 ? arity.Item1.ToString(CultureInfo.InvariantCulture) : "2 or 3")} argument(s)");
+            throw _lx.Error("SyntaxError", $"{fn} takes {(definition.Min == definition.Max ? definition.Min.ToString(CultureInfo.InvariantCulture) : "2 or 3")} argument(s)");
         }
 
         foreach (var a in args)
@@ -576,9 +597,8 @@ internal sealed class FilterParser
             }
         }
 
-        if (fn is "contains" or "startswith" or "endswith")
+        if (definition.Like is { } kind)
         {
-            var kind = fn switch { "contains" => LikeKind.Contains, "startswith" => LikeKind.StartsWith, _ => LikeKind.EndsWith };
             RequireString(fn, args[0]);
             if (args[1] is not LiteralExpr lit || (!lit.IsNull && !lit.Type.IsString))
             {
@@ -618,28 +638,7 @@ internal sealed class FilterParser
         }
 
         var nullable = args.Exists(a => a.Type.Nullable);
-        var function = fn switch
-        {
-            "tolower" => ScalarFunction.ToLower,
-            "toupper" => ScalarFunction.ToUpper,
-            "trim" => ScalarFunction.Trim,
-            "length" => ScalarFunction.Length,
-            "indexof" => ScalarFunction.IndexOf,
-            "substring" => ScalarFunction.Substring,
-            "concat" => ScalarFunction.Concat,
-            "year" => ScalarFunction.Year,
-            "month" => ScalarFunction.Month,
-            "day" => ScalarFunction.Day,
-            "hour" => ScalarFunction.Hour,
-            "minute" => ScalarFunction.Minute,
-            "second" => ScalarFunction.Second,
-            "date" => ScalarFunction.Date,
-            "time" => ScalarFunction.Time,
-            "now" => ScalarFunction.Now,
-            "round" => ScalarFunction.Round,
-            "floor" => ScalarFunction.Floor,
-            _ => ScalarFunction.Ceiling,
-        };
+        var function = definition.Function;
         var resultKind = function switch
         {
             ScalarFunction.Length or ScalarFunction.IndexOf or ScalarFunction.Year or ScalarFunction.Month or ScalarFunction.Day
@@ -951,18 +950,4 @@ internal sealed class FilterParser
         ValueKind.Int64 => SqlValue.Of(value),
         _ => null,
     };
-}
-
-/// <summary>The null predicate: neither true nor false (so <c>not</c> of it is null too).</summary>
-internal sealed class NullBoolLiteral : Expr
-{
-    public override ExprType Type => ExprType.Predicate;
-}
-
-/// <summary>A Boolean value used as a condition: null when the value is null.</summary>
-internal sealed class IsTrueExpr(Expr value) : Expr
-{
-    public Expr Value { get; } = value;
-
-    public override ExprType Type => ExprType.Predicate;
 }

@@ -46,15 +46,12 @@ dotnet tool install -g OpenAutoMapper.Cli             # oam: describes PostgreSQ
 The example serves orders and their lines, per tenant, from PostgreSQL. The SQL Server variant differs only where
 shown. The complete, runnable version is the [sample](#sample).
 
-<!-- API: update after simplification -->
-
 ### 1. The view model
 
 The view model is the OData contract. Mark it `[ODataEntity]` and make it `partial`: the OData generator implements
 `IODataEntity<T>` on it (the member table, a JSON writer for the selected members, a reader, and its `$metadata`).
 
 ```csharp
-using System.ComponentModel.DataAnnotations;
 using OpenAutoMapper.OData;
 
 namespace Shop;
@@ -62,25 +59,33 @@ namespace Shop;
 [ODataEntity]
 public sealed partial record OrderDto
 {
-    [Key] public int Id { get; init; }
+    public int Id { get; init; }
     public string Number { get; init; } = "";
     public decimal Total { get; init; }
     public OrderStatus Status { get; init; }
     public DateTimeOffset CreatedAt { get; init; }
     public int CustomerId { get; init; }
-    public string CustomerName { get; init; } = "";
     public string? Note { get; init; }
 
-    public List<OrderLineDto> Lines { get; init; } = [];   // a navigation: written only when expanded
+    // Navigations: written only when the request expands them.
+    public CustomerDto? Customer { get; init; }           // joins on CustomerId here, by convention
+    public List<OrderLineDto> Lines { get; init; } = [];   // joins on OrderLineDto.OrderId, by convention
 }
 
 [ODataEntity]
 public sealed partial record OrderLineDto
 {
-    [Key] public int Id { get; init; }
+    public int Id { get; init; }
     public int OrderId { get; init; }
     public string Product { get; init; } = "";
     public int Quantity { get; init; }
+}
+
+[ODataEntity]
+public sealed partial record CustomerDto
+{
+    public int Id { get; init; }
+    public string Name { get; init; } = "";
 }
 
 public enum OrderStatus { New, Paid, Shipped, Cancelled }
@@ -90,16 +95,29 @@ public enum OrderStatus { New, Paid, Shipped, Cancelled }
   first). Its name is its `[JsonPropertyName]`, else the C# name. `[ODataIgnore]` or `[JsonIgnore]` leaves a member
   out.
 - **Types.** `bool`, `byte`, `short`, `int`, `long`, `float`, `double`, `decimal`, `string`, `Guid`, `DateTime`,
-  `DateTimeOffset`, `DateOnly`, `TimeOnly`, enums over `byte`, `short`, `int` or `long`, and their nullable forms.
-  Any other type is error OMODATA004: there are no complex (nested) types.
+  `DateTimeOffset`, `DateOnly`, `TimeOnly`, enums over `byte`, `short`, `int` or `long` (stored as their numbers), and
+  their nullable forms. Any other type is error OMODATA004: there are no complex (nested) types.
+- **Key.** The member marked `[Key]`, else the one named `Id`. It can't be nullable. Lookup by key (`Orders(5)`) and
+  navigations need a key of one member.
 - **Navigations.** A member typed as another `[ODataEntity]`, or as `List<T>`, `IReadOnlyList<T>`, `IList<T>`,
   `ICollection<T>`, `IEnumerable<T>` or `T[]` of one, is a navigation. It is absent from the payload unless the request
-  expands it.
-- **Key.** The member marked `[Key]`, else the one named `Id`. It can't be nullable. Lookup by key (`Orders(5)`) needs a
-  single key member.
+  expands it. Its rows come from the entity set mapped for its target type (step 4), joined on a foreign key that the
+  view model declares:
+  - a single-valued navigation `X` joins the target's key with a member of this type, `XId` by convention;
+  - a collection joins this type's key with a member of the target: by convention, this type's name without a `Dto`,
+    `ViewModel` or `Model` suffix, plus `Id` (`OrderDto.Lines` joins on `OrderLineDto.OrderId`);
+  - for any other name, put `[ForeignKey]` (`System.ComponentModel.DataAnnotations.Schema`) on the navigation:
+    `[ForeignKey(nameof(ProductId))] public ProductDto? ProductDetails { get; init; }`, or, on a collection,
+    `[ForeignKey(nameof(OrderLineDto.OrderId))]`.
+
+  The build checks that the foreign key is an OData member, and that it and the key it joins are both integers, both
+  strings or both Guids (error OMODATA009). `[ODataIgnore]` leaves a navigation out.
 - **Construction.** The generated reader calls the parameterless constructor, or a constructor whose parameters all
   match members by name, and sets the rest through `init` or `set` accessors.
 - **Namespace.** The C# namespace is the `$metadata` namespace (`Default` for the global namespace).
+
+The generated members implement the interface explicitly, so the view model gains no public member.
+`ODataEntityType.Of<OrderDto>()` returns its member table.
 
 ### 2. The base query
 
@@ -116,14 +134,17 @@ namespace Shop.Data;
 public static partial class OrderData
 {
     [Sql("""
-        SELECT o.id, o.number, o.total, o.status, o.created_at, o.customer_id, c.name AS customer_name, o.note
-        FROM orders o JOIN customers c ON c.id = o.customer_id
+        SELECT o.id, o.number, o.total, o.status, o.created_at, o.customer_id, o.note
+        FROM orders o
         WHERE o.tenant_id = @tenantId
         """)]
     public static partial SqlSource<OrderDto> Orders(PostgresSession session, int tenantId);
 
     [Sql("SELECT l.id, l.order_id, l.product, l.quantity FROM order_lines l WHERE l.tenant_id = @tenantId")]
     public static partial SqlSource<OrderLineDto> Lines(PostgresSession session, int tenantId);
+
+    [Sql("SELECT c.id, c.name FROM customers c WHERE c.tenant_id = @tenantId")]
+    public static partial SqlSource<CustomerDto> Customers(PostgresSession session, int tenantId);
 }
 ```
 
@@ -168,15 +189,11 @@ oam sql scaffold --connection-env SHOP_SQL --metadata-only --force --output Data
 
 See [The oam Tool](cli.md).
 
-<!-- API: update after simplification -->
-
 ### 4. The endpoints
 
 ```csharp
 using Npgsql;
-using OpenAutoMapper.OData;
 using OpenAutoMapper.Sql.Postgres;
-using Shop;
 using Shop.Data;
 
 var builder = WebApplication.CreateSlimBuilder(args);
@@ -188,27 +205,31 @@ builder.Services.AddScoped(sp => new PostgresSession(sp.GetRequiredService<Npgsq
 
 var app = builder.Build();
 
-var odata = app.MapODataService("/odata");      // the service document and /odata/$metadata
-odata.MapEntitySet<OrderDto, PostgresSession>("Orders", (q, session, user) =>
-{
-    var tenant = user.TenantId();
-    return q.ApplyTo(OrderData.Orders(session, tenant))
-            .Expand(o => o.Lines, OrderData.Lines(session, tenant), o => o.Id, l => l.OrderId);
-});
-odata.MapEntitySet<OrderLineDto, PostgresSession>("OrderLines", (q, session, user) =>
-    q.ApplyTo(OrderData.Lines(session, user.TenantId())));
+var odata = app.MapODataService<PostgresSession>("/odata");   // the service document and /odata/$metadata
+odata.MapEntitySet("Orders", (session, user) => OrderData.Orders(session, user.TenantId()));
+odata.MapEntitySet("OrderLines", (session, user) => OrderData.Lines(session, user.TenantId()));
+odata.MapEntitySet("Customers", (session, user) => OrderData.Customers(session, user.TenantId()));
 
 app.Run();
 ```
 
-Each entity set answers `GET /odata/Orders` (the collection), `GET /odata/Orders/$count` (the number of matching
-rows, as `text/plain`; takes `$filter`) and `GET /odata/Orders(5)` or `Orders(Id=5)` (one entity or 404; takes
-`$select` and `$expand`). The handler gets the validated query, the session (from the request's services) and the
-request's `ClaimsPrincipal`. The library then sends the count, the expanded children and the page in one round trip.
+`MapODataService<TSession>` maps a service whose requests each take one `TSession` from the request's services.
+`MapEntitySet` takes the set's name and its base query for the request's session and `ClaimsPrincipal`; the view model
+comes from the `SqlSource<T>` the lambda returns. Each entity set answers `GET /odata/Orders` (the collection),
+`GET /odata/Orders/$count` (the number of matching rows, as `text/plain`; takes `$filter`) and `GET /odata/Orders(5)` or
+`Orders(Id=5)` (one entity or 404; takes `$select` and `$expand`). The library sends the count, the expanded children
+and the page in one round trip.
 
-`.Expand(navigation, childSource, parentKey, childKey)` declares where a navigation's rows come from, for `$expand`
-and for `any`/`all`; the library doesn't infer joins. Give child sources the same mandatory parameters as the parent.
-A request that names a navigation with no declared source answers 501.
+**A navigation reads the entity set of its target type.** `$expand=Lines` and `Lines/any(…)` read the base query of
+`OrderLines`, built for the same request, session and user, at any depth: `Customers?$expand=Orders($expand=Lines)` works
+as `Orders?$expand=Lines` does. So the filters of a set's base query, such as the tenant, apply wherever its rows appear.
+Two rules make this unambiguous:
+
+- **A service maps each view model once.** Mapping a type, or a name, a second time throws
+  `InvalidOperationException` in `MapEntitySet`. For a second view of the same rows, declare another view model.
+- **Every navigation leads to a mapped type.** When a navigation's target type has no entity set, the service throws
+  `InvalidOperationException` naming the navigation when ASP.NET Core builds the endpoints, which it does on the first
+  request; every request fails until it is fixed. Map the target type, or mark the navigation `[ODataIgnore]`.
 
 ```sh
 curl -G -H 'X-Tenant: 1' http://localhost:5080/odata/Orders --data-urlencode '$select=Number,Total' \
@@ -216,34 +237,30 @@ curl -G -H 'X-Tenant: 1' http://localhost:5080/odata/Orders --data-urlencode '$s
 ```
 
 ```json
-{"@odata.context":"http://localhost:5080/odata/$metadata#Orders(Number,Total)","@odata.count":2,
+{"@odata.context":"/odata/$metadata#Orders(Number,Total)","@odata.count":2,
  "value":[{"Number":"SO-0003","Total":300.00},{"Number":"SO-0001","Total":120.00}]}
 ```
 
-<!-- API: update after simplification -->
-
 ### 5. Authentication and tenant parameters
 
-Take mandatory parameters such as the tenant from the authenticated user, never from the query string. In the
-handlers above, `user.TenantId()` is your own helper: the sample's reads a `tenant` claim and throws
-`ODataException(400, "MissingTenant", …)` when there is none. An `ODataException` thrown by a handler becomes an OData
-error with its status. With JWT off, the sample turns an `X-Tenant` header into that claim, for local development
-only; the requests above use it.
+Take mandatory parameters such as the tenant from the authenticated user, never from the query string. In the entity
+sets above, `user.TenantId()` is your own helper: the sample's reads a `tenant` claim and throws
+`ODataException(400, "MissingTenant", …)` when there is none. An `ODataException` thrown while a base query is built
+becomes an OData error with its status. With JWT off, the sample turns an `X-Tenant` header into that claim, for local
+development only; the requests above use it.
 
 Microsoft's page on Native AOT support in ASP.NET Core lists JWT bearer as the only authentication scheme supported
 under Native AOT. Register it as usual (`AddAuthentication().AddJwtBearer(…)`, `UseAuthentication()`,
 `UseAuthorization()`), then require it for the whole service:
 
 ```csharp
-var odata = app.MapODataService("/odata");
+var odata = app.MapODataService<PostgresSession>("/odata");
 odata.RequireAuthorization("tenant");   // every endpoint of the service, $metadata and the service document included
 ```
 
-The service builder is an `IEndpointConventionBuilder`, so endpoint conventions apply to every endpoint it maps. The
-sample tests JWT under Native AOT with a symmetric signing key only; an authority or a JWKS endpoint hasn't been tested
-under Native AOT here.
-
-<!-- API: update after simplification -->
+The service builder is an `IEndpointConventionBuilder`, so endpoint conventions apply to every endpoint it maps. A
+service mapped on a route group (`app.MapGroup("")`) takes the group's conventions too. The sample tests JWT under
+Native AOT with a symmetric signing key only; an authority or a JWKS endpoint hasn't been tested under Native AOT here.
 
 ### 6. Without HTTP
 
@@ -255,12 +272,26 @@ List<OrderDto> orders = await query.ApplyTo(OrderData.Orders(session, tenantId))
 ```
 
 - It returns at most the page size (100 by default), or `$top` if smaller, with no next-page marker.
-- Members outside `$select` keep their defaults, and navigations stay as initialized. `$expand`, `$apply` and `$count`
-  throw `ODataException` (NotSupported).
-- Every client mistake is an `ODataException` with `Status`, `Code`, `Message` and `Target`. Catch it in your own
-  endpoints.
-- `Parse(string)` percent-decodes names and values but keeps `+` as `+`. From an ASP.NET Core request, pass the decoded
-  pairs instead: `ODataQuery.Parse<OrderDto>(ctx.Request.Query.Select(p => KeyValuePair.Create(p.Key, p.Value.ToString())))`.
+- Members outside `$select` keep their defaults, and navigations stay as initialized. `$expand`, `$apply`, `$count`
+  and `any`/`all` throw `ODataException` (NotSupported): navigations read the entity sets of an OData service.
+- Every client mistake is an `ODataException` with `Status`, `Code`, `Message` and `Target`.
+- `Parse(string)` decodes a query string as a browser encodes it: `+` is a space and `%2B` a plus sign, as in
+  ASP.NET Core's `Request.Query`. A leading `?` is allowed. `ODataQuery.Parse<T>(pairs)` takes decoded pairs instead.
+
+`MapGetWithODataErrors` maps an endpoint of your own with the error handling of the OData endpoints: an
+`ODataException` becomes its OData error and status, a 5xx is logged, and any other failure is logged and answered 500.
+
+```csharp
+app.MapGetWithODataErrors("/rows/Orders", async ctx =>
+{
+    var query = ODataQuery.Parse<OrderDto>(ctx.Request.QueryString.Value);
+    var session = ctx.RequestServices.GetRequiredService<PostgresSession>();
+    var rows = await query.ApplyTo(OrderData.Orders(session, ctx.User.TenantId())).ToListAsync(ctx.RequestAborted);
+    await ctx.Response.WriteAsJsonAsync(rows, ShopJson.Default.ListOrderDto, cancellationToken: ctx.RequestAborted);
+});
+```
+
+`ShopJson` is your `JsonSerializerContext`: Native AOT needs System.Text.Json source generation for your own JSON.
 
 ## Supported syntax
 
@@ -454,8 +485,6 @@ Each entity set has limits. The defaults:
      here when they land. -->
 
 Change them on the service builder. The value applies to the entity sets mapped after it is set:
-
-<!-- API: update after simplification -->
 
 ```csharp
 var odata = app.MapODataService("/odata");

@@ -214,7 +214,7 @@ internal sealed class CollectionBuffer<TChild>(ExpandNode node, ChildLayout layo
         var spec = node.Spec;
         var childKind = node.Navigation.ChildKey.Kind;
         Utf8JsonWriter? w = null;
-        var upTo = (long)spec.Skip + spec.Top;
+        var upTo = (long)spec.Skip + spec.Take;
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
             budget.Row(node);
