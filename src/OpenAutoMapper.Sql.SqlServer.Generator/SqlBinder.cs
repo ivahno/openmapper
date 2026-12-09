@@ -27,6 +27,16 @@ internal sealed record BoundError(string Id, EquatableArray<string> Arguments);
 
 internal sealed record NamedText(string Name, string Text);
 
+/// <summary>A variable reference in the SQL text ("@tenantId" at <see cref="Start"/>, <see cref="Length"/> characters).</summary>
+internal sealed record VariableSpan(string Name, int Start, int Length);
+
+/// <summary>
+/// What a SqlSource&lt;T&gt; needs of its base query (ADR 0004 D3), recorded for every SQL text and reported only for a
+/// source: why it isn't a single SELECT, the clauses at its top level that sort, page or redirect rows, where its CTE
+/// list and its query are (offsets; <see cref="WithStart"/> is -1 without a WITH), and its variable references.
+/// </summary>
+internal sealed record BaseQuery(string? Problem, EquatableArray<string> Clauses, int WithStart, int WithEnd, int SelectStart, int SelectEnd, EquatableArray<VariableSpan> Variables);
+
 /// <summary>
 /// The equatable result of binding one SQL text against the metadata. It is its own incremental step,
 /// keyed by the SQL and the metadata only, so moving or editing other methods never re-parses this SQL.
@@ -45,7 +55,8 @@ internal sealed record BoundSql(
     bool HasStar,
     bool HasDataModification,
     bool RowCountApplies,
-    string? RewrittenSql)
+    string? RewrittenSql,
+    BaseQuery? Base = null)
 {
     /// <summary>A [SqlReader]: no SQL; the columns are the members of T, resolved by name at runtime.</summary>
     public static BoundSql Reader { get; } = Failed("", null) with { Shape = ResultShape.Unknown };
@@ -65,7 +76,8 @@ internal sealed record BoundSql(
             r.HasStar,
             r.HasDataModification,
             r.RowCountApplies,
-            r.RewrittenSql);
+            r.RewrittenSql,
+            r.Base);
 
     public static BoundSql Failed(string sql, string? failure) =>
         new(sql, null, failure, EquatableArray<BoundError>.Empty, EquatableArray<string>.Empty, EquatableArray<NamedText>.Empty,
@@ -145,6 +157,9 @@ internal sealed class BindResult
     /// after it is that statement's count (PRINT, SET, COMMIT and the like reset it).
     /// </summary>
     public bool RowCountApplies { get; set; }
+
+    /// <summary>The batch as the base query of a SqlSource&lt;T&gt;.</summary>
+    public BaseQuery? Base { get; set; }
 }
 
 /// <summary>
@@ -196,6 +211,7 @@ internal static class SqlBinder
 
         // Flatten control flow (IF/ELSE, BEGIN/END, TRY/CATCH, WHILE) into units bound one by one.
         var topLevel = batches.SelectMany(b => b.Statements).ToList();
+        result.Base = ReadBase(topLevel);
         var units = new List<TSqlFragment>();
         foreach (var statement in topLevel)
         {
@@ -244,6 +260,72 @@ internal static class SqlBinder
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// The batch as a SqlSource's base (ADR 0004 D3): OData wraps it as a derived table, so it must be one SELECT, and its
+    /// top level must neither sort, page nor redirect rows. A WITH is hoisted: its CTE list goes before the composed
+    /// SELECT (SQL Server can't nest a CTE in a derived table). Offsets cut the SQL text where ScriptDom found each part.
+    /// </summary>
+    private static BaseQuery ReadBase(List<TSqlStatement> topLevel)
+    {
+        var none = EquatableArray<string>.Empty;
+        if (topLevel.Count != 1 || topLevel[0] is not SelectStatement select)
+        {
+            return new BaseQuery(topLevel.Count == 1 ? "its statement is not a SELECT" : $"it has {topLevel.Count} statements", none, -1, -1, -1, -1, EquatableArray<VariableSpan>.Empty);
+        }
+
+        var ctes = select.WithCtesAndXmlNamespaces?.CommonTableExpressions;
+        if (select.WithCtesAndXmlNamespaces?.XmlNamespaces is not null)
+        {
+            return new BaseQuery("WITH XMLNAMESPACES can't be moved before the SELECT that OData composes", none, -1, -1, -1, -1, EquatableArray<VariableSpan>.Empty);
+        }
+
+        var query = select.QueryExpression;
+        var clauses = new List<string>();
+        if (query is QuerySpecification { TopRowFilter: not null })
+        {
+            clauses.Add("TOP");
+        }
+
+        if (query.OrderByClause is not null)
+        {
+            clauses.Add("ORDER BY");
+        }
+
+        if (query.OffsetClause is not null)
+        {
+            clauses.Add("OFFSET/FETCH");
+        }
+
+        if (select.Into is not null)
+        {
+            clauses.Add("INTO");
+        }
+
+        if (query.ForClause is not null)
+        {
+            clauses.Add("FOR");
+        }
+
+        if (select.OptimizerHints.Count > 0)
+        {
+            clauses.Add("OPTION");
+        }
+
+        var variables = new VariableCollector();
+        select.Accept(variables);
+        var (withStart, withEnd) = ctes is { Count: > 0 }
+            ? (ctes[0].StartOffset, ctes[ctes.Count - 1].StartOffset + ctes[ctes.Count - 1].FragmentLength)
+            : (-1, -1);
+        return new BaseQuery(null, EquatableArray<string>.From(clauses), withStart, withEnd, query.StartOffset, query.StartOffset + query.FragmentLength, EquatableArray<VariableSpan>.From(variables.Spans));
+    }
+
+    private sealed class VariableCollector : TSqlFragmentVisitor
+    {
+        public List<VariableSpan> Spans { get; } = new();
+
+        public override void Visit(VariableReference node) => Spans.Add(new VariableSpan(node.Name, node.StartOffset, node.FragmentLength));
     }
 
     /// <summary>

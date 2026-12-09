@@ -207,6 +207,36 @@ public sealed class SourceTests
         Run(Source(body)).Ids().Should().Contain("OMSQL012");
     }
 
+    // ADR 0004 P4 declares one base per provider, with the same name, in one class: each generator writes its own.
+    [Fact]
+    public void One_class_can_declare_a_source_per_provider()
+    {
+        const string pgSql = "select o.id, o.number from shop.orders o where o.tenant_id = @tenantId";
+        var body = $$"""
+                public sealed record NumberDto(int Id, string Number);
+                [Sql("{{pgSql}}")]
+                public static partial SqlSource<NumberDto> Numbers(PostgresSession session, int tenantId);
+                [Sql("SELECT o.Id, o.Number FROM dbo.Orders AS o WHERE o.TenantId = @tenantId")]
+                public static partial SqlSource<NumberDto> Numbers(OpenAutoMapper.Sql.SqlServer.SqlServerSession session, int tenantId);
+            """;
+        const string metadata = """
+            using OpenAutoMapper.Sql;
+            [assembly: SqlMetadata]
+            [assembly: SqlColumn("dbo", "Orders", "Id", "int")]
+            [assembly: SqlColumn("dbo", "Orders", "Number", "varchar(20)")]
+            [assembly: SqlColumn("dbo", "Orders", "TenantId", "int")]
+            """;
+        var description = Usings + "\n" + Describe("Shop.OrderData.Numbers", pgSql, [("tenantId", "integer")], ("id", "integer", "not null"), ("number", "character varying", "not null"));
+
+        var run = Run([Source(body), description, metadata], withSqlServer: true, includeSqlServerGenerator: true);
+
+        run.GeneratorDiagnostics.Should().BeEmpty();
+        run.CompilationErrors.Should().BeEmpty();
+        run.GeneratedSources.Should().HaveCount(2);
+        run.GeneratedSources.Should().ContainSingle(c => c.Contains("PostgresDialect.Instance", StringComparison.Ordinal) && c.Contains("NpgsqlParameter<int>", StringComparison.Ordinal));
+        run.GeneratedSources.Should().ContainSingle(c => c.Contains("SqlServerDialect.Instance", StringComparison.Ordinal) && c.Contains("SqlDbType.Int", StringComparison.Ordinal));
+    }
+
     private static string IdSource(string sql) => $$"""
             public sealed record IdDto(int Id);
             [Sql("{{sql}}")]

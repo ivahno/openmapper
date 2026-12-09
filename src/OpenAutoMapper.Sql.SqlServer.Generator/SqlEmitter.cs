@@ -80,20 +80,46 @@ internal static class SqlEmitter
             Report(SqlDiagnostics.ById(error.Id), new[] { method.QueryName }.Concat(error.Arguments).ToArray());
         }
 
+        // ADR 0004 D3: the base of a SqlSource<T> is one SELECT that OData can wrap.
+        var source = method.ReturnKind == ReturnKind.Source;
+        var baseProblem = false;
+        if (source && bind.ParseError is null && bind.Base is { } baseQuery)
+        {
+            if (baseQuery.Problem is not null)
+            {
+                Report(SqlDiagnostics.BaseNotSingleSelect, new[] { method.QueryName, baseQuery.Problem });
+                baseProblem = true;
+            }
+            else if (baseQuery.Clauses.Count > 0)
+            {
+                Report(SqlDiagnostics.BaseTopLevelClause, new[] { method.QueryName, string.Join(", ", baseQuery.Clauses) });
+                baseProblem = bind.Shape != ResultShape.Known;
+            }
+        }
+
         var parameterCode = new List<string>();
         var registryParameters = new List<RegistryParameter>();
+        var creators = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         if (bind.ParseError is null)
         {
-            BindParameters(method, bind, Report, parameterCode, registryParameters);
+            BindParameters(method, bind, Report, parameterCode, registryParameters, creators);
         }
 
         var columns = new List<string>();
         var registryColumns = new List<RegistryColumn>();
+        var sourceColumns = new List<SourceColumn>();
         string? reader = null;
         var mode = method.ReturnKind;
-        if (bind.ParseError is null && mode is not ReturnKind.Execute and not ReturnKind.None)
+        if (bind.ParseError is null && !baseProblem && mode is not ReturnKind.Execute and not ReturnKind.None)
         {
-            reader = BuildReader(method, bind, Report, columns, registryColumns, ref mode);
+            reader = BuildReader(method, bind, Report, columns, registryColumns, ref mode, sourceColumns);
+        }
+
+        if (source)
+        {
+            return diagnostics.Count > 0 || bind.Base is null
+                ? Stub(method, GeneratedCode)
+                : RenderSource(method, bind.Base, registryParameters, registryColumns, sourceColumns, creators);
         }
 
         if (method.NullableResultRequired)
@@ -104,7 +130,11 @@ internal static class SqlEmitter
         return Render(method, diagnostics.Count > 0, bind.RewrittenSql ?? method.Sql, parameterCode, registryParameters, columns, registryColumns, reader, mode);
     }
 
-    private static void BindParameters(MethodModel method, BoundSql bind, Action<DiagnosticDescriptor, string[]> report, List<string> code, List<RegistryParameter> registry)
+    /// <summary>
+    /// The parameters' code (<c>__command.Parameters.Add(…)</c>) and registry entries; <paramref name="creators"/> gets each
+    /// parameter's creation expression by method parameter name, what a SqlSource's base parameters are made of.
+    /// </summary>
+    private static void BindParameters(MethodModel method, BoundSql bind, Action<DiagnosticDescriptor, string[]> report, List<string> code, List<RegistryParameter> registry, Dictionary<string, string> creators)
     {
         var declared = new HashSet<string>(method.Parameters.Items.Select(p => "@" + p.Name), StringComparer.OrdinalIgnoreCase);
         foreach (var sqlParameter in bind.Parameters)
@@ -148,6 +178,7 @@ internal static class SqlEmitter
                     continue;
                 }
 
+                creators[parameter.Name] = tvpCall;
                 code.Add($"__command.Parameters.Add({tvpCall});");
                 registry.Add(new RegistryParameter(sqlName, parameter.SqlParamStoreType, true, true));
                 continue;
@@ -219,12 +250,13 @@ internal static class SqlEmitter
                 settings.Append($"Scale = {store.Scale}, ");
             }
 
-            code.Add($"__command.Parameters.Add(new {SqlParameter}(\"{sqlName}\", {SqlDbType}.{store.SqlDbType}) {{ {settings}Value = {value} }});");
+            creators[parameter.Name] = $"new {SqlParameter}(\"{sqlName}\", {SqlDbType}.{store.SqlDbType}) {{ {settings}Value = {value} }}";
+            code.Add($"__command.Parameters.Add({creators[parameter.Name]});");
             registry.Add(new RegistryParameter(sqlName, storeText, false, parameter.SqlParamStoreType is not null));
         }
     }
 
-    private static string? BuildReader(MethodModel method, BoundSql bind, Action<DiagnosticDescriptor, string[]> report, List<string> columns, List<RegistryColumn> registry, ref ReturnKind mode)
+    private static string? BuildReader(MethodModel method, BoundSql bind, Action<DiagnosticDescriptor, string[]> report, List<string> columns, List<RegistryColumn> registry, ref ReturnKind mode, List<SourceColumn> sourceColumns)
     {
         var usesOrdinals = false;
         var element = method.Element;
@@ -303,6 +335,7 @@ internal static class SqlEmitter
                 }
 
                 CheckColumn(method, column, member.Kind, member.TypeName, member.IsNullable, member.NullableKnown, null, member.Name, report);
+                sourceColumns.Add(new SourceColumn(member.Name, column.Name, column.StoreType ?? "", column.Nullable != false));
                 bindings.Add((member, columns.Count, column.StoreType));
                 columns.Add(column.Name);
                 registry.Add(new RegistryColumn(column.Name, column.StoreType ?? "", Target(member.Kind, member.IsNullable), Nullability(column.Nullable)));
@@ -418,6 +451,25 @@ internal static class SqlEmitter
         }
 
         return $"({typeName})global::System.Convert.ToInt64(__reader.GetValue({ordinal}), global::System.Globalization.CultureInfo.InvariantCulture)";
+    }
+
+    /// <summary>
+    /// A SqlSource&lt;T&gt; (ADR 0004 D3): the SQL cut at its parameters, a WITH hoisted into its own template (SQL Server can't
+    /// nest a CTE in a derived table). Both templates number the parameters by first appearance, and share it.
+    /// </summary>
+    private static string RenderSource(MethodModel method, BaseQuery baseQuery, List<RegistryParameter> registryParameters, List<RegistryColumn> registryColumns, List<SourceColumn> columns, Dictionary<string, string> creators)
+    {
+        string? Canonical(string variable) => method.Parameters.Items.FirstOrDefault(p => string.Equals("@" + p.Name, variable, StringComparison.OrdinalIgnoreCase))?.Name;
+        var references = baseQuery.Variables.Items
+            .Select(v => (v.Start, v.Length, Name: Canonical(v.Name)))
+            .Where(r => r.Name is not null)
+            .Select(r => (r.Start, r.Length, r.Name!))
+            .ToList();
+        var order = new List<string>();
+        var with = baseQuery.WithStart < 0 ? null : Cut(method.Sql, baseQuery.WithStart, baseQuery.WithEnd, references, order);
+        var select = Cut(method.Sql, baseQuery.SelectStart, baseQuery.SelectEnd, references, order);
+        return EmitText.RenderSource(method, new ProviderEmit(GeneratedCode, "global::Microsoft.Data.SqlClient.SqlCommand", "ScalarAsync<int>"), method.Sql, registryParameters, registryColumns,
+            "global::OpenAutoMapper.Sql.SqlServer.SqlServerDialect.Instance", select, with, columns, order.Select(n => (n, creators[n])).ToList());
     }
 
     private const string GeneratedCode = "[global::System.CodeDom.Compiler.GeneratedCode(\"OpenAutoMapper.Sql.SqlServer.Generator\", \"1.1.0\")]";
