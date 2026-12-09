@@ -37,7 +37,7 @@ public sealed class ODataSqlQuery<T>
 
     /// <summary>The statements of one round trip (tests and logs).</summary>
     internal ComposedBatch Compose(int take, bool fetchOneMore, CancellationToken cancellationToken = default) =>
-        new SqlComposer(_query.Plan, _source, new NavigationSources(_navigations, T.EntityType, NavigationSource.Of(_source))).Compose(take, fetchOneMore, cancellationToken);
+        new SqlComposer(_query.Plan, _source, new NavigationSources(_navigations, T.EntityType, () => NavigationSource.Of(_source))).Compose(take, fetchOneMore, cancellationToken);
 
     /// <summary>
     /// Runs the page (at most the page size, or <c>$top</c>) and materializes view models with <c>T.Read</c>: members

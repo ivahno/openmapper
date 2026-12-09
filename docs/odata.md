@@ -228,8 +228,10 @@ Two rules make this unambiguous:
 - **A service maps each view model once.** Mapping a type, or a name, a second time throws
   `InvalidOperationException` in `MapEntitySet`. For a second view of the same rows, declare another view model.
 - **Every navigation leads to a mapped type.** When a navigation's target type has no entity set, the service throws
-  `InvalidOperationException` naming the navigation when ASP.NET Core builds the endpoints, which it does on the first
-  request; every request fails until it is fixed. Map the target type, or mark the navigation `[ODataIgnore]`.
+  `InvalidOperationException` naming the navigation: when the application has started (the host logs it at Critical
+  level as "An error occurred starting the application"), and again when ASP.NET Core builds the endpoints, which it does
+  on the first request, so every request fails until it is fixed. Map the target type, or mark the navigation
+  `[ODataIgnore]`.
 
 ```sh
 curl -G -H 'X-Tenant: 1' http://localhost:5080/odata/Orders --data-urlencode '$select=Number,Total' \
@@ -459,7 +461,8 @@ isn't a member as its number in a string. In a filter, an enum compares with any
 - an `EntityContainer` named `Container`, in the namespace of the first entity set mapped, with an `EntitySet` per
   `MapEntitySet` and a `NavigationPropertyBinding` to the set that serves each navigation's type;
 - on a single-valued navigation, a `ReferentialConstraint` from its foreign key to the target's key, and
-  `Nullable="false"` when the foreign key can't be null (CSDL ties the two);
+  `Nullable="false"` when the foreign key can't be null (CSDL ties the two). A response still writes the navigation as
+  `null` when the target's base query doesn't return the row (another tenant's, for example);
 - `Edm.Byte`, `Edm.Int16`, `Edm.Int32`, `Edm.Int64`, `Edm.Single`, `Edm.Double`, `Edm.Decimal`, `Edm.Boolean`,
   `Edm.String`, `Edm.Guid`, `Edm.Date`, `Edm.TimeOfDay` and `Edm.DateTimeOffset` (for `DateTimeOffset` and `DateTime`),
   with `Nullable="false"` where the C# member can't be null;

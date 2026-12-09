@@ -92,7 +92,7 @@ public sealed class SampleMetadataTests
             "\n      <EntityType Name=\"T\">\n        <Key><PropertyRef Name=\"Id\"/></Key>\n      </EntityType>\n      <EntityContainer Name=\"Container\">\n");
     }
 
-    /// <summary>The sample's entity sets (Endpoints/Endpoints.Postgres.cs); no request reaches a base query here.</summary>
+    /// <summary>The sample's entity sets (Endpoints/ODataService.Postgres.cs); no request reaches a base query here.</summary>
     private static async Task<string> MetadataAsync()
     {
         var builder = WebApplication.CreateSlimBuilder();

@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using OpenAutoMapper.OData.Composition;
 using OpenAutoMapper.OData.Json;
@@ -20,8 +21,8 @@ namespace OpenAutoMapper.OData;
 /// </summary>
 /// <remarks>
 /// Each view model type is mapped by one entity set of the service, and a navigation reads the entity set mapped for its
-/// target type. When the endpoints are built, a navigation whose target no entity set maps is an error, unless the
-/// navigation is <c>[ODataIgnore]</c>.
+/// target type. A navigation whose target no entity set maps is an error, unless the navigation is <c>[ODataIgnore]</c>:
+/// logged as the application's startup error, and thrown when the endpoints are built (on the first request).
 /// </remarks>
 public sealed class ODataServiceBuilder<TSession> : IEndpointConventionBuilder
     where TSession : notnull
@@ -32,14 +33,21 @@ public sealed class ODataServiceBuilder<TSession> : IEndpointConventionBuilder
     private readonly Uri? _serviceRoot;
     private readonly List<EntitySet> _sets = [];
     private string? _metadata;
-    private bool _checked;
 
-    internal ODataServiceBuilder(RouteGroupBuilder group, string prefix, ODataLimits limits, Uri? serviceRoot)
+    internal ODataServiceBuilder(IServiceProvider services, RouteGroupBuilder group, string prefix, ODataLimits limits, Uri? serviceRoot)
     {
         _group = group;
         _prefix = prefix;
         _limits = limits;
         _serviceRoot = serviceRoot;
+
+        // Once every set is mapped: when the application has started (the host logs a failure as its startup error),
+        // and when the endpoints are built, which fails every request until it is fixed.
+        if (services.GetService<IHostApplicationLifetime>() is { ApplicationStarted.IsCancellationRequested: false } lifetime)
+        {
+            lifetime.ApplicationStarted.Register(CheckNavigations);
+        }
+
         ((IEndpointConventionBuilder)_group).Finally(_ => CheckNavigations());
     }
 
@@ -90,14 +98,9 @@ public sealed class ODataServiceBuilder<TSession> : IEndpointConventionBuilder
     private string Unmapped(string target) =>
         $"No entity set of the OData service at '{_prefix}' maps {target}; map one, or mark the navigation [ODataIgnore].";
 
-    /// <summary>Every navigation of every mapped type leads to a mapped type; run once, when the endpoints are built.</summary>
+    /// <summary>Every navigation of every mapped type leads to a mapped type.</summary>
     private void CheckNavigations()
     {
-        if (_checked)
-        {
-            return;
-        }
-
         foreach (var set in _sets)
         {
             foreach (var navigation in set.Type.Navigations)
@@ -109,8 +112,6 @@ public sealed class ODataServiceBuilder<TSession> : IEndpointConventionBuilder
                 }
             }
         }
-
-        _checked = true;
     }
 
     /// <summary>Reads and validates the request; every client mistake is an <see cref="ODataException"/> (400).</summary>

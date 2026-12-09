@@ -74,6 +74,28 @@ public sealed class IncrementalityTests
         result.Diagnostics.Select(d => d.Id).Should().Equal("OMODATA004");
     }
 
+    [Fact]
+    public void Renaming_a_foreign_key_in_another_file_reports_the_navigation_that_uses_it()
+    {
+        var first = GeneratorHarness.Run(GeneratorHarness.Usings + """
+
+            namespace Shop;
+            [ODataEntity] public sealed partial class Order { public int Id { get; set; } public List<Line> Lines { get; set; } = new(); }
+            """, GeneratorHarness.Usings + """
+
+            namespace Shop;
+            [ODataEntity] public sealed partial class Line { public int Id { get; set; } public int OrderId { get; set; } }
+            """);
+        first.GeneratorDiagnostics.Should().BeEmpty();
+        var edited = first.Input.ReplaceSyntaxTree(
+            first.Input.SyntaxTrees.Last(),
+            Parse(first.Input.SyntaxTrees.Last().ToString().Replace("OrderId", "OrderNumber", StringComparison.Ordinal), "Source1.cs"));
+
+        var result = first.Driver.RunGenerators(edited).GetRunResult().Results.Single();
+
+        result.Diagnostics.Select(d => (d.Id, d.Location.GetLineSpan().Path)).Should().Equal(("OMODATA009", "Source0.cs"));
+    }
+
     private static SyntaxTree Parse(string text, string path) =>
         CSharpSyntaxTree.ParseText(text, new CSharpParseOptions(LanguageVersion.CSharp11), path: path);
 }

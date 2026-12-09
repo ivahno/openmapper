@@ -294,8 +294,9 @@ The Npgsql 42601 result, OMSQL022 and the numbers come from the author's logs.
   - **Navigations.** `$expand` and `any`/`all`, at any depth, read the source of the entity set mapped for the
     navigation's target type, built on first use for the same request, session and user, so each set's mandatory
     filters (the tenant) apply wherever its rows appear. A service maps each view model type once: a type or a name
-    mapped twice throws in `MapEntitySet`. A navigation whose target type no set maps throws when the endpoints are
-    built (on the first request), unless the navigation is `[ODataIgnore]`.
+    mapped twice throws in `MapEntitySet`. A navigation whose target type no set maps throws when the application has
+    started (the host logs it as its startup error) and when the endpoints are built (on the first request), unless the
+    navigation is `[ODataIgnore]`.
   - **Without HTTP.** `ODataQuery.Parse<T>(query).ApplyTo(source).ToListAsync()` materializes a page of view models
     (no navigations: they need a service). `MapGetWithODataErrors` gives an endpoint of one's own the service's error
     handling.

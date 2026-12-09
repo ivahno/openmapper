@@ -430,18 +430,37 @@ public sealed class HostingTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task A_navigation_to_a_type_no_entity_set_maps_stops_the_service_when_its_endpoints_are_built()
+    public async Task A_navigation_to_a_type_no_entity_set_maps_is_the_startup_error_and_fails_the_endpoints()
     {
-        await using var app = NewApp();
+        const string Message = "Navigation 'TOrder.Lines' leads to Test.TLine. No entity set of the OData service at '/odata' maps TLine; map one, or mark the navigation [ODataIgnore].";
+        var logs = new List<(LogLevel Level, string Message, Exception? Exception)>();
+        await using var app = NewApp(logs);
         app.MapODataService<FakeSession>("/odata").MapEntitySet("Orders", (s, user) => SourcesFor(s, user).Orders());
 
-        var e = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+        // The host logs it when the application has started, before any request.
+        await app.StartAsync();
+        var startup = logs.Should().ContainSingle(l => l.Level == LogLevel.Critical).Subject;
+        startup.Exception!.InnerException.Should().BeOfType<InvalidOperationException>().Which.Message.Should().Be(Message);
+
+        // Building the endpoints (the first request) throws it, for every request until it is fixed.
+        using var client = app.GetTestClient();
+        (await Assert.ThrowsAsync<InvalidOperationException>(() => client.GetAsync(new Uri("/odata", UriKind.Relative)))).Message.Should().Be(Message);
+    }
+
+    [Fact]
+    public async Task Each_request_builds_its_navigation_sources_for_its_own_user()
+    {
+        _results = s => s.Select(_ => Table.Of(["id"], [typeof(int)])).ToArray();
+        foreach (var tenant in new[] { "7", "8" })
         {
-            await app.StartAsync();
-            using var client = app.GetTestClient();
-            await client.GetAsync(new Uri("/odata", UriKind.Relative));
-        });
-        e.Message.Should().Be("Navigation 'TOrder.Lines' leads to Test.TLine. No entity set of the OData service at '/odata' maps TLine; map one, or mark the navigation [ODataIgnore].");
+            (await GetAsync("/odata/Orders?$select=Id&$expand=Lines($select=Id),Customer($select=Id)&$filter=Lines/any(l: l/Qty gt 1)", tenant: tenant)).Status.Should().Be(HttpStatusCode.OK);
+            foreach (var statement in _dialect.Executed.Last())
+            {
+                var bases = statement.Scope.Describe().Where(d => d.Parameter.IsBaseParameter)
+                    .Select(d => ((Npgsql.NpgsqlParameter<int>)statement.Scope.Parameters[int.Parse(d.Placeholder[1..], CultureInfo.InvariantCulture) - 1]).TypedValue);
+                bases.Should().NotBeEmpty().And.OnlyContain(v => v == int.Parse(tenant, CultureInfo.InvariantCulture), statement.Sql);
+            }
+        }
     }
 
     [Fact]
@@ -462,11 +481,12 @@ public sealed class HostingTests : IAsyncLifetime
         _logs.Should().Contain(l => l.Level == LogLevel.Error && l.Message == "OData request for /rows failed." && l.Exception is InvalidOperationException);
     }
 
-    private static WebApplication NewApp()
+    private static WebApplication NewApp(List<(LogLevel Level, string Message, Exception? Exception)>? logs = null)
     {
         var builder = WebApplication.CreateSlimBuilder();
         builder.WebHost.UseTestServer();
         builder.Logging.ClearProviders();
+        builder.Logging.AddProvider(new ListLogger(logs ?? []));
         builder.Services.AddScoped<FakeSession>();
         return builder.Build();
     }

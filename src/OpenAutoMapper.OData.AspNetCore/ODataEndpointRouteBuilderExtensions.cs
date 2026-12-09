@@ -39,7 +39,7 @@ public static class ODataEndpointRouteBuilderExtensions
         }
 
         var group = endpoints.MapGroup(normalized);
-        var builder = new ODataServiceBuilder<TSession>(group, normalized, limits ?? ODataLimits.Default, serviceRoot);
+        var builder = new ODataServiceBuilder<TSession>(endpoints.ServiceProvider, group, normalized, limits ?? ODataLimits.Default, serviceRoot);
         group.MapGet("", new RequestDelegate(builder.WriteServiceDocumentAsync));
         group.MapGet("/$metadata", new RequestDelegate(builder.WriteMetadataAsync));
         return builder;
