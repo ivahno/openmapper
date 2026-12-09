@@ -110,12 +110,11 @@ internal sealed class SqlComposer
     /// <summary>
     /// Composes count + children + page for one request, for one round trip. Stops with a 400 as soon as the SQL passes
     /// <see cref="ODataLimits.MaxSqlLength"/>, and between statements when <paramref name="cancellationToken"/> is cancelled.
+    /// Called once per composer.
     /// </summary>
     public ComposedBatch Compose(int take, bool fetchOneMore, CancellationToken cancellationToken = default)
     {
         _cancellationToken = cancellationToken;
-        _composedLength = 0;
-        _scopes.Clear();
         var batchScope = _d.CreateBatchScope();
         var statements = new List<ComposedStatement>();
         var wantCount = _plan.Count || _plan.Kind == ODataRequestKind.Count;

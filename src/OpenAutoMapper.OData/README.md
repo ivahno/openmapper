@@ -53,9 +53,24 @@ public static partial class ShopData
 ```
 
 ```csharp
+using Npgsql;
+using OpenAutoMapper.Sql.Postgres;
+
+var builder = WebApplication.CreateSlimBuilder(args);
+
+// A request takes one PostgresSession from its services: register one per request, over a pooled data source.
+// The connection starts closed; OData opens it for the request.
+builder.Services.AddSingleton(new NpgsqlSlimDataSourceBuilder(builder.Configuration.GetConnectionString("shop")!).Build());
+builder.Services.AddScoped(sp => sp.GetRequiredService<NpgsqlDataSource>().CreateConnection());
+builder.Services.AddScoped(sp => new PostgresSession(sp.GetRequiredService<NpgsqlConnection>(), commandTimeout: 30));
+
+var app = builder.Build();
+
 var odata = app.MapODataService<PostgresSession>("/odata");   // the service document and /odata/$metadata
 odata.MapEntitySet("Orders", (session, user) => ShopData.Orders(session, user.TenantId()));
 odata.MapEntitySet("Customers", (session, user) => ShopData.Customers(session, user.TenantId()));
+
+app.Run();
 ```
 
 `user.TenantId()` is your own helper, not part of the library: it reads the tenant from the authenticated user's claims

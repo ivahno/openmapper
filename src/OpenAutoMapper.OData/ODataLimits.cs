@@ -33,9 +33,6 @@ public sealed class ODataLimits
     /// <summary>any/all operators per request, over all its expressions (each is a correlated subquery).</summary>
     public int MaxAnyAllCount { get; init; } = 10;
 
-    /// <summary>Keys in one <c>$orderby</c>.</summary>
-    public int MaxOrderByKeys { get; init; } = 5;
-
     /// <summary>The longest query string, in characters.</summary>
     public int MaxQueryLength { get; init; } = 4096;
 

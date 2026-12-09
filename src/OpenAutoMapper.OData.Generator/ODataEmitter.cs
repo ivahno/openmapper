@@ -122,9 +122,9 @@ internal static class ODataEmitter
                     "DateOnly" => Support + ".WriteDate(w, " + name + ", " + Get(m.Kind) + ")",
                     _ => Support + ".WriteTimeOfDay(w, " + name + ", " + Get(m.Kind) + ")",
                 };
-            w.Line(m.Nullable
-                ? "if ((i = o[" + k + "]) >= 0) { if (r.IsDBNull(i)) w.WriteNull(" + name + "); else " + write + "; }"
-                : "if ((i = o[" + k + "]) >= 0) " + write + ";");
+            // Every member checks for NULL, as ODataJson.WriteMember does: a column of unknown nullability (read
+            // through a CTE or an expression) may be bound to a non-nullable member.
+            w.Line("if ((i = o[" + k + "]) >= 0) { if (r.IsDBNull(i)) w.WriteNull(" + name + "); else " + write + "; }");
         }
 
         w.Close();

@@ -20,13 +20,18 @@ public abstract class SqlSource
         Parameters = parameters ?? throw new ArgumentNullException(nameof(parameters));
     }
 
+    // Hidden member by member too: SqlSource<T>, which users see, inherits them.
+    [EditorBrowsable(EditorBrowsableState.Never)]
     public ISqlSession Session { get; }
 
+    [EditorBrowsable(EditorBrowsableState.Never)]
     public ISqlDialect Dialect { get; }
 
+    [EditorBrowsable(EditorBrowsableState.Never)]
     public SqlSourceDescription Description { get; }
 
     /// <summary>One value per base parameter, in the order the template slots index.</summary>
+    [EditorBrowsable(EditorBrowsableState.Never)]
     public SqlParam[] Parameters { get; }
 }
 

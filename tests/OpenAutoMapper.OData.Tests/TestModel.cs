@@ -98,7 +98,7 @@ internal sealed class Sources(ISqlSession session, ISqlDialect dialect, int tena
             [new("Id", "id", IsPostgres ? "integer" : "int", false), new("Name", "name", IsPostgres ? "character varying" : "nvarchar(100)", false)]), [Tenant()]);
 
     /// <summary>Orders as a service composes them: each navigation reads the source of its target type.</summary>
-    public ODataSqlQuery<TOrder> All(ODataQuery<TOrder> q, SqlSource<TOrder>? orders = null) => q.ApplyTo(orders ?? Orders(), Navigation);
+    public ODataSqlQuery<TOrder> All(ParsedQuery<TOrder> q, SqlSource<TOrder>? orders = null) => q.ApplyTo(orders ?? Orders(), Navigation);
 
     /// <summary>The source of a navigation's target type, as an OData service would map it.</summary>
     public NavigationSource Navigation(ODataEntityType target) => target.Name switch
@@ -330,10 +330,17 @@ internal static class Table
     public static DataTable Count(long n) => Of(["count"], [typeof(long)], [n]);
 }
 
+/// <summary>A parsed request, as the service's endpoint holds it before it builds the base query.</summary>
+internal sealed record ParsedQuery<T>(Language.ODataQueryPlan Plan, ODataRequestInfo Request)
+    where T : IODataEntity<T>
+{
+    public ODataSqlQuery<T> ApplyTo(SqlSource<T> source, Func<ODataEntityType, NavigationSource> navigations) => new(Plan, Request, source, navigations);
+}
+
 /// <summary>Composition entry points for tests.</summary>
 internal static class Composer
 {
-    public static ODataQuery<T> Query<T>(string query, Language.ODataRequestKind kind = Language.ODataRequestKind.Collection, string? key = null, ODataLimits? limits = null)
+    public static ParsedQuery<T> Query<T>(string query, Language.ODataRequestKind kind = Language.ODataRequestKind.Collection, string? key = null, ODataLimits? limits = null)
         where T : IODataEntity<T>
     {
         limits ??= ODataLimits.Default;
@@ -344,7 +351,7 @@ internal static class Composer
             raw.Add(new(eq < 0 ? part : part[..eq], eq < 0 ? "" : part[(eq + 1)..]));
         }
 
-        return ODataQuery<T>.Create(raw, kind, key, limits, new ODataRequestInfo
+        return new(ODataSqlQuery<T>.Parse(raw, kind, key, limits), new ODataRequestInfo
         {
             ServiceRoot = "http://host/odata",
             EntitySet = "Orders",
@@ -355,7 +362,7 @@ internal static class Composer
     }
 
     /// <summary>A query over <paramref name="source"/> alone: no navigation of the request may be read.</summary>
-    public static ODataSqlQuery<T> ApplyTo<T>(this ODataQuery<T> query, SqlSource<T> source)
+    public static ODataSqlQuery<T> ApplyTo<T>(this ParsedQuery<T> query, SqlSource<T> source)
         where T : IODataEntity<T> =>
         query.ApplyTo(source, target => throw new InvalidOperationException("No source for " + target.FullName));
 

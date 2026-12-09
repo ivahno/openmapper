@@ -39,7 +39,7 @@ internal sealed record TypeShell(string? Namespace, string TypeName, string Decl
 /// A scalar member. <see cref="Kind"/> is a <c>ValueKind</c> name (for an enum, its underlying integer kind);
 /// <see cref="Enum"/> indexes <see cref="EntityModel.Enums"/>, or is -1.
 /// </summary>
-internal sealed record MemberModel(string ClrName, string Name, string Kind, string TypeName, bool Nullable, int Enum);
+internal sealed record MemberModel(string ClrName, string Name, string Kind, bool Nullable, int Enum);
 
 /// <summary>
 /// A navigation. <see cref="ForeignKey"/> is the C# name of the member that holds the key it joins on: on this type for

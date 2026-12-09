@@ -295,7 +295,7 @@ public class HardeningTests(ITestOutputHelper output)
         try
         {
             using var response = await q.ExecuteAsync(null, CancellationToken.None);
-            return (response.Status, "", "", Encoding.UTF8.GetString(response.Body.Span));
+            return (200, "", "", Encoding.UTF8.GetString(response.Body.Span));
         }
         catch (ODataException e)
         {

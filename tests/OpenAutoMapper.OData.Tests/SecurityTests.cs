@@ -100,12 +100,30 @@ public class SecurityTests
     [Theory]
     [InlineData("$top=101", "$top must not exceed 100.")]
     [InlineData("$expand=Lines($top=101)", "$expand(Lines)/$top must not exceed 100.")]
-    [InlineData("$orderby=Id,Name,Total,Status,Note,Day", "$orderby allows at most 5 keys.")]
     [InlineData("$expand=Customer($expand=Orders($expand=Lines))", "$expand is limited to depth 2.")]
     public void Limits_are_400s(string query, string message)
     {
         var e = Assert.Throws<ODataException>(() => Composer.Query<TOrder>(query));
         (e.Status, e.Code, e.Message).Should().Be((400, "LimitExceeded", message));
+    }
+
+    [Fact]
+    public void Orderby_has_at_most_one_key_per_member()
+    {
+        // No key limit of its own: a member already sorted on is ignored, so the member table bounds $orderby. Here
+        // every member 20 times, in upper case and descending too: the first key of each member decides.
+        var members = ODataEntityType.Of<TOrder>().Members.Select(m => m.Name).ToArray();
+        var keys = Enumerable.Repeat(members.Select(m => m + "," + m.ToUpperInvariant() + " desc"), 20).SelectMany(k => k);
+        var plan = Composer.Query<TOrder>("$orderby=" + string.Join(",", keys)).Plan;
+        plan.OrderBy.Select(k => (k.Member.Name, k.Descending)).Should().Equal(members.Select(m => (m, false)));
+        Composer.Sql(Sources.Postgres.All(Composer.Query<TOrder>("$select=Id&$orderby=" + string.Join(",", keys)))).Sql
+            .Split(" ORDER BY ")[1].Split(", ").Should().HaveCount(members.Length);
+
+        // Within $expand too, and an unknown member is a 400 wherever it appears.
+        Composer.Query<TOrder>("$expand=Lines($orderby=Qty desc,Qty,QTY,Id,qty desc,ID)").Plan.Expand.Single().OrderBy
+            .Select(k => (k.Member.Name, k.Descending)).Should().Equal(("Qty", true), ("Id", false));
+        var e = Assert.Throws<ODataException>(() => Composer.Query<TOrder>("$orderby=" + string.Join(",", members) + ",Foo"));
+        (e.Status, e.Code, e.Target).Should().Be((400, "UnknownProperty", "$orderby"));
     }
 
     [Fact]

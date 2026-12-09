@@ -43,7 +43,7 @@ partial class NullableKinds : global::OpenAutoMapper.OData.IODataEntity<global::
     static void global::OpenAutoMapper.OData.IODataEntity<global::Kinds.NullableKinds>.WriteSelected(global::System.Text.Json.Utf8JsonWriter w, global::System.Data.Common.DbDataReader r, global::System.ReadOnlySpan<int> o)
     {
         int i;
-        if ((i = o[0]) >= 0) w.WriteNumber(__odata_members[0].JsonName, r.GetInt64(i));
+        if ((i = o[0]) >= 0) { if (r.IsDBNull(i)) w.WriteNull(__odata_members[0].JsonName); else w.WriteNumber(__odata_members[0].JsonName, r.GetInt64(i)); }
         if ((i = o[1]) >= 0) { if (r.IsDBNull(i)) w.WriteNull(__odata_members[1].JsonName); else w.WriteBoolean(__odata_members[1].JsonName, r.GetBoolean(i)); }
         if ((i = o[2]) >= 0) { if (r.IsDBNull(i)) w.WriteNull(__odata_members[2].JsonName); else w.WriteNumber(__odata_members[2].JsonName, r.GetByte(i)); }
         if ((i = o[3]) >= 0) { if (r.IsDBNull(i)) w.WriteNull(__odata_members[3].JsonName); else w.WriteNumber(__odata_members[3].JsonName, r.GetInt16(i)); }
