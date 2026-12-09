@@ -1,0 +1,10 @@
+<Project>
+  <!-- The repository's settings, then a separate obj/bin per provider set, so switching -p:Providers=postgres|all never
+       mixes restores or builds. -->
+  <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../'))" />
+  <PropertyGroup>
+    <Providers Condition="'$(Providers)' == ''">all</Providers>
+    <BaseIntermediateOutputPath>$(MSBuildThisFileDirectory)obj/$(Providers)/</BaseIntermediateOutputPath>
+    <BaseOutputPath>$(MSBuildThisFileDirectory)bin/$(Providers)/</BaseOutputPath>
+  </PropertyGroup>
+</Project>

@@ -1,0 +1,38 @@
+# PostgreSQL 18 and SQL Server 2022 for the OData sample, on fixed loopback ports. No volumes (PostgreSQL's data
+# directory is a tmpfs): eng/odata-sample-ci.sh seeds both from harness/db/*/init.sql with docker exec once they are
+# healthy, and `docker compose down -v` throws everything away.
+name: oam-odata-sample
+
+services:
+  postgres:
+    image: postgres:18
+    container_name: oam-odata-pg
+    environment:
+      POSTGRES_PASSWORD: odata
+      POSTGRES_DB: odata_sample
+    ports:
+      - "127.0.0.1:25432:5432"
+    tmpfs:
+      - /var/lib/postgresql
+    healthcheck:
+      # Over TCP: the temporary server of the first start listens on the socket only.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d odata_sample"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-CU27-ubuntu-22.04
+    platform: linux/amd64          # no arm64 image; runs under emulation on Apple silicon
+    container_name: oam-odata-mssql
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: Developer
+      MSSQL_SA_PASSWORD: "OData_Sample_2026!"
+    ports:
+      - "127.0.0.1:21433:1433"
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -Q 'SELECT 1' -b -o /dev/null"]
+      interval: 3s
+      timeout: 10s
+      retries: 40

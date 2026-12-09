@@ -39,5 +39,6 @@
     <Project Path="samples/OpenAutoMapper.Samples.EfCore/OpenAutoMapper.Samples.EfCore.csproj" />
     <Project Path="samples/OpenAutoMapper.Samples.Sql/OpenAutoMapper.Samples.Sql.csproj" />
     <Project Path="samples/OpenAutoMapper.Samples.Postgres/OpenAutoMapper.Samples.Postgres.csproj" />
+    <Project Path="samples/OpenAutoMapper.Samples.OData/OpenAutoMapper.Samples.OData.csproj" />
   </Folder>
 </Solution>

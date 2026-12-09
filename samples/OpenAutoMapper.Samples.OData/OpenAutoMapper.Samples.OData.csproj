@@ -1,0 +1,45 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <!--
+    OData over view models, native (ADR 0004): a minimal API published with Native AOT over PostgreSQL and SQL Server,
+    run in CI by eng/odata-sample-ci.sh (corpus, parity, hand-written SQL comparison, fuzz). Database:Provider picks the
+    database at startup.
+
+    -p:Providers=all (default)  PostgreSQL and SQL Server in one binary.
+    -p:Providers=postgres       PostgreSQL only: no Microsoft.Data.SqlClient in the binary; zero trim/AOT warnings with
+                                IlcTreatWarningsAsErrors.
+
+    Microsoft.Data.SqlClient brings trim/AOT warnings of its own (ADR 0001 F1). They are not suppressed: with
+    Providers=all the ILC warnings stay warnings and eng/odata-sample-ci.sh fails on any IL warning that doesn't originate
+    in SqlClient or System.Configuration.ConfigurationManager.
+
+    Generated/ holds hand-written stand-ins for what the OData and SQL generators emit (replaced at integration).
+  -->
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <RootNamespace>OpenAutoMapper.Samples.OData</RootNamespace>
+    <IsPackable>false</IsPackable>
+    <PublishAot>true</PublishAot>
+    <TrimMode>full</TrimMode>
+    <IlcTreatWarningsAsErrors>true</IlcTreatWarningsAsErrors>
+    <!-- SqlServerSession throws in globalization-invariant mode (SqlClient needs culture data, ADR 0001 D1). -->
+    <InvariantGlobalization>false</InvariantGlobalization>
+    <!-- obj/<providers>/ and bin/<providers>/ (Directory.Build.props): keep the other variant's files out. -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);obj/**;bin/**;harness/**</DefaultItemExcludes>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(Providers)' == 'all'">
+    <DefineConstants>$(DefineConstants);SQLSERVER</DefineConstants>
+    <IlcTreatWarningsAsErrors>false</IlcTreatWarningsAsErrors>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../src/OpenAutoMapper.OData.AspNetCore/OpenAutoMapper.OData.AspNetCore.csproj" />
+    <ProjectReference Include="../../src/OpenAutoMapper.Sql.Postgres/OpenAutoMapper.Sql.Postgres.csproj" />
+    <ProjectReference Include="../../src/OpenAutoMapper.Sql.SqlServer/OpenAutoMapper.Sql.SqlServer.csproj" Condition="'$(Providers)' == 'all'" />
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(Providers)' != 'all'">
+    <Compile Remove="**/*.SqlServer.cs;**/*.SqlServer.g.cs" />
+  </ItemGroup>
+</Project>
