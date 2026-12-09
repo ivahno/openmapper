@@ -22,6 +22,21 @@ public sealed class PgSqlTextTests
     public void Finds_placeholders_as_Npgsql_does(string sql, string[] expected) =>
         Names(sql).Should().Equal(expected);
 
+    // ADR 0004 D3: a SqlSource's base lists its columns; a '*' is a select item only where a multiplication would need
+    // its right operand.
+    [Theory]
+    [InlineData("select * from t", true)]
+    [InlineData("select t.*, u.id from t join u on u.t = t.id", true)]
+    [InlineData("select a, * from t", true)]
+    [InlineData("select *", true)]
+    [InlineData("select * \n  from t", true)]
+    [InlineData("select a * b from t", false)]
+    [InlineData("select 2 * 3, count(*) from t", false)]
+    [InlineData("select x from (select * from t) q", false)]
+    [InlineData("select '*', \"*\" from t -- *", false)]
+    public void Finds_a_top_level_star(string sql, bool star) =>
+        PgSqlText.Scan(sql).Statements.Single().HasTopLevelStar.Should().Be(star);
+
     [Fact]
     public void Splits_statements_at_top_level_semicolons_only()
     {

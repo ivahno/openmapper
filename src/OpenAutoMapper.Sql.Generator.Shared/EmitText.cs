@@ -69,7 +69,8 @@ internal static class EmitText
         var returns = mode switch
         {
             ReturnKind.FirstOrDefault => "row",
-            ReturnKind.List => "rows",
+            // A source's columns are checked by name, as a list's are (oam sql prepare/verify, SchemaVerifier).
+            ReturnKind.List or ReturnKind.Source => "rows",
             ReturnKind.Scalar => "scalar",
             ReturnKind.RowCount => "rowcount",
             _ => "none",
@@ -237,6 +238,136 @@ internal static class EmitText
         Close(sb, method, indent);
         return sb.ToString();
     }
+
+    private const string Composition = "global::OpenAutoMapper.Sql.Composition";
+
+    /// <summary>A SqlTemplate's text: <c>Segments[0] slot(Slots[0]) Segments[1] … Segments[n]</c>.</summary>
+    public sealed class SourceTemplate
+    {
+        public List<string> Segments { get; } = new();
+
+        public List<int> Slots { get; } = new();
+    }
+
+    /// <summary>A result column of a base query and the member it fills; nullable when unknown, store type "" when unknown.</summary>
+    public readonly struct SourceColumn
+    {
+        public SourceColumn(string member, string name, string storeType, bool nullable)
+        {
+            Member = member;
+            Name = name;
+            StoreType = storeType;
+            Nullable = nullable;
+        }
+
+        public string Member { get; }
+
+        public string Name { get; }
+
+        public string StoreType { get; }
+
+        public bool Nullable { get; }
+    }
+
+    /// <summary>
+    /// Cuts <c>sql[start, end)</c> at the parameter references inside it (start, length, the method parameter's name).
+    /// A parameter's slot is its index in <paramref name="order"/>, which it joins on first appearance; templates cut with
+    /// the same list (a hoisted WITH, then its SELECT) share the numbering.
+    /// </summary>
+    public static SourceTemplate Cut(string sql, int start, int end, IEnumerable<(int Start, int Length, string Name)> references, List<string> order)
+    {
+        var template = new SourceTemplate();
+        var copied = start;
+        foreach (var reference in references.Where(r => r.Start >= start && r.Start + r.Length <= end).OrderBy(r => r.Start))
+        {
+            var slot = order.IndexOf(reference.Name);
+            if (slot < 0)
+            {
+                slot = order.Count;
+                order.Add(reference.Name);
+            }
+
+            template.Segments.Add(sql.Substring(copied, reference.Start - copied));
+            template.Slots.Add(slot);
+            copied = reference.Start + reference.Length;
+        }
+
+        // A comment on the last line would swallow what is composed after the base (ADR 0004 P1): end on a new line. No
+        // placeholder follows a comment on its line, so the comment is in the last segment.
+        var last = sql.Substring(copied, end - copied);
+        template.Segments.Add(last.Substring(last.LastIndexOf('\n') + 1).Contains("--") ? last + "\n" : last);
+        return template;
+    }
+
+    /// <summary>
+    /// A generated method returning SqlSource&lt;T&gt; (ADR 0004 D3): the registry entry, the constant description of the
+    /// base query, and a body that binds it to the session, the provider's dialect and the base parameters (each created
+    /// as the provider's [Sql] methods create it). Without <paramref name="select"/> the body throws <paramref name="notReady"/>.
+    /// </summary>
+    public static string RenderSource(MethodModel method, ProviderEmit provider, string sql, IReadOnlyList<RegistryParameter> registryParameters, IReadOnlyList<RegistryColumn> registryColumns, string dialect, SourceTemplate? select, SourceTemplate? with, IReadOnlyList<SourceColumn> columns, IReadOnlyList<(string Name, string Create)> parameters, string notReady = "")
+    {
+        var sb = new StringBuilder();
+        Header(sb, method);
+        Registry(sb, method, sql, ReturnKind.Source, registryParameters, registryColumns, provider.RegistryExtra);
+        sb.Append('\n');
+        var indent = Open(sb, method);
+        var field = "__oam_source_" + Sanitize(method.HintName);
+        if (select is not null)
+        {
+            Line(sb, $"{indent}private static readonly {Composition}.SqlSourceDescription {field} = new {Composition}.SqlSourceDescription(");
+            Line(sb, $"{indent}    {Literal(method.QueryName)},");
+            Line(sb, $"{indent}    {Template(select)},");
+            Line(sb, $"{indent}    new {Composition}.SqlColumn[]");
+            Line(sb, $"{indent}    {{");
+            foreach (var column in columns)
+            {
+                Line(sb, $"{indent}        new {Composition}.SqlColumn({Literal(column.Member)}, {Literal(column.Name)}, {Literal(column.StoreType)}, {(column.Nullable ? "true" : "false")}),");
+            }
+
+            Line(sb, $"{indent}    }},");
+            Line(sb, with is null ? $"{indent}    {parameters.Count});" : $"{indent}    {parameters.Count},");
+            if (with is not null)
+            {
+                Line(sb, $"{indent}    {Template(with)});");
+            }
+
+            sb.Append('\n');
+        }
+
+        Line(sb, $"{indent}{provider.GeneratedCode}");
+        Line(sb, $"{indent}{method.Signature}");
+        Line(sb, $"{indent}{{");
+        var body = indent + "    ";
+        if (select is null)
+        {
+            Line(sb, $"{body}throw new global::System.InvalidOperationException(\"{Escape(notReady)}\");");
+        }
+        else if (parameters.Count == 0)
+        {
+            Line(sb, $"{body}return new {SourceType(method)}({Identifier(method.SessionParameter)}, {dialect}, {field}, global::System.Array.Empty<{Composition}.SqlParam>());");
+        }
+        else
+        {
+            Line(sb, $"{body}return new {SourceType(method)}({Identifier(method.SessionParameter)}, {dialect}, {field}, new {Composition}.SqlParam[]");
+            Line(sb, $"{body}{{");
+            foreach (var (name, create) in parameters)
+            {
+                Line(sb, $"{body}    new {Composition}.SqlParam({Literal(name)}, () => {create}),");
+            }
+
+            Line(sb, $"{body}}});");
+        }
+
+        Line(sb, $"{indent}}}");
+        Close(sb, method, indent);
+        return sb.ToString();
+    }
+
+    private static string SourceType(MethodModel method) => $"global::OpenAutoMapper.Sql.SqlSource<{method.ElementType}>";
+
+    private static string Template(SourceTemplate template) =>
+        $"new {Composition}.SqlTemplate(new string[] {{ {string.Join(", ", template.Segments.Select(Literal))} }}, "
+        + (template.Slots.Count == 0 ? "new int[] { })" : $"new int[] {{ {string.Join(", ", template.Slots.Select(s => s.ToString(System.Globalization.CultureInfo.InvariantCulture)))} }})");
 
     /// <summary>
     /// The reader lambda that builds a row: a constructor call (members in declaration order, an unbound one default!,

@@ -99,10 +99,14 @@ internal static class PostgresEmitter
 
         var parameterCode = new List<string>();
         var registryParameters = new List<RegistryParameter>();
-        var commandSql = BindParameters(method, statements, report, parameterCode, registryParameters);
+        var commandSql = BindParameters(method, statements, report, parameterCode, registryParameters, out var creators);
 
         var key = DescriptionKey(method.Sql, registryParameters.Select(p => p.Name + ":" + p.Type));
         var described = descriptions.Items.FirstOrDefault(d => d.Key == key);
+        if (method.ReturnKind == ReturnKind.Source)
+        {
+            return EmitSource(method, statements, creators, registryParameters, described, descriptions.Count == 0, key, report, hasErrors);
+        }
 
         bool? returnsRows;
         if (described is not null)
@@ -152,7 +156,7 @@ internal static class PostgresEmitter
     /// positional placeholders ($1, unnamed parameters), rewritten here once instead of by Npgsql on every execution;
     /// several statements keep their names (Npgsql splits them).
     /// </summary>
-    private static string BindParameters(MethodModel method, List<PgSqlText.Statement> statements, Action<DiagnosticDescriptor, string[]> report, List<string> code, List<RegistryParameter> registry)
+    private static string BindParameters(MethodModel method, List<PgSqlText.Statement> statements, Action<DiagnosticDescriptor, string[]> report, List<string> code, List<RegistryParameter> registry, out Dictionary<string, string> creators)
     {
         // Npgsql matches a placeholder to a parameter ignoring case: two parameters that differ only by case can't both be.
         var clash = method.Parameters.Items.GroupBy(p => p.Name, StringComparer.OrdinalIgnoreCase).FirstOrDefault(g => g.Count() > 1);
@@ -276,16 +280,17 @@ internal static class PostgresEmitter
             registry.Add(new RegistryParameter(parameter.Name, pgName, false, explicitType is not null));
         }
 
-        string Add(string clrType, string settings, string value) =>
-            $"__command.Parameters.Add(new global::Npgsql.NpgsqlParameter<{clrType}> {{ {settings}TypedValue = {value} }});";
+        static string Create(string clrType, string settings, string value) =>
+            $"new global::Npgsql.NpgsqlParameter<{clrType}> {{ {settings}TypedValue = {value} }}";
 
+        // Unnamed, as a single statement sends them: what a SqlSource's base parameters are made of (the dialect numbers them).
+        creators = created.ToDictionary(p => p.Key, p => Create(p.Value.Type, p.Value.Settings, p.Value.Value), StringComparer.OrdinalIgnoreCase);
         if (statements.Count == 1)
         {
             var (positional, order) = PgSqlText.ToPositional(method.Sql, statements[0], created.Keys);
             foreach (var name in order)
             {
-                var (clrType, settings, value) = created[name];
-                code.Add(Add(clrType, settings, value));
+                code.Add($"__command.Parameters.Add({creators[name]});");
             }
 
             return positional;
@@ -294,13 +299,83 @@ internal static class PostgresEmitter
         foreach (var parameter in method.Parameters.Items.Where(p => created.ContainsKey(p.Name)))
         {
             var (clrType, settings, value) = created[parameter.Name];
-            code.Add(Add(clrType, "ParameterName = " + Literal(parameter.Name) + ", " + settings, value));
+            code.Add($"__command.Parameters.Add({Create(clrType, "ParameterName = " + Literal(parameter.Name) + ", " + settings, value)});");
         }
 
         return method.Sql;
     }
 
-    private static string? BuildReader(MethodModel method, DescriptionModel? described, bool? returnsRows, Action<DiagnosticDescriptor, string[]> report, List<string> columns, List<RegistryColumn> registry, ref ReturnKind mode)
+    /// <summary>
+    /// A method returning SqlSource&lt;T&gt; (ADR 0004 D3). The base rules come from the SQL text (one SELECT; nothing at its
+    /// top level that sorts, pages or redirects the rows; no '*'), the columns from the description, as for any row result,
+    /// and the SQL is cut at its placeholders. Without a current description the build warns (OMSQL021), as for any query,
+    /// and the method throws: the names of the columns OData composes over are known only once PostgreSQL described them.
+    /// </summary>
+    private static string EmitSource(MethodModel method, List<PgSqlText.Statement> statements, Dictionary<string, string> creators, List<RegistryParameter> registryParameters, DescriptionModel? described, bool noDescriptions, string key, Action<DiagnosticDescriptor, string[]> report, Func<bool> hasErrors)
+    {
+        var statement = statements[0];
+        var words = statement.TopLevelWords;
+        var main = words.Count > 0 && words[0] == "with"
+            ? words.FirstOrDefault(w => w is "select" or "values" or "table" or "insert" or "update" or "delete" or "merge")
+            : words.FirstOrDefault();
+        if (statements.Count > 1 || main != "select")
+        {
+            report(SqlDiagnostics.BaseNotSingleSelect, new[] { method.QueryName, statements.Count > 1 ? $"it has {statements.Count} statements" : "its statement is not a SELECT" });
+            return Stub(method);
+        }
+
+        var clauses = new List<string>();
+        for (var i = 0; i < words.Count; i++)
+        {
+            // "AS limit" names a column.
+            var clause = i > 0 && words[i - 1] == "as" ? null : words[i] switch
+            {
+                "order" when i + 1 < words.Count && words[i + 1] == "by" => "ORDER BY",
+                "limit" or "offset" or "fetch" or "into" => words[i].ToUpperInvariant(),
+                _ => null,
+            };
+            if (clause is not null && !clauses.Contains(clause))
+            {
+                clauses.Add(clause);
+            }
+        }
+
+        if (clauses.Count > 0)
+        {
+            report(SqlDiagnostics.BaseTopLevelClause, new[] { method.QueryName, string.Join(", ", clauses) });
+        }
+
+        if (statement.HasTopLevelStar)
+        {
+            report(SqlDiagnostics.SelectStar, new[] { method.QueryName });
+        }
+
+        var registryColumns = new List<RegistryColumn>();
+        var sourceColumns = new List<SourceColumn>();
+        var mode = ReturnKind.Source;
+        BuildReader(method, described, true, report, new List<string>(), registryColumns, ref mode, sourceColumns);
+        if (hasErrors())
+        {
+            return Stub(method);
+        }
+
+        if (described is null)
+        {
+            report(SqlDiagnostics.NotDescribed, new[] { method.QueryName, noDescriptions ? "has no description" : "changed since it was described" });
+            return RenderSource(method, Provider(key), method.Sql, registryParameters, registryColumns, Dialect, null, null, sourceColumns, Array.Empty<(string, string)>(),
+                $"The SQL of {method.QueryName} has no current description (OMSQL021), so the columns OData composes over are not known; run 'oam sql prepare' and build again.");
+        }
+
+        // Placeholders match parameters ignoring case, as Npgsql matches them; a slot carries the method parameter's name.
+        string Canonical(string name) => method.Parameters.Items.First(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase)).Name;
+        var order = new List<string>();
+        var template = Cut(method.Sql, statement.Start, statement.End, statement.Placeholders.Where(p => creators.ContainsKey(p.Name)).Select(p => (p.Start, p.Name.Length + 1, Canonical(p.Name))), order);
+        return RenderSource(method, Provider(key), method.Sql, registryParameters, registryColumns, Dialect, template, null, sourceColumns, order.Select(n => (n, creators[n])).ToList());
+    }
+
+    private const string Dialect = "global::OpenAutoMapper.Sql.Postgres.PostgresDialect.Instance";
+
+    private static string? BuildReader(MethodModel method, DescriptionModel? described, bool? returnsRows, Action<DiagnosticDescriptor, string[]> report, List<string> columns, List<RegistryColumn> registry, ref ReturnKind mode, List<SourceColumn>? sourceColumns = null)
     {
         var element = method.Element;
         if (element is null)
@@ -380,6 +455,7 @@ internal static class PostgresEmitter
                 }
 
                 CheckColumn(method, column, member.Kind, member.ElementKind, member.TypeName, member.IsNullable, member.NullableKnown, member.Name, report);
+                sourceColumns?.Add(new SourceColumn(member.Name, column.Name, column.Type, column.Nullable != false));
                 bindings.Add((member, columns.Count, column.Type, column.Nullable));
                 columns.Add(column.Name);
                 registry.Add(new RegistryColumn(column.Name, column.Type, Target(member.Kind, member.IsNullable), Nullability(column.Nullable)));
@@ -486,7 +562,10 @@ internal static class PostgresEmitter
     private static string Stub(MethodModel method) => EmitText.Stub(method, GeneratedCode);
 
     private static string Render(MethodModel method, string sql, string commandSql, List<string> parameters, List<RegistryParameter> registryParameters, List<string> columns, List<RegistryColumn> registryColumns, string? reader, ReturnKind mode, string key) =>
-        RenderMethod(method, new ProviderEmit(GeneratedCode, "global::Npgsql.NpgsqlCommand", "ExecuteNonQueryAsync", $", Provider = \"postgres\", DescriptionKey = \"{key}\""), sql, commandSql, parameters, registryParameters, columns, registryColumns, reader, mode);
+        RenderMethod(method, Provider(key), sql, commandSql, parameters, registryParameters, columns, registryColumns, reader, mode);
+
+    private static ProviderEmit Provider(string key) =>
+        new(GeneratedCode, "global::Npgsql.NpgsqlCommand", "ExecuteNonQueryAsync", $", Provider = \"postgres\", DescriptionKey = \"{key}\"");
 
     /// <summary>
     /// The key a description must carry to apply: a 64-bit FNV-1a hash of the SQL and of each parameter's name and the

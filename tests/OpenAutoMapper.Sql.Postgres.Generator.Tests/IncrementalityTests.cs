@@ -49,6 +49,33 @@ public sealed class IncrementalityTests
     }
 
     [Fact]
+    public void An_unrelated_edit_leaves_a_source_cached()
+    {
+        const string sql = "select item_id, sku from shop.item where owner = @owner";
+        var source = Usings + $$"""
+
+            namespace Shop;
+
+            public sealed record ItemDto(long ItemId, string Sku, List<ItemDto> Children);
+
+            public static partial class S
+            {
+                [Sql("{{sql}}")]
+                public static partial SqlSource<ItemDto> Items(PostgresSession session, string owner);
+            }
+            """;
+        var description = Usings + "\n" + Describe("Shop.S.Items", sql, [("owner", "text")], ("item_id", "bigint", "not null"), ("sku", "character varying", "not null"));
+        var first = Run(source, description, "class Other { }");
+        first.GeneratorDiagnostics.Should().BeEmpty();
+        var edited = Replace(first.Input, 2, "class Other { int _x; }");
+
+        var result = first.Driver.RunGenerators(edited).GetRunResult().Results.Single();
+
+        result.TrackedSteps["PgEmitInput"].SelectMany(s => s.Outputs).Should().OnlyContain(o => o.Reason == IncrementalStepRunReason.Cached || o.Reason == IncrementalStepRunReason.Unchanged);
+        result.TrackedOutputSteps.SelectMany(s => s.Value).SelectMany(s => s.Outputs).Should().OnlyContain(o => o.Reason == IncrementalStepRunReason.Cached);
+    }
+
+    [Fact]
     public void A_changed_description_re_emits_only_its_method()
     {
         var first = Run(Queries, Descriptions("null"), "class Other { }");

@@ -38,6 +38,9 @@ internal enum ReturnKind
     List,
     Scalar,
     RowCount,
+
+    /// <summary><c>SqlSource&lt;T&gt;</c> (ADR 0004 D3): a description of the query that OData composes around; runs nothing.</summary>
+    Source,
 }
 
 /// <summary>A result element: a scalar type, or a row type with its bindable members.</summary>

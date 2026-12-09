@@ -7,3 +7,5 @@ Rule ID | Category | Severity | Notes
 --------|----------|----------|-------
 OMSQL021 | OpenAutoMapper.Sql | Warning | Query not described
 OMSQL022 | OpenAutoMapper.Sql | Error | Provider is ambiguous
+OMSQL023 | OpenAutoMapper.Sql | Error | Base query is not a single SELECT
+OMSQL024 | OpenAutoMapper.Sql | Error | Base query sorts, pages or redirects its rows

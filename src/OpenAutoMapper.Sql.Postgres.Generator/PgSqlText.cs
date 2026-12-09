@@ -54,6 +54,12 @@ internal static class PgSqlText
         /// <summary>Whether the statement contains an unquoted PostgreSQL positional placeholder ($1, $2, ...).</summary>
         public bool HasPositionalPlaceholder { get; internal set; }
 
+        /// <summary>
+        /// Whether a '*' outside parentheses is a select item (<c>*</c>, <c>t.*</c>): followed by ',', a clause keyword
+        /// or the end of the statement, where a multiplication would need its right operand.
+        /// </summary>
+        public bool HasTopLevelStar { get; internal set; }
+
         internal bool HasText { get; set; }
 
         /// <summary>
@@ -651,6 +657,23 @@ internal static class PgSqlText
             else if (c == ')')
             {
                 depth = Math.Max(0, depth - 1);
+            }
+            else if (c == '*' && depth == 0 && !statement.HasTopLevelStar)
+            {
+                var next = k + 1;
+                while (next < to && char.IsWhiteSpace(code[next]))
+                {
+                    next++;
+                }
+
+                var end = next;
+                while (end < to && IsWordChar(code[end]))
+                {
+                    end++;
+                }
+
+                statement.HasTopLevelStar = next == to || code[next] == ','
+                    || new string(code, next, end - next).ToLowerInvariant() is "from" or "into" or "union" or "intersect" or "except" or "where" or "group" or "having" or "window" or "order" or "limit" or "offset" or "fetch" or "for";
             }
             else if (IsWordStart(c) && (k == from || !IsWordChar(code[k - 1]) && code[k - 1] < 0x80))
             {

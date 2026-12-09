@@ -119,9 +119,29 @@ internal static class MethodReader
         var parameters = method.Parameters;
         string sessionName = "", cancellationName = "";
         var session = SessionKind.Neutral;
+
+        // ADR 0004 D3: a SqlSource<T> runs nothing, so it is synchronous, and its dialect is fixed at build time.
+        var isSource = IsSqlSource(method.ReturnType);
         if (isReader && (parameters.Length != 2 || !IsCommandType(parameters[0].Type) || parameters[1].Type.ToDisplayString() != "System.Threading.CancellationToken"))
         {
             Shape($"a [SqlReader] method takes the command (DbCommand or {rules.CommandTypeDisplay}) and a CancellationToken");
+        }
+        else if (!isReader && isSource)
+        {
+            if (parameters.Length == 0 || SessionOf(parameters[0].Type, command: false) != rules.Session)
+            {
+                Shape($"a method returning SqlSource<T> takes {rules.SessionTypeDisplay} first, not ISqlSession, because the SQL dialect is chosen at build time");
+            }
+            else
+            {
+                session = rules.Session;
+                sessionName = parameters[0].Name;
+            }
+
+            if (parameters.Any(p => p.Type.ToDisplayString() == "System.Threading.CancellationToken"))
+            {
+                Shape("a method returning SqlSource<T> runs nothing, so it takes no CancellationToken");
+            }
         }
         else if (!isReader && (parameters.Length < 2
             || !IsSessionType(parameters[0].Type)
@@ -142,13 +162,13 @@ internal static class MethodReader
         }
 
         var parameterModels = new List<ParameterModel>();
-        for (var i = 1; i < parameters.Length - 1; i++)
+        for (var i = 1; i < parameters.Length - (isSource ? 0 : 1); i++)
         {
             parameterModels.Add(ReadParameter(parameters[i], rules));
         }
 
         var (kind, elementType, element, nullableRequired) = ReadReturn(method.ReturnType, rules, Shape);
-        if (isReader && kind == ReturnKind.Execute)
+        if (isReader && kind is ReturnKind.Execute or ReturnKind.Source)
         {
             Shape("a [SqlReader] method returns rows or a scalar: Task<T?>, Task<IReadOnlyList<T>> or Task<scalar>");
         }
@@ -257,8 +277,23 @@ internal static class MethodReader
             _ => null,
         };
 
+    private static bool IsSqlSource(ITypeSymbol type) =>
+        type is INamedTypeSymbol { Name: "SqlSource", TypeArguments.Length: 1 } named && named.ContainingNamespace?.ToDisplayString() == "OpenAutoMapper.Sql";
+
     private static (ReturnKind Kind, string? ElementType, ElementModel? Element, bool NullableRequired) ReadReturn(ITypeSymbol returnType, IProviderRules rules, Action<string> shape)
     {
+        if (IsSqlSource(returnType))
+        {
+            var row = ReadElement(((INamedTypeSymbol)returnType).TypeArguments[0], rules, shape, skipNavigations: true);
+            if (row is { IsRow: false })
+            {
+                shape("SqlSource<T> takes a class or record T, whose members its result columns fill");
+                return (ReturnKind.None, null, null, false);
+            }
+
+            return row is null ? (ReturnKind.None, null, null, false) : (ReturnKind.Source, row.TypeName, row, false);
+        }
+
         if (returnType is not INamedTypeSymbol named || named.ContainingNamespace?.ToDisplayString() != "System.Threading.Tasks" || named.Name != "Task")
         {
             shape("the return type must be Task, Task<T?>, Task<IReadOnlyList<T>> or Task<scalar>");
@@ -295,7 +330,12 @@ internal static class MethodReader
         return (ReturnKind.FirstOrDefault, argument.WithNullableAnnotation(NullableAnnotation.NotAnnotated).ToDisplayString(SqlNames.TypeFormat), element, nullableRequired);
     }
 
-    private static ElementModel? ReadElement(ITypeSymbol type, IProviderRules rules, Action<string> shape)
+    /// <summary>
+    /// A scalar or a row type with its bindable members. With <paramref name="skipNavigations"/> (a SqlSource), a member
+    /// whose type the provider can't read and is a class, or a collection of one, is a navigation (ADR 0004 D8): it binds
+    /// to no column, so it is left out.
+    /// </summary>
+    private static ElementModel? ReadElement(ITypeSymbol type, IProviderRules rules, Action<string> shape, bool skipNavigations = false)
     {
         var (kind, typeName, nullable, _, _) = Classify(type, rules.UnsignedIntegers);
         if (kind != ClrKind.Unsupported)
@@ -326,7 +366,11 @@ internal static class MethodReader
                         continue;
                     }
 
-                    members.Add(Member(property.Name, property.Type, rules));
+                    var member = Member(property.Name, property.Type, rules);
+                    if (!(skipNavigations && IsNavigation(member, property.Type, rules)))
+                    {
+                        members.Add(member);
+                    }
                 }
             }
 
@@ -346,7 +390,11 @@ internal static class MethodReader
         foreach (var parameter in constructor.Parameters)
         {
             var ignored = parameter.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == SqlNames.SqlIgnoreAttribute);
-            members.Add(Member(parameter.Name, parameter.Type, rules, ignored, parameter.HasExplicitDefaultValue));
+            var member = Member(parameter.Name, parameter.Type, rules, ignored, parameter.HasExplicitDefaultValue);
+            if (!(skipNavigations && IsNavigation(member, parameter.Type, rules)))
+            {
+                members.Add(member);
+            }
         }
 
         return new ElementModel(row.WithNullableAnnotation(NullableAnnotation.NotAnnotated).ToDisplayString(SqlNames.TypeFormat), true, true, EquatableArray<MemberModel>.From(members), ClrKind.Unsupported, false);
@@ -362,6 +410,20 @@ internal static class MethodReader
         }
 
         return new MemberModel(name, kind, typeName, nullable, known, isIgnored, hasDefaultValue, elementKind);
+    }
+
+    // A member the provider can't read whose type (or element type) is a class it can't read either: OrderLineDto,
+    // List<OrderLineDto>. A struct, or a collection of something readable (string[] on SQL Server), stays an error.
+    private static bool IsNavigation(MemberModel member, ITypeSymbol type, IProviderRules rules)
+    {
+        if (member.Kind != ClrKind.Unsupported)
+        {
+            return false;
+        }
+
+        var target = CollectionElement(type) ?? type;
+        return target is INamedTypeSymbol { TypeKind: TypeKind.Class, SpecialType: SpecialType.None }
+            && Classify(target, rules.UnsignedIntegers).Kind == ClrKind.Unsupported;
     }
 
     /// <summary>Kind, non-nullable type name, nullability, whether nullability is known, enum underlying type.</summary>

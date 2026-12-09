@@ -74,12 +74,22 @@ internal static class SqlDiagnostics
     public static readonly DiagnosticDescriptor AmbiguousProvider = Error("OMSQL022", "Provider is ambiguous",
         "'{0}' takes ISqlSession, and the project has both the SQL Server and the PostgreSQL generator; take SqlServerSession or PostgresSession instead");
 
+    // ADR 0004 D3: the base query of a SqlSource<T> is wrapped as a derived table (SELECT … FROM (<base>) AS q …), so it
+    // must be one SELECT, and nothing at its top level may sort, page or redirect its rows. SELECT *, unnamed and
+    // duplicate columns are OMSQL008, OMSQL009 and OMSQL019, as for any other row result.
+    public static readonly DiagnosticDescriptor BaseNotSingleSelect = Error("OMSQL023", "Base query is not a single SELECT",
+        "The SQL of '{0}' returns SqlSource<T>, so it must be a single SELECT statement that OData can wrap: {1}");
+
+    public static readonly DiagnosticDescriptor BaseTopLevelClause = Error("OMSQL024", "Base query sorts, pages or redirects its rows",
+        "The SQL of '{0}' returns SqlSource<T>, so it can't use {1} at its top level: OData composes the sorting and paging around it; move it into a subquery or drop it");
+
     private static readonly System.Collections.Generic.Dictionary<string, DiagnosticDescriptor> _byId = new[]
     {
         ParseError, InvalidMethod, SqlParameterNotDeclared, MethodParameterUnused, ParameterTypeUnresolved, UnknownObject,
         AmbiguousColumn, SelectStar, UnaliasedExpression, ColumnWithoutMember, MemberWithoutColumn, TypeMismatch,
         NullableResultRequired, MultipleResultSets, UnsupportedParameterType, UnknownStoreType, ConflictingParameterTypes,
-        GeneratorFailure, DuplicateResultColumn, NonLiteralSql, NotDescribed, AmbiguousProvider,
+        GeneratorFailure, DuplicateResultColumn, NonLiteralSql, NotDescribed, AmbiguousProvider, BaseNotSingleSelect,
+        BaseTopLevelClause,
     }.ToDictionary(d => d.Id);
 
     /// <summary>The descriptor of an id carried through the pipeline as text (equatable models).</summary>
