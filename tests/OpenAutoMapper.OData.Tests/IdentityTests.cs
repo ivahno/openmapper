@@ -3,6 +3,7 @@ using System.Text.Json;
 using FluentAssertions;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -36,23 +37,15 @@ public sealed class IdentityTests
     [Fact]
     public async Task A_navigation_reads_the_set_of_its_own_target_type_not_one_of_the_same_name()
     {
-        // Holder.Item leads to Pub.Item; only Admin.Item (the same OData name) is mapped.
-        var logs = new List<(LogLevel Level, string Message, Exception? Exception)>();
-        await using var app = NewApp(logs);
+        // Holder.Item leads to Pub.Item; only Admin.Item (the same OData name) is mapped. The check runs when the endpoints
+        // are built (the host isn't started here: starting it would stop it with exit code 1, a process-wide setting).
+        await using var app = NewApp();
         app.MapODataService<FakeSession>("/odata")
             .MapEntitySet("Holders", (s, _) => Source<Holder>(s))
             .MapEntitySet("AdminItems", (s, _) => Source<AdminItem>(s));
 
-        try
-        {
-            await app.StartAsync();
-            logs.Should().ContainSingle(l => l.Level == LogLevel.Critical).Which.Exception!.InnerException!.Message.Should().Be(
-                "Navigation 'Holder.Item' leads to Test.Item. No entity set of the OData service at '/odata' maps Item; map one, or mark the navigation [ODataIgnore].");
-        }
-        finally
-        {
-            Environment.ExitCode = 0;   // the failed start set it (process-wide)
-        }
+        Assert.Throws<InvalidOperationException>(() => ((IEndpointRouteBuilder)app).DataSources.SelectMany(d => d.Endpoints).ToList()).Message.Should().Be(
+            "Navigation 'Holder.Item' leads to Test.Item. No entity set of the OData service at '/odata' maps Item; map one, or mark the navigation [ODataIgnore].");
     }
 
     [Fact]
