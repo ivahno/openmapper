@@ -5,8 +5,13 @@ namespace OpenAutoMapper.Benchmarks.OData.Comparison.Data;
 
 // The EF Core model of the sample's PostgreSQL schema (samples/OpenAutoMapper.Samples.OData/harness/db/postgres/init.sql),
 // as a developer would write it: entities with navigations, tables and columns in snake_case. Read-only, no tracking.
+// Tenant rule, the documented EF Core way: global query filters on orders and lines read the context's TenantId, which
+// the controller sets per request (also inside navigations: an order's lines, a customer's orders).
 public sealed class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
 {
+    /// <summary>The request's tenant (set by the controller before any query; the context is pooled).</summary>
+    public int TenantId { get; set; }
+
     public DbSet<Order> Orders => Set<Order>();
     public DbSet<OrderLine> OrderLines => Set<OrderLine>();
     public DbSet<Customer> Customers => Set<Customer>();
@@ -27,6 +32,8 @@ public sealed class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
         modelBuilder.Entity<Order>().Property(o => o.Id).ValueGeneratedNever();
         modelBuilder.Entity<OrderLine>().Property(l => l.Id).ValueGeneratedNever();
         modelBuilder.Entity<Order>().Property(o => o.ShippedAt).HasColumnType("timestamp without time zone");
+        modelBuilder.Entity<Order>().HasQueryFilter(o => o.TenantId == TenantId);
+        modelBuilder.Entity<OrderLine>().HasQueryFilter(l => l.TenantId == TenantId);
 
         foreach (var entity in modelBuilder.Model.GetEntityTypes())
         {
