@@ -192,6 +192,23 @@ public class HardeningTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public void The_reviewers_filter_chain_is_a_400()
+    {
+        // As many filter(Id in (…97…)) steps as fit in 4,096 characters: 19 at 210f450, 1,881 nodes, 1,845 parameters.
+        var one = "filter(Id in (" + string.Join(",", Enumerable.Repeat("1", 97)) + "))";
+        var parts = new List<string>();
+        while (("$apply=" + string.Join("/", parts.Append(one)) + "&$count=true").Length <= 4096)
+        {
+            parts.Add(one);
+        }
+
+        parts.Should().HaveCount(19);
+        var e = Assert.Throws<ODataException>(() => Composer.Query<TOrder>("$apply=" + string.Join("/", parts) + "&$count=true"));
+        (e.Status, e.Code).Should().Be((400, "LimitExceeded"));
+        e.Message.Should().StartWith("The request's expressions have more than 100 nodes in all");
+    }
+
+    [Fact]
     public void A_request_within_the_budget_may_spread_it_over_its_options()
     {
         // 32 nodes each (Id, in, 30 items).
