@@ -34,7 +34,9 @@ def section(heading, path):
         lines = [l for l in lines if not TEST.match(l)]
     body = []
     for l in lines:
-        cls = "ok" if re.search(r"\b(OK|PASS|MATCH)\b", l) else "bad" if re.search(r"\b(FAIL|FAILED|error)\b", l) else ""
+        ok = re.search(r"\b(OK|PASS|MATCH)\b|^\s*0 bad responses\b", l)
+        bad = re.search(r"\bFAIL(ED)?\b|^\s*error\b|: error\b|\berror [A-Z]{2,}\d+", l)
+        cls = "ok" if ok else "bad" if bad else ""
         body.append(f"<span class='{cls}'>{html.escape(l)}</span>" if cls else html.escape(l))
     if any(x.strip() for x in lines):
         out.append("<pre>" + "\n".join(body) + "</pre>")
