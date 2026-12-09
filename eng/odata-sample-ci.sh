@@ -13,7 +13,8 @@
 # with both providers carries SqlClient's own warnings (ADR 0001 F1); those, and only those, are allowed: any other IL
 # warning fails, as in eng/sql-aot-sample.sh.
 #
-# Logs: validation-screenshots/odata/logs/ (git-ignored). Exits non-zero on any failure.
+# Logs: validation-screenshots/odata/logs/ (git-ignored); eng/odata-evidence/ renders them, and drives the sample from a
+# browser page, for validation screenshots. Exits non-zero on any failure.
 # Usage: eng/odata-sample-ci.sh [rid] [--keep] [--bench]
 #   rid: the host's by default; --keep leaves the databases running; --bench also measures the native binary
 #   (bench.py: cold start, latency, RSS).

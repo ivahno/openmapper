@@ -123,7 +123,8 @@ curl -H "Authorization: Bearer $(python3 eng/odata-harness/mint-token.py --tenan
 
 `eng/odata-sample-ci.sh [rid] [--bench]` publishes both variants with Native AOT, starts and seeds the databases, and
 runs the scripts of `eng/odata-harness/` against them: the corpus on each provider, parity, the hand-written SQL
-comparison, fuzzing and the JWT checks (logs in `validation-screenshots/odata/logs/`).
+comparison, fuzzing and the JWT checks (logs in `validation-screenshots/odata/logs/`). `eng/odata-evidence/` renders
+those logs, and drives the sample from a browser page, for validation screenshots.
 
 ## After changing a query or the schema
 
