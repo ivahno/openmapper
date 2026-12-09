@@ -13,7 +13,9 @@
 # warning fails, as in eng/sql-aot-sample.sh.
 #
 # Logs: validation-screenshots/odata/logs/ (git-ignored). Exits non-zero on any failure.
-# Usage: eng/odata-sample-ci.sh [rid] [--keep]   (rid: the host's by default; --keep leaves the databases running)
+# Usage: eng/odata-sample-ci.sh [rid] [--keep] [--bench]
+#   rid: the host's by default; --keep leaves the databases running; --bench also measures the native binary
+#   (harness/bench.py: cold start, latency, RSS).
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -21,10 +23,12 @@ SAMPLE="$REPO_ROOT/samples/OpenAutoMapper.Samples.OData"
 HARNESS="$SAMPLE/harness"
 LOGS="$REPO_ROOT/validation-screenshots/odata/logs"
 KEEP=false
+BENCH=false
 RID=""
 for arg in "$@"; do
   case "$arg" in
     --keep) KEEP=true ;;
+    --bench) BENCH=true ;;
     *) RID="$arg" ;;
   esac
 done
@@ -77,6 +81,8 @@ publish() {
   il="$(grep -oiE '(warning|error) IL[0-9]{4}.*' "$log" | sed -E 's/ \[[^]]*\]$//' | sort -u || true)"
   other="$(grep -E ': (warning|error) [A-Z]+[0-9]+' "$log" | grep -vE ' IL[0-9]{4}' | sed -E 's/ \[[^]]*\]$//' | sort -u || true)"
   printf '%s\n' "$il" >"$LOGS/warnings-$providers.txt"
+  # An up-to-date native build analyzes nothing; make sure ILC really ran, so "0 warnings" means something.
+  if ! grep -q "Generating native code" "$log"; then echo "FAIL: ILC did not run ($log)"; exit 1; fi
   n=$(grep -c . <<<"$il" || true)
   if [ -n "$other" ]; then echo "FAIL: non-IL warnings or errors:"; echo "$other"; exit 1; fi
   if [ "$providers" = postgres ] && [ "$n" != 0 ]; then echo "FAIL: the PostgreSQL-only variant has IL warnings:"; echo "$il"; exit 1; fi
@@ -100,11 +106,14 @@ docker exec -i oam-odata-mssql /opt/mssql-tools18/bin/sqlcmd -C -S localhost -U 
 # Starts a native binary in the background (only processes started here are stopped at the end).
 start() {
   local variant="$1" provider="$2" port="$3" name="$4"; shift 4
+  # Something else answering on the port would be tested instead of this binary.
+  if curl -s -o /dev/null "http://127.0.0.1:$port/"; then echo "FAIL: port $port is already in use"; exit 1; fi
   (cd "$WORK/$variant" && exec env "$@" Database__Provider="$provider" ASPNETCORE_URLS="http://127.0.0.1:$port" \
     ./OpenAutoMapper.Samples.OData >"$LOGS/app-$name.log" 2>&1) &
-  PIDS+=($!)
+  local pid=$!
+  PIDS+=("$pid")
   for _ in $(seq 1 150); do
-    if curl -s -o /dev/null "http://127.0.0.1:$port/odata"; then echo "    running: $name on :$port"; return 0; fi
+    if curl -s -o /dev/null "http://127.0.0.1:$port/odata" && kill -0 "$pid" 2>/dev/null; then echo "    running: $name on :$port (pid $pid)"; return 0; fi
     sleep 0.1
   done
   echo "FAIL: $name did not start"; tail -20 "$LOGS/app-$name.log"; exit 1
@@ -138,6 +147,9 @@ step parity "${PY[@]}" "$HARNESS/parity.py"
 step direct-sql "${PY[@]}" "$HARNESS/direct_sql.py"
 step fuzz "${PY[@]}" "$HARNESS/fuzz.py" 1000
 step fuzz-literals "${PY[@]}" "$HARNESS/fuzz.py" 1000 --literals
+if [ "$BENCH" = true ]; then
+  step bench "${PY[@]}" "$HARNESS/bench.py" "$WORK/all/OpenAutoMapper.Samples.OData" postgres sqlserver
+fi
 
 if [ "$FAILED" != 0 ]; then
   echo "==> FAIL: see $LOGS"

@@ -11,7 +11,10 @@
   </PropertyGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
-    <ProjectReference Include="../OpenAutoMapper.OData/OpenAutoMapper.OData.csproj" />
+    <!-- PrivateAssets="contentfiles" (not the default contentfiles;analyzers;build): the OData generator that
+         OpenAutoMapper.OData ships as an analyzer flows to consumers who install only this package, as
+         OpenAutoMapper.DependencyInjection does for the mapper's generator. -->
+    <ProjectReference Include="../OpenAutoMapper.OData/OpenAutoMapper.OData.csproj" PrivateAssets="contentfiles" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="OpenAutoMapper.OData.Tests" />
