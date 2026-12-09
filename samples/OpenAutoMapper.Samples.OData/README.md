@@ -76,14 +76,15 @@ docker exec -i oam-odata-pg psql -q -U postgres -d odata_sample < samples/OpenAu
 docker exec -i oam-odata-mssql /opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P 'OData_Sample_2026!' -b \
   < samples/OpenAutoMapper.Samples.OData/harness/db/sqlserver/init.sql
 
-dotnet run --project samples/OpenAutoMapper.Samples.OData                              # PostgreSQL (appsettings.json)
-Database__Provider=sqlserver dotnet run --project samples/OpenAutoMapper.Samples.OData
+# PostgreSQL (appsettings.json); Database__Provider=sqlserver for SQL Server. An explicit URL: macOS's AirPlay
+# Receiver holds port 5000, the default.
+dotnet run --project samples/OpenAutoMapper.Samples.OData -- --urls http://127.0.0.1:5080
 
-curl -G -H 'X-Tenant: 1' http://localhost:5000/odata/Orders --data-urlencode '$select=Number,Total' \
+curl -G -H 'X-Tenant: 1' http://127.0.0.1:5080/odata/Orders --data-urlencode '$select=Number,Total' \
   --data-urlencode '$filter=Total gt 100' --data-urlencode '$orderby=Total desc' -d '$top=5' -d '$count=true'
-curl -G -H 'X-Tenant: 1' http://localhost:5000/odata/Orders -d '$top=3' \
+curl -G -H 'X-Tenant: 1' http://127.0.0.1:5080/odata/Orders -d '$top=3' \
   --data-urlencode '$expand=Lines($select=Product,Quantity;$top=2),Customer'
-curl 'http://localhost:5000/odata/$metadata'
+curl 'http://127.0.0.1:5080/odata/$metadata'
 
 docker compose -f samples/OpenAutoMapper.Samples.OData/compose.yaml down -v
 ```
@@ -95,8 +96,9 @@ trim or AOT warning. The default, `-p:Providers=all`, has both providers and car
 With JWT on, `harness/mint-token.py` mints a development token:
 
 ```sh
-Auth__Enabled=true Auth__SigningKey=dev-only-signing-key-change-me-0123456789abcdef dotnet run --project samples/OpenAutoMapper.Samples.OData
-curl -H "Authorization: Bearer $(python3 samples/OpenAutoMapper.Samples.OData/harness/mint-token.py --tenant 1)" 'http://localhost:5000/odata/Orders?$top=1'
+Auth__Enabled=true Auth__SigningKey=dev-only-signing-key-change-me-0123456789abcdef \
+  dotnet run --project samples/OpenAutoMapper.Samples.OData -- --urls http://127.0.0.1:5080
+curl -H "Authorization: Bearer $(python3 samples/OpenAutoMapper.Samples.OData/harness/mint-token.py --tenant 1)" 'http://127.0.0.1:5080/odata/Orders?$top=1'
 ```
 
 `eng/odata-sample-ci.sh [rid] [--bench]` publishes both variants with Native AOT, starts and seeds the databases, and
