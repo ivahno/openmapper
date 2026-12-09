@@ -2,39 +2,82 @@ using System.Buffers;
 using System.Data.Common;
 using System.Text.Json;
 using OpenAutoMapper.OData.Language;
+using OpenAutoMapper.Sql;
 using OpenAutoMapper.Sql.Composition;
 
 namespace OpenAutoMapper.OData.Composition;
 
-/// <summary>A child source declared for a navigation (<c>.Expand(o => o.Lines, source, parentKey, childKey)</c>).</summary>
-internal sealed class Expansion(
-    ODataNavigation navigation,
-    SqlSource child,
-    ODataMember parentKey,
-    ODataMember childKey,
-    Func<ExpandNode, ChildLayout, ChildBuffer[], ChildBuffer> createBuffer)
+/// <summary>
+/// The rows a navigation reads in one request: the base query of the entity set mapped for its target type, and how
+/// to buffer them (typed by the target view model).
+/// </summary>
+internal sealed class NavigationSource
 {
-    public ODataNavigation Navigation { get; } = navigation;
+    private readonly Func<ExpandNode, ChildLayout, ChildBuffer[], ChildBuffer> _collection;
+    private readonly Func<ExpandNode, ChildLayout, ChildBuffer[], ChildBuffer> _single;
 
-    public SqlSource Child { get; } = child;
+    private NavigationSource(SqlSource source, Func<ExpandNode, ChildLayout, ChildBuffer[], ChildBuffer> collection, Func<ExpandNode, ChildLayout, ChildBuffer[], ChildBuffer> single)
+    {
+        Source = source;
+        _collection = collection;
+        _single = single;
+    }
 
-    /// <summary>A member of the navigation's declaring type.</summary>
-    public ODataMember ParentKey { get; } = parentKey;
+    public SqlSource Source { get; }
 
-    /// <summary>A member of the navigation's target type.</summary>
-    public ODataMember ChildKey { get; } = childKey;
+    public static NavigationSource Of<T>(SqlSource<T> source)
+        where T : IODataEntity<T> =>
+        new(source, static (node, layout, nested) => new CollectionBuffer<T>(node, layout, nested), static (node, layout, nested) => new SingleBuffer<T>(node, layout, nested));
 
-    /// <summary>A buffer for the children of one page, typed by the child view model.</summary>
-    public ChildBuffer CreateBuffer(ExpandNode node, ChildLayout layout, ChildBuffer[] nested) => createBuffer(node, layout, nested);
+    /// <summary>A buffer for the children of one page.</summary>
+    public ChildBuffer CreateBuffer(ExpandNode node, ChildLayout layout, ChildBuffer[] nested) =>
+        (node.IsCollection ? _collection : _single)(node, layout, nested);
 }
 
-/// <summary>One <c>$expand</c> item bound to its declared child source, with its own nested items.</summary>
+/// <summary>
+/// The navigation sources of one request, each built on first use and then reused (so a type read twice binds the same
+/// parameters; the root's type reads the root source): <c>resolve</c> gives the source of the entity set mapped for a
+/// target type, from the request's session and user. Without it (a query run without an OData service) a navigation
+/// can't be read.
+/// </summary>
+internal sealed class NavigationSources
+{
+    private readonly Func<ODataEntityType, NavigationSource>? _resolve;
+    private readonly Dictionary<string, NavigationSource> _byType = new(StringComparer.Ordinal);
+
+    public NavigationSources(Func<ODataEntityType, NavigationSource>? resolve, ODataEntityType rootType, Func<NavigationSource> root)
+    {
+        _resolve = resolve;
+        if (resolve is not null)
+        {
+            _byType[rootType.FullName] = root();
+        }
+    }
+
+    public NavigationSource For(ODataNavigation navigation)
+    {
+        var target = navigation.Target;
+        if (_byType.TryGetValue(target.FullName, out var source))
+        {
+            return source;
+        }
+
+        if (_resolve is null)
+        {
+            throw ODataException.NotSupported($"Navigation '{navigation.Name}' without an OData service (it reads the entity set mapped for {target.Name})", "$filter");
+        }
+
+        return _byType[target.FullName] = _resolve(target);
+    }
+}
+
+/// <summary>One <c>$expand</c> item bound to its navigation's source, with its own nested items.</summary>
 internal sealed class ExpandNode
 {
-    public ExpandNode(ExpandSpec spec, Expansion expansion, ExpandNode? parent, int id)
+    public ExpandNode(ExpandSpec spec, NavigationSource source, ExpandNode? parent, int id)
     {
         Spec = spec;
-        Expansion = expansion;
+        Source = source;
         Parent = parent;
         Alias = "c" + id.ToString(System.Globalization.CultureInfo.InvariantCulture);
         PageAlias = Alias + "p";
@@ -42,7 +85,12 @@ internal sealed class ExpandNode
 
     public ExpandSpec Spec { get; }
 
-    public Expansion Expansion { get; }
+    public NavigationSource Source { get; }
+
+    /// <summary>The navigation's base query.</summary>
+    public SqlSource Child => Source.Source;
+
+    public ODataNavigation Navigation => Spec.Navigation;
 
     public ExpandNode? Parent { get; }
 
@@ -63,15 +111,15 @@ internal sealed class ExpandNode
 }
 
 /// <summary>Where the columns of the page are: per member index, the reader ordinal or -1, and each root expansion's parent key.</summary>
-internal sealed class RowLayout(int[] ordinals, int[] parentKeyOrdinals, (ODataMember Member, int Ordinal, bool EnumAsText)[] applyColumns)
+internal sealed class RowLayout(int[] ordinals, int[] parentKeyOrdinals, (ODataMember Member, int Ordinal)[] applyColumns)
 {
     public int[] Ordinals { get; } = ordinals;
 
     /// <summary>Aligned with the root expansion nodes.</summary>
     public int[] ParentKeyOrdinals { get; } = parentKeyOrdinals;
 
-    /// <summary>For $apply output: each selected member, its ordinal, and whether an enum value comes as its name.</summary>
-    public (ODataMember Member, int Ordinal, bool EnumAsText)[] ApplyColumns { get; } = applyColumns;
+    /// <summary>For $apply output: each selected member and its ordinal.</summary>
+    public (ODataMember Member, int Ordinal)[] ApplyColumns { get; } = applyColumns;
 }
 
 internal sealed class ChildLayout(int[] ordinals, int keyOrdinal, int rowNumberOrdinal, int countOrdinal, int[] nestedKeyOrdinals)
@@ -90,11 +138,12 @@ internal sealed class ChildLayout(int[] ordinals, int keyOrdinal, int rowNumberO
     public int[] NestedKeyOrdinals { get; } = nestedKeyOrdinals;
 }
 
-/// <summary>A key value normalized across integer widths, so a parent's int and a child's bigint match.</summary>
+/// <summary>
+/// A key value normalized across integer widths, so a parent's int and a child's bigint match. The OData generator lets
+/// only integers, strings and Guids be keys of navigations (OMODATA009).
+/// </summary>
 internal readonly record struct RowKey(long Number, string? Text, Guid Uuid)
 {
-    public static bool IsSupported(ValueKind kind) => Kinds.IsIntegral(kind) || kind is ValueKind.String or ValueKind.Guid;
-
     /// <summary>Reads the key at <paramref name="ordinal"/> by the member's kind; false when it is null.</summary>
     public static bool TryRead(DbDataReader reader, int ordinal, ValueKind kind, out RowKey key)
     {
@@ -174,9 +223,9 @@ internal sealed class CollectionBuffer<TChild>(ExpandNode node, ChildLayout layo
     public override async Task ReadAsync(DbDataReader reader, ResponseBudget budget, CancellationToken cancellationToken)
     {
         var spec = node.Spec;
-        var childKind = node.Expansion.ChildKey.Kind;
+        var childKind = node.Navigation.ChildKey.Kind;
         Utf8JsonWriter? w = null;
-        var upTo = (long)spec.Skip + spec.Top;
+        var upTo = (long)spec.Skip + spec.Take;
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
             budget.Row(node);
@@ -240,7 +289,7 @@ internal sealed class CollectionBuffer<TChild>(ExpandNode node, ChildLayout layo
     {
         var nav = node.Spec.Navigation;
         Entry? e = null;
-        var found = RowKey.TryRead(parent, parentKeyOrdinal, node.Expansion.ParentKey.Kind, out var key) && _byKey.TryGetValue(key, out e);
+        var found = RowKey.TryRead(parent, parentKeyOrdinal, node.Navigation.ParentKey.Kind, out var key) && _byKey.TryGetValue(key, out e);
         if (node.Spec.Count)
         {
             writer.WriteNumber(nav.CountJsonName, found ? e!.Count : 0);
@@ -273,7 +322,7 @@ internal sealed class SingleBuffer<TChild>(ExpandNode node, ChildLayout layout, 
 
     public override async Task ReadAsync(DbDataReader reader, ResponseBudget budget, CancellationToken cancellationToken)
     {
-        var childKind = node.Expansion.ChildKey.Kind;
+        var childKind = node.Navigation.ChildKey.Kind;
         var buffer = new ArrayBufferWriter<byte>(256);
         var w = new Utf8JsonWriter(buffer);
         await using (w.ConfigureAwait(false))
@@ -306,7 +355,7 @@ internal sealed class SingleBuffer<TChild>(ExpandNode node, ChildLayout layout, 
     public override void WriteFor(Utf8JsonWriter writer, DbDataReader parent, int parentKeyOrdinal)
     {
         var nav = node.Spec.Navigation;
-        if (RowKey.TryRead(parent, parentKeyOrdinal, node.Expansion.ParentKey.Kind, out var key) && _byKey.TryGetValue(key, out var json))
+        if (RowKey.TryRead(parent, parentKeyOrdinal, node.Navigation.ParentKey.Kind, out var key) && _byKey.TryGetValue(key, out var json))
         {
             writer.WritePropertyName(nav.JsonName);
             writer.WriteRawValue(json, skipInputValidation: true);

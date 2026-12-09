@@ -44,10 +44,14 @@ internal sealed class SqlComposer
 
     private const string NotComposable = "This endpoint can't compose this request; the service's log has the details.";
 
+    // Both dialects escape LIKE patterns with '!': no string literal mode reads it differently ('\\' would escape the
+    // closing quote under PostgreSQL's standard_conforming_strings=off).
+    private const string LikeEscape = " ESCAPE '!'";
+
     private readonly ODataQueryPlan _plan;
     private readonly SqlSource _root;
     private readonly ISqlDialect _d;
-    private readonly IReadOnlyDictionary<(string Type, string Navigation), Expansion> _expansions;
+    private readonly NavigationSources _sources;
     private readonly Dictionary<Scope, (string Alias, SqlSource? Source)> _bindings = [];
     private readonly Dictionary<LiteralExpr, SqlParam> _literals = [];
     private readonly Dictionary<PLike, SqlParam> _patterns = [];
@@ -64,12 +68,12 @@ internal sealed class SqlComposer
     private readonly List<ParameterScope> _scopes = [];
     private CancellationToken _cancellationToken;
 
-    public SqlComposer(ODataQueryPlan plan, SqlSource root, IReadOnlyDictionary<(string Type, string Navigation), Expansion> expansions)
+    public SqlComposer(ODataQueryPlan plan, SqlSource root, NavigationSources sources)
     {
         _plan = plan;
         _root = root;
         _d = root.Dialect;
-        _expansions = expansions;
+        _sources = sources;
         _bindings[plan.Root] = (plan.Apply is null ? "q" : "b", root);
         if (plan.Apply is { } a)
         {
@@ -86,17 +90,17 @@ internal sealed class SqlComposer
         }
 
         _filter = filter;
-        _nodes = BuildNodes(plan.Expand, plan.EntityType, null);
+        _nodes = BuildNodes(plan.Expand, null);
     }
 
-    private ExpandNode[] BuildNodes(ExpandSpec[] specs, ODataEntityType declaring, ExpandNode? parent)
+    private ExpandNode[] BuildNodes(ExpandSpec[] specs, ExpandNode? parent)
     {
         var nodes = new ExpandNode[specs.Length];
         for (var i = 0; i < specs.Length; i++)
         {
-            var node = new ExpandNode(specs[i], ExpansionFor(declaring, specs[i].Navigation), parent, ++_nextNodeId);
-            _bindings[specs[i].Scope] = (node.Alias, node.Expansion.Child);
-            node.Children = BuildNodes(specs[i].Expand, specs[i].Scope.Entity!, node);
+            var node = new ExpandNode(specs[i], _sources.For(specs[i].Navigation), parent, ++_nextNodeId);
+            _bindings[specs[i].Scope] = (node.Alias, node.Child);
+            node.Children = BuildNodes(specs[i].Expand, node);
             nodes[i] = node;
         }
 
@@ -279,10 +283,6 @@ internal sealed class SqlComposer
         CheckLength(w);
     }
 
-    private Expansion ExpansionFor(ODataEntityType declaring, ODataNavigation nav) =>
-        _expansions.TryGetValue((declaring.FullName, nav.Name), out var e) ? e
-        : throw new ODataException(501, "NotImplemented", $"Navigation '{nav.Name}' has no child source on this endpoint.", nav.Name);
-
     // ---------------- statements ----------------
 
     private void CountStatement(SqlWriter w)
@@ -300,7 +300,7 @@ internal sealed class SqlComposer
         var ordinals = Enumerable.Repeat(-1, output.Members.Length).ToArray();
         w.Append("SELECT ");
         var n = 0;
-        var apply = new List<(ODataMember, int, bool)>();
+        var apply = new List<(ODataMember, int)>();
         foreach (var m in _plan.Select)
         {
             if (n > 0)
@@ -311,7 +311,7 @@ internal sealed class SqlComposer
             AppendColumn(w, output, m);
             if (_plan.Apply is not null)
             {
-                apply.Add((m, n, m.Enum is not null && IsText(Col(output, m).StoreType)));
+                apply.Add((m, n));
             }
 
             ordinals[m.Index] = n++;
@@ -320,7 +320,7 @@ internal sealed class SqlComposer
         var parentKeys = new int[_nodes.Length];
         for (var i = 0; i < _nodes.Length; i++)
         {
-            var key = _nodes[i].Expansion.ParentKey;
+            var key = _nodes[i].Navigation.ParentKey;
             if (ordinals[key.Index] >= 0)
             {
                 parentKeys[i] = ordinals[key.Index];
@@ -361,8 +361,7 @@ internal sealed class SqlComposer
     private ChildLayout ChildrenStatement(SqlWriter w, ExpandNode node)
     {
         var spec = node.Spec;
-        var expansion = node.Expansion;
-        CheckSession(expansion.Child);
+        var nav = node.Navigation;
         var scope = spec.Scope;
         var ordinals = Enumerable.Repeat(-1, scope.Members.Length).ToArray();
         var alias = node.IsCollection ? node.PageAlias : node.Alias;
@@ -396,13 +395,13 @@ internal sealed class SqlComposer
         }
 
         var written = (int[])ordinals.Clone();
-        var keyOrdinal = Ordinal(expansion.ChildKey);
-        var nestedKeys = node.Children.Select(c => Ordinal(c.Expansion.ParentKey)).ToArray();
+        var keyOrdinal = Ordinal(nav.ChildKey);
+        var nestedKeys = node.Children.Select(c => Ordinal(c.Navigation.ParentKey)).ToArray();
         if (!node.IsCollection)
         {
             w.Append(" FROM ");
-            AppendBase(w, expansion.Child);
-            w.Append(" AS ").Append(node.Alias).Append(" WHERE ").Column(node.Alias, Col(scope, expansion.ChildKey).Column).Append(" IN (");
+            AppendBase(w, node.Child);
+            w.Append(" AS ").Append(node.Alias).Append(" WHERE ").Column(node.Alias, Col(scope, nav.ChildKey).Column).Append(" IN (");
             AppendParentKeys(w, node);
             w.Append(')');
             if (_d.PagingNeedsOrderBy)
@@ -425,7 +424,7 @@ internal sealed class SqlComposer
 
         // The nested page; with $count the first row of each parent also comes back, to carry the count when the
         // nested $skip/$top leave no row for that parent.
-        var needed = spec.Select.Append(expansion.ChildKey).Concat(node.Children.Select(c => c.Expansion.ParentKey)).Distinct().ToArray();
+        var needed = spec.Select.Append(nav.ChildKey).Concat(node.Children.Select(c => c.Navigation.ParentKey)).Distinct().ToArray();
         w.Append(" FROM (");
         AppendChildRows(w, node, needed, spec.Count);
         w.Append(") AS ").Append(alias).Append(" WHERE ");
@@ -440,7 +439,7 @@ internal sealed class SqlComposer
             w.Append(" OR ").Column(alias, RowNumber).Append(" = 1)");
         }
 
-        w.Append(" ORDER BY ").Column(alias, Col(scope, expansion.ChildKey).Column).Append(", ").Column(alias, RowNumber);
+        w.Append(" ORDER BY ").Column(alias, Col(scope, nav.ChildKey).Column).Append(", ").Column(alias, RowNumber);
         _d.AppendPaging(w, _rowCap!, null);
         return new ChildLayout(written, keyOrdinal, rowNumberOrdinal, countOrdinal, nestedKeys);
     }
@@ -452,9 +451,8 @@ internal sealed class SqlComposer
     private void AppendChildRows(SqlWriter w, ExpandNode node, ODataMember[] columns, bool count)
     {
         var spec = node.Spec;
-        var expansion = node.Expansion;
         var scope = spec.Scope;
-        var childKey = Col(scope, expansion.ChildKey).Column;
+        var childKey = Col(scope, node.Navigation.ChildKey).Column;
         w.Append("SELECT ");
         for (var i = 0; i < columns.Length; i++)
         {
@@ -477,7 +475,7 @@ internal sealed class SqlComposer
         }
 
         w.Append(" FROM ");
-        AppendBase(w, expansion.Child);
+        AppendBase(w, node.Child);
         w.Append(" AS ").Append(node.Alias).Append(" WHERE ").Column(node.Alias, childKey).Append(" IN (");
         AppendParentKeys(w, node);
         w.Append(')');
@@ -491,7 +489,7 @@ internal sealed class SqlComposer
     private static void AppendNestedPageCondition(SqlWriter w, ExpandNode node)
     {
         var spec = node.Spec;
-        node.UpToParam ??= new SqlParam(SqlValue.Of((long)spec.Skip + spec.Top));
+        node.UpToParam ??= new SqlParam(SqlValue.Of((long)spec.Skip + spec.Take));
         if (spec.Skip > 0)
         {
             node.SkipParam ??= new SqlParam(SqlValue.Of((long)spec.Skip));
@@ -504,7 +502,7 @@ internal sealed class SqlComposer
     /// <summary>The keys of the parent rows a node's children belong to: the composed parent page, or the parent expansion's rows.</summary>
     private void AppendParentKeys(SqlWriter w, ExpandNode node)
     {
-        var parentKey = node.Expansion.ParentKey;
+        var parentKey = node.Navigation.ParentKey;
         if (node.Parent is not { } parent)
         {
             // The parent page, composed exactly as the page statement (same filter, order and paging), keys only.
@@ -522,25 +520,17 @@ internal sealed class SqlComposer
         if (parent.IsCollection)
         {
             w.Append("SELECT ").Column(parent.PageAlias, Col(parentScope, parentKey).Column).Append(" FROM (");
-            AppendChildRows(w, parent, new[] { parentKey, parent.Expansion.ChildKey }.Distinct().ToArray(), count: false);
+            AppendChildRows(w, parent, new[] { parentKey, parent.Navigation.ChildKey }.Distinct().ToArray(), count: false);
             w.Append(") AS ").Append(parent.PageAlias).Append(" WHERE ");
             AppendNestedPageCondition(w, parent);
             return;
         }
 
         w.Append("SELECT ").Column(parent.Alias, Col(parentScope, parentKey).Column).Append(" FROM ");
-        AppendBase(w, parent.Expansion.Child);
-        w.Append(" AS ").Append(parent.Alias).Append(" WHERE ").Column(parent.Alias, Col(parentScope, parent.Expansion.ChildKey).Column).Append(" IN (");
+        AppendBase(w, parent.Child);
+        w.Append(" AS ").Append(parent.Alias).Append(" WHERE ").Column(parent.Alias, Col(parentScope, parent.Navigation.ChildKey).Column).Append(" IN (");
         AppendParentKeys(w, parent);
         w.Append(')');
-    }
-
-    private void CheckSession(SqlSource child)
-    {
-        if (child.Session != _root.Session || child.Dialect != _root.Dialect)
-        {
-            throw new InvalidOperationException($"{child.Description.Name} must use the same session as {_root.Description.Name} (one round trip on one connection).");
-        }
     }
 
     // ---------------- relation, where, order ----------------
@@ -716,24 +706,23 @@ internal sealed class SqlComposer
                 w.Append(isNull.Negated ? " IS NOT NULL" : " IS NULL");
                 break;
             case PCompare c:
-                CheckEnumComparison(c);
                 AppendValue(w, c.Left, c.Right);
                 w.Append(c.Op switch { CmpOp.Eq => " = ", CmpOp.Ne => " <> ", CmpOp.Gt => " > ", CmpOp.Ge => " >= ", CmpOp.Lt => " < ", _ => " <= " });
                 AppendValue(w, c.Right, c.Left);
                 break;
             case PLike like:
-            {
-                AppendValue(w, like.Target, null);
-                if (!_patterns.TryGetValue(like, out var pattern))
                 {
-                    var esc = _d.EscapeLike(like.Literal);
-                    var text = like.Kind switch { LikeKind.Contains => "%" + esc + "%", LikeKind.StartsWith => esc + "%", _ => "%" + esc };
-                    _patterns[like] = pattern = new SqlParam(SqlValue.Of(text), StoreTypeOf(like.Target));
-                }
+                    AppendValue(w, like.Target, null);
+                    if (!_patterns.TryGetValue(like, out var pattern))
+                    {
+                        var esc = _d.EscapeLike(like.Literal);
+                        var text = like.Kind switch { LikeKind.Contains => "%" + esc + "%", LikeKind.StartsWith => esc + "%", _ => "%" + esc };
+                        _patterns[like] = pattern = new SqlParam(SqlValue.Of(text), StoreTypeOf(like.Target));
+                    }
 
-                w.Append(like.Negated ? " NOT LIKE " : " LIKE ").Param(pattern).Append(_d.LikeEscapeClause);
-                break;
-            }
+                    w.Append(like.Negated ? " NOT LIKE " : " LIKE ").Param(pattern).Append(LikeEscape);
+                    break;
+                }
 
             case PIn inList:
                 AppendValue(w, inList.Target, null);
@@ -758,49 +747,23 @@ internal sealed class SqlComposer
         }
     }
 
-    /// <summary>An enum stored as its names can only be compared for (in)equality; an enum stored as numbers orders by value.</summary>
-    private void CheckEnumComparison(PCompare c)
-    {
-        var left = EnumColumn(c.Left);
-        var right = EnumColumn(c.Right);
-        if (left is null && right is null)
-        {
-            return;
-        }
-
-        if (left is { } l && right is { } r && l.Text != r.Text)
-        {
-            throw ODataException.NotSupported($"Comparing enum '{l.Member.Name}' with '{r.Member.Name}' when one is stored as text and the other as a number");
-        }
-
-        var text = left ?? right!;
-        if (text.Value.Text && c.Op is not (CmpOp.Eq or CmpOp.Ne))
-        {
-            throw ODataException.NotSupported($"Ordering comparison on enum '{text.Value.Member.Name}', which is stored as text");
-        }
-    }
-
-    private (ODataMember Member, bool Text)? EnumColumn(VExpr v) =>
-        v is VMember { Member.Enum: not null } m ? (m.Member, IsText(Col(m.Scope, m.Member).StoreType)) : null;
-
     /// <summary>[NOT] EXISTS (SELECT 1 FROM (child base) AS lN WHERE lN.childKey = outer.parentKey AND …).</summary>
     private void AppendExists(SqlWriter w, PExists x)
     {
         var a = x.Source;
-        var expansion = ExpansionFor(a.Outer.Entity!, a.Navigation);
-        CheckSession(expansion.Child);
+        var child = _sources.For(a.Navigation).Source;
         var alias = "l" + (++_lambdaDepth).ToString(CultureInfo.InvariantCulture);
-        _bindings[a.Lambda] = (alias, expansion.Child);
+        _bindings[a.Lambda] = (alias, child);
         if (x.Negated)
         {
             w.Append("NOT ");
         }
 
         w.Append("EXISTS (SELECT 1 FROM ");
-        AppendBase(w, expansion.Child);
+        AppendBase(w, child);
         w.Append(" AS ").Append(alias);
-        w.Append(" WHERE ").Column(alias, Col(a.Lambda, expansion.ChildKey).Column).Append(" = ");
-        AppendColumn(w, a.Outer, expansion.ParentKey);
+        w.Append(" WHERE ").Column(alias, Col(a.Lambda, a.Navigation.ChildKey).Column).Append(" = ");
+        AppendColumn(w, a.Outer, a.Navigation.ParentKey);
         if (x.Where is not PConst { Value: true })
         {
             w.Append(" AND ");
@@ -822,26 +785,27 @@ internal sealed class SqlComposer
             case VLiteral l:
                 w.Param(ParamFor(l.Literal, peer));
                 break;
-            case VFunc f:
-            {
-                var args = new Action<SqlWriter>[f.Arguments.Length];
-                for (var i = 0; i < args.Length; i++)
-                {
-                    var arg = f.Arguments[i];
-                    var argPeer = i == 0 ? null : f.Arguments[0];   // indexof/concat literals take the first argument's type
-                    args[i] = x => AppendValue(x, arg, argPeer is not null && argPeer.Kind == arg.Kind ? argPeer : null);
-                }
-
-                _d.AppendFunction(w, f.Function, f.Arguments.Length > 0 ? f.Arguments[0].Kind : ValueKind.DateTimeOffset, args);
+            case VFunc { Function: ScalarFunction.Round or ScalarFunction.Floor or ScalarFunction.Ceiling } f when ValueKinds.IsIntegral(f.Arguments[0].Kind):
+                // An integer is already whole.
+                w.Append('(');
+                AppendValue(w, f.Arguments[0], null);
+                w.Append(')');
                 break;
-            }
+            case VFunc f:
+                {
+                    var args = new Action<SqlWriter>[f.Arguments.Length];
+                    for (var i = 0; i < args.Length; i++)
+                    {
+                        var arg = f.Arguments[i];
+                        var argPeer = i == 0 ? null : f.Arguments[0];   // indexof/concat literals take the first argument's type
+                        args[i] = x => AppendValue(x, arg, argPeer is not null && argPeer.Kind == arg.Kind ? argPeer : null);
+                    }
+
+                    _d.AppendFunction(w, f.Function, f.Arguments.Length > 0 ? f.Arguments[0].Kind : ValueKind.DateTimeOffset, args);
+                    break;
+                }
 
             case VArith a:
-                if (a.Op == ArithOp.BitAnd && EnumColumn(a.Left) is { Text: true } flags)
-                {
-                    throw ODataException.NotSupported($"'has' on enum '{flags.Member.Name}', which is stored as text");
-                }
-
                 w.Append('(');
                 if (a.Op == ArithOp.Negate)
                 {
@@ -871,8 +835,8 @@ internal sealed class SqlComposer
     }
 
     /// <summary>
-    /// A literal becomes one parameter, typed with the compared column's store type when the kinds match. An enum
-    /// literal becomes the member's name for a column that stores names, and its number otherwise.
+    /// A literal becomes one parameter, typed with the compared column's store type when the kinds match (an enum
+    /// literal is its number, compared with an enum column of the same type).
     /// </summary>
     private SqlParam ParamFor(LiteralExpr literal, VExpr? peer)
     {
@@ -887,13 +851,7 @@ internal sealed class SqlComposer
         {
             if (peer is VMember { Member.Enum: { } peerEnum } pm && peerEnum.FullName == enumType.FullName)
             {
-                storeType = NullIfEmpty(Col(pm.Scope, pm.Member).StoreType);
-                if (IsText(storeType))
-                {
-                    var name = enumType.NameOf(value.I64)
-                        ?? throw ODataException.BadRequest("InvalidLiteral", $"{enumType.FullName} member '{pm.Member.Name}' is stored as text, and {value.I64.ToString(CultureInfo.InvariantCulture)} is not a single member.");
-                    value = SqlValue.Of(name);
-                }
+                storeType = StoreTypeOf(pm);
             }
         }
         else if (peer is not null && peer.Kind == value.Kind && peer is not VMember { Member.Enum: not null })
@@ -907,21 +865,6 @@ internal sealed class SqlComposer
     }
 
     private static string? NullIfEmpty(string? s) => string.IsNullOrWhiteSpace(s) ? null : s;
-
-    /// <summary>Whether a store type holds text (an enum stored as its member names). Unknown (empty) counts as a number.</summary>
-    internal static bool IsText(string? storeType)
-    {
-        if (string.IsNullOrWhiteSpace(storeType))
-        {
-            return false;
-        }
-
-        var t = storeType.TrimStart().ToLowerInvariant();
-        return t.StartsWith("char", StringComparison.Ordinal) || t.StartsWith("varchar", StringComparison.Ordinal)
-            || t.StartsWith("nchar", StringComparison.Ordinal) || t.StartsWith("nvarchar", StringComparison.Ordinal)
-            || t.StartsWith("text", StringComparison.Ordinal) || t.StartsWith("ntext", StringComparison.Ordinal)
-            || t.StartsWith("character", StringComparison.Ordinal) || t is "citext" or "name";
-    }
 
     private string? StoreTypeOf(VExpr v) => v switch
     {
@@ -956,11 +899,11 @@ internal sealed class SqlComposer
         return (column.Name, column.StoreType);
     }
 
-    /// <summary>The base query a scope reads: the root, an expansion's child, or the child source of an any/all lambda.</summary>
+    /// <summary>The base query a scope reads: the root, an expansion's child, or the source of an any/all lambda.</summary>
     private SqlSource SourceOf(Scope scope) =>
         scope == _plan.Root ? _root
         : _bindings.TryGetValue(scope, out var b) && b.Source is not null ? b.Source
-        : scope.Navigation is { } nav ? ExpansionFor(scope.Parent!.Entity!, nav).Child
+        : scope.Navigation is { } nav ? _sources.For(nav).Source
         : throw new InvalidOperationException("Unbound scope");
 
     /// <summary>

@@ -1,5 +1,5 @@
 """Compares API results with hand-written SQL run directly in the containers (docker exec psql / sqlcmd), for tenant 1.
-The SQL here is written by hand, independently of the composer. Usage: python3 -B harness/direct_sql.py"""
+The SQL here is written by hand, independently of the composer. Usage: python3 -B eng/odata-harness/direct_sql.py"""
 import http.client
 import json
 import subprocess

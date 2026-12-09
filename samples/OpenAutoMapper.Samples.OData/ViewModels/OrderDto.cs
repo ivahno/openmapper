@@ -1,4 +1,3 @@
-using System.ComponentModel.DataAnnotations;
 using OpenAutoMapper.OData;
 
 namespace OpenAutoMapper.Samples.OData;
@@ -8,7 +7,7 @@ namespace OpenAutoMapper.Samples.OData;
 [ODataEntity]
 public sealed partial record OrderDto
 {
-    [Key] public int Id { get; init; }
+    public int Id { get; init; }
     public string Number { get; init; } = "";
     public decimal Total { get; init; }
     public OrderStatus Status { get; init; }
@@ -27,7 +26,8 @@ public sealed partial record OrderDto
     public string? CustomerCountry { get; init; }
     public string? Note { get; init; }
 
-    // Navigations (CustomerDto and OrderLineDto are [ODataEntity]s): absent from the payload unless expanded.
+    // Navigations (CustomerDto and OrderLineDto are [ODataEntity]s): absent from the payload unless expanded. Their
+    // foreign keys follow the convention: Customer joins on CustomerId here, Lines on OrderLineDto.OrderId.
     public CustomerDto? Customer { get; init; }
     public List<OrderLineDto> Lines { get; init; } = [];
 }

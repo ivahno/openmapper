@@ -54,21 +54,20 @@ public sealed class RuntimeTests
     public void Json_names_come_from_JsonPropertyName_and_nulls_are_written()
     {
         var ordinals = Unselected<OrderDto>();
-        ordinals[OrderDto.EntityType.FindMember("note")!.Index] = 0;
-        ordinals[OrderDto.EntityType.FindMember("CustomerCountry")!.Index] = 1;
+        ordinals[ODataEntityType.Of<OrderDto>().FindMember("note")!.Index] = 0;
+        ordinals[ODataEntityType.Of<OrderDto>().FindMember("CustomerCountry")!.Index] = 1;
 
         Write<OrderDto>(new FakeDataReader(null, "NL"), ordinals).Should().Be("""{"CustomerCountry":"NL","note":null}""");
     }
 
     [Theory]
-    [InlineData("Paid", "\"Paid\"")]
     [InlineData(1, "\"Paid\"")]
     [InlineData((short)3, "\"Cancelled\"")]
     [InlineData(9, "\"9\"")]
-    public void Enums_are_written_by_name_whether_the_column_holds_text_or_a_number(object column, string expected)
+    public void Enums_are_written_by_name_whatever_integer_type_the_column_has(object column, string expected)
     {
         var ordinals = Unselected<OrderDto>();
-        ordinals[OrderDto.EntityType.FindMember("Status")!.Index] = 0;
+        ordinals[ODataEntityType.Of<OrderDto>().FindMember("Status")!.Index] = 0;
 
         Write<OrderDto>(new FakeDataReader(column), ordinals).Should().Be("{\"Status\":" + expected + "}");
     }
@@ -77,11 +76,11 @@ public sealed class RuntimeTests
     [InlineData((byte)5, "Gift,Express")]
     [InlineData((byte)0, "None")]
     [InlineData((byte)9, "9")]
-    [InlineData("Gift,Fragile", "Gift,Fragile")]
+    [InlineData((byte)3, "Gift,Fragile")]
     public void Flags_values_are_written_as_member_names_joined_by_commas(object column, string expected)
     {
         var ordinals = Unselected<OrderLineDto>();
-        ordinals[OrderLineDto.EntityType.FindMember("Flags")!.Index] = 0;
+        ordinals[ODataEntityType.Of<OrderLineDto>().FindMember("Flags")!.Index] = 0;
 
         Write<OrderLineDto>(new FakeDataReader(column), ordinals).Should().Be("{\"Flags\":\"" + expected + "\"}");
     }
@@ -93,11 +92,31 @@ public sealed class RuntimeTests
 
         all.Should().BeEquivalentTo(new Kinds.AllKinds
         {
-            Key = _key, Boolean = true, Byte = 200, Int16 = -12, Int32 = 123456, Int64 = 9007199254740993L, Single = 1.5f, Double = 0.1, Decimal = 12.50m,
-            String = "text", Guid = _key, DateTimeOffset = new DateTimeOffset(2026, 12, 8, 10, 30, 0, TimeSpan.FromHours(2)), DateTime = new DateTime(2026, 12, 8, 10, 30, 0),
-            DateOnly = new DateOnly(2026, 12, 8), TimeOnly = new TimeOnly(10, 30, 15, 250),
-            NBoolean = false, NByte = 1, NInt16 = 2, NInt32 = 3, NInt64 = 4, NSingle = float.NaN, NDouble = double.PositiveInfinity, NDecimal = -0.5m,
-            NDateTime = new DateTime(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc), NTimeOnly = new TimeOnly(7, 0),
+            Key = _key,
+            Boolean = true,
+            Byte = 200,
+            Int16 = -12,
+            Int32 = 123456,
+            Int64 = 9007199254740993L,
+            Single = 1.5f,
+            Double = 0.1,
+            Decimal = 12.50m,
+            String = "text",
+            Guid = _key,
+            DateTimeOffset = new DateTimeOffset(2026, 12, 8, 10, 30, 0, TimeSpan.FromHours(2)),
+            DateTime = new DateTime(2026, 12, 8, 10, 30, 0),
+            DateOnly = new DateOnly(2026, 12, 8),
+            TimeOnly = new TimeOnly(10, 30, 15, 250),
+            NBoolean = false,
+            NByte = 1,
+            NInt16 = 2,
+            NInt32 = 3,
+            NInt64 = 4,
+            NSingle = float.NaN,
+            NDouble = double.PositiveInfinity,
+            NDecimal = -0.5m,
+            NDateTime = new DateTime(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc),
+            NTimeOnly = new TimeOnly(7, 0),
         });
     }
 
@@ -105,10 +124,10 @@ public sealed class RuntimeTests
     public void Read_leaves_unselected_members_and_navigations_as_the_type_initializes_them()
     {
         var ordinals = Unselected<OrderDto>();
-        ordinals[OrderDto.EntityType.FindMember("Id")!.Index] = 0;
-        ordinals[OrderDto.EntityType.FindMember("Status")!.Index] = 1;
+        ordinals[ODataEntityType.Of<OrderDto>().FindMember("Id")!.Index] = 0;
+        ordinals[ODataEntityType.Of<OrderDto>().FindMember("Status")!.Index] = 1;
 
-        var order = Read<OrderDto>(new FakeDataReader(42, "Shipped"), ordinals);
+        var order = Read<OrderDto>(new FakeDataReader(42, 2), ordinals);
 
         (order.Id, order.Status, order.Total, order.CustomerCountry).Should().Be((42, OrderStatus.Shipped, 0m, (string?)null));
         order.Number.Should().BeEmpty();
@@ -119,10 +138,10 @@ public sealed class RuntimeTests
     [Fact]
     public void Read_builds_a_positional_record_through_its_constructor()
     {
-        var product = Read<ProductDto>(new FakeDataReader(5, "Pen", 1.25m, 2, "box"), All<ProductDto>());
+        var product = Read<ProductDto>(new FakeDataReader(5, "Pen", 1.25m, 2, "box", 7), All<ProductDto>());
 
-        product.Should().BeEquivalentTo(new ProductDto(5, "Pen", 1.25m, OrderStatus.Shipped) { Unit = "box" });
-        Read<ProductDto>(new FakeDataReader(5, null), [0, -1, -1, 1, -1]).LastStatus.Should().BeNull();
+        product.Should().BeEquivalentTo(new ProductDto(5, "Pen", 1.25m, OrderStatus.Shipped) { Unit = "box", SupplierId = 7 });
+        Read<ProductDto>(new FakeDataReader(5, null), [0, -1, -1, 1, -1, -1]).LastStatus.Should().BeNull();
     }
 
     [Fact]
@@ -132,7 +151,7 @@ public sealed class RuntimeTests
 
         supplier.Should().BeEquivalentTo(new Supplier { Id = 3, Name = "Acme", LowerName = null, Kept = "k", Products = null! });
 
-        var line = Read<OrderLineDto>(new FakeDataReader(1, 2, "Pen", (short)3, 1.5m, (byte)1, "ignored"), All<OrderLineDto>());
+        var line = Read<OrderLineDto>(new FakeDataReader(1, 2, "Pen", (short)3, 1.5m, (byte)1, 9, "ignored"), All<OrderLineDto>());
         line.Display.Should().Be("Pen x3");
         line.Flags.Should().Be(LineOptions.Gift);
     }
@@ -140,7 +159,7 @@ public sealed class RuntimeTests
     [Fact]
     public void The_member_table_follows_the_view_model()
     {
-        var order = OrderDto.EntityType;
+        var order = ODataEntityType.Of<OrderDto>();
 
         order.FullName.Should().Be("Shop.ViewModels.OrderDto");
         order.Members.Select(m => (m.Index, m.Name, m.ClrName, m.Kind, m.Nullable)).Should().Equal(
@@ -156,36 +175,39 @@ public sealed class RuntimeTests
         order.Members[3].Enum!.FullName.Should().Be("Shop.ViewModels.OrderStatus");
         order.Members[3].EdmType.Should().Be("Shop.ViewModels.OrderStatus");
         order.Enums.Should().ContainSingle().Which.Values.Should().Equal(0, 1, 2, 3);
-        Kinds.AllKinds.EntityType.Key.Should().Equal(0);
-        Kinds.AllKinds.EntityType.Members[0].Kind.Should().Be(ValueKind.Guid);
+        ODataEntityType.Of<Kinds.AllKinds>().Key.Should().Equal(0);
+        ODataEntityType.Of<Kinds.AllKinds>().Members[0].Kind.Should().Be(ValueKind.Guid);
     }
 
     [Fact]
     public void Navigations_point_both_ways_across_namespaces()
     {
-        var lines = OrderDto.EntityType.FindNavigation("Lines")!;
+        var lines = ODataEntityType.Of<OrderDto>().FindNavigation("Lines")!;
         lines.IsCollection.Should().BeTrue();
-        lines.Target.Should().BeSameAs(OrderLineDto.EntityType);
+        lines.Target.Should().BeSameAs(ODataEntityType.Of<OrderLineDto>());
 
-        var order = OrderLineDto.EntityType.FindNavigation("Order")!;
+        var order = ODataEntityType.Of<OrderLineDto>().FindNavigation("Order")!;
         order.IsCollection.Should().BeFalse();
-        order.Target.Should().BeSameAs(OrderDto.EntityType);
-        OrderLineDto.EntityType.FindNavigation("Item")!.Target.Should().BeSameAs(ProductDto.EntityType);
-        ProductDto.EntityType.FindNavigation("Lines")!.Target.Should().BeSameAs(OrderLineDto.EntityType);
-        OrderDto.EntityType.FindMember("Lines").Should().BeNull();
-        OrderDto.EntityType.FindMember("Secret").Should().BeNull();
+        order.Target.Should().BeSameAs(ODataEntityType.Of<OrderDto>());
+        ODataEntityType.Of<OrderLineDto>().FindNavigation("Item")!.Target.Should().BeSameAs(ODataEntityType.Of<ProductDto>());
+        ODataEntityType.Of<ProductDto>().FindNavigation("Lines")!.Target.Should().BeSameAs(ODataEntityType.Of<OrderLineDto>());
+        ODataEntityType.Of<OrderDto>().FindMember("Lines").Should().BeNull();
+        lines.ForeignKey.Should().Be("OrderId", "a collection's foreign key is on its target, by convention OrderDto -> OrderId");
+        order.ForeignKey.Should().Be("OrderId", "a single-valued navigation X joins on XId, by convention");
+        ODataEntityType.Of<OrderLineDto>().FindNavigation("Item")!.ForeignKey.Should().Be("ProductId", "[ForeignKey] names it");
+        ODataEntityType.Of<OrderDto>().FindMember("Secret").Should().BeNull();
     }
 
     [Fact]
     public void FindMember_matches_exactly_else_case_insensitively_when_unambiguous()
     {
-        OrderDto.EntityType.FindMember("customername")!.Name.Should().Be("CustomerName");
-        OrderDto.EntityType.FindNavigation("LINES")!.Name.Should().Be("Lines");
-        Supplier.EntityType.FindMember("Name")!.ClrName.Should().Be("Name");
-        Supplier.EntityType.FindMember("name")!.ClrName.Should().Be("LowerName");
-        Supplier.EntityType.FindMember("NAME").Should().BeNull();
-        Supplier.EntityType.FindMember("Ignored").Should().BeNull();
-        Supplier.EntityType.FindMember("Kept").Should().NotBeNull();
+        ODataEntityType.Of<OrderDto>().FindMember("customername")!.Name.Should().Be("CustomerName");
+        ODataEntityType.Of<OrderDto>().FindNavigation("LINES")!.Name.Should().Be("Lines");
+        ODataEntityType.Of<Supplier>().FindMember("Name")!.ClrName.Should().Be("Name");
+        ODataEntityType.Of<Supplier>().FindMember("name")!.ClrName.Should().Be("LowerName");
+        ODataEntityType.Of<Supplier>().FindMember("NAME").Should().BeNull();
+        ODataEntityType.Of<Supplier>().FindMember("Ignored").Should().BeNull();
+        ODataEntityType.Of<Supplier>().FindMember("Kept").Should().NotBeNull();
     }
 
     private static int[] All<T>()

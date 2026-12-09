@@ -11,18 +11,18 @@ namespace OpenAutoMapper.Benchmarks.OData.Comparison.Data;
 // an expression tree of its own.
 public static class Projections
 {
-    public static IQueryable<OrderDto> Orders(AppDb db, Navigations nav) => db.Orders.Select(nav.Keep(OrderToDto));
+    public static IQueryable<OrderDto> Orders(AppDb db, Navigations nav) => db.Orders.Select(nav.Keep(_orderToDto));
 
-    public static IQueryable<OrderLineDto> OrderLines(AppDb db, Navigations nav) => db.OrderLines.Select(nav.Keep(OrderLineToDto));
+    public static IQueryable<OrderLineDto> OrderLines(AppDb db, Navigations nav) => db.OrderLines.Select(nav.Keep(_orderLineToDto));
 
-    public static IQueryable<CustomerDto> Customers(AppDb db, Navigations nav) => db.Customers.Where(c => c.Orders.Any()).Select(nav.Keep(CustomerToDto));
+    public static IQueryable<CustomerDto> Customers(AppDb db, Navigations nav) => db.Customers.Where(c => c.Orders.Any()).Select(nav.Keep(_customerToDto));
 
-    public static IQueryable<ProductDto> Products(AppDb db) => db.Products.Select(ProductToDto);
+    public static IQueryable<ProductDto> Products(AppDb db) => db.Products.Select(_productToDto);
 
-    private static readonly Expression<Func<Product, ProductDto>> ProductToDto =
+    private static readonly Expression<Func<Product, ProductDto>> _productToDto =
         p => new ProductDto { Id = p.Id, Name = p.Name, Category = p.Category, ListPrice = p.ListPrice };
 
-    private static readonly Expression<Func<Order, OrderDto>> OrderToDto = o => new OrderDto
+    private static readonly Expression<Func<Order, OrderDto>> _orderToDto = o => new OrderDto
     {
         Id = o.Id,
         Number = o.Number,
@@ -88,7 +88,7 @@ public static class Projections
         }).ToList(),
     };
 
-    private static readonly Expression<Func<OrderLine, OrderLineDto>> OrderLineToDto = l => new OrderLineDto
+    private static readonly Expression<Func<OrderLine, OrderLineDto>> _orderLineToDto = l => new OrderLineDto
     {
         Id = l.Id,
         OrderId = l.OrderId,
@@ -106,7 +106,7 @@ public static class Projections
         },
     };
 
-    private static readonly Expression<Func<Customer, CustomerDto>> CustomerToDto = c => new CustomerDto
+    private static readonly Expression<Func<Customer, CustomerDto>> _customerToDto = c => new CustomerDto
     {
         Id = c.Id,
         Name = c.Name,
@@ -153,8 +153,8 @@ public sealed class Navigations
 {
     public static Navigations None { get; } = new([]);
 
-    private static readonly HashSet<Type> ViewModels = [typeof(OrderDto), typeof(OrderLineDto), typeof(CustomerDto), typeof(ProductDto)];
-    private static readonly ConcurrentDictionary<(LambdaExpression, string), LambdaExpression> Pruned = new();
+    private static readonly HashSet<Type> _viewModels = [typeof(OrderDto), typeof(OrderLineDto), typeof(CustomerDto), typeof(ProductDto)];
+    private static readonly ConcurrentDictionary<(LambdaExpression, string), LambdaExpression> _pruned = new();
 
     private readonly HashSet<string> _paths;
     private readonly string _key;
@@ -170,7 +170,7 @@ public sealed class Navigations
     /// built once per projection and set of paths.
     /// </summary>
     public Expression<Func<TSource, TDest>> Keep<TSource, TDest>(Expression<Func<TSource, TDest>> projection) =>
-        (Expression<Func<TSource, TDest>>)Pruned.GetOrAdd((projection, _key), static (k, paths) => (LambdaExpression)new Pruner(paths).Visit(k.Item1), _paths);
+        (Expression<Func<TSource, TDest>>)_pruned.GetOrAdd((projection, _key), static (k, paths) => (LambdaExpression)new Pruner(paths).Visit(k.Item1), _paths);
 
     private sealed class Pruner(HashSet<string> paths) : ExpressionVisitor
     {
@@ -178,7 +178,7 @@ public sealed class Navigations
 
         protected override Expression VisitMemberInit(MemberInitExpression node)
         {
-            if (!ViewModels.Contains(node.Type))
+            if (!_viewModels.Contains(node.Type))
             {
                 return base.VisitMemberInit(node);
             }
@@ -209,6 +209,6 @@ public sealed class Navigations
         }
 
         private static bool IsNavigation(Type type) =>
-            ViewModels.Contains(type) || (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(List<>) && ViewModels.Contains(type.GetGenericArguments()[0]));
+            _viewModels.Contains(type) || (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(List<>) && _viewModels.Contains(type.GetGenericArguments()[0]));
     }
 }

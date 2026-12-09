@@ -9,6 +9,7 @@ partial record OrderDto : global::OpenAutoMapper.OData.IODataEntity<global::Shop
     private static readonly global::OpenAutoMapper.OData.ODataEnumType __odata_enum0 = new("Shop", "OrderStatus",
         new string[] { "New", "Paid", "Shipped" },
         new long[] { 0, 1, 2 },
+        false,
         """
         <EnumType Name="OrderStatus" UnderlyingType="Edm.Int32">
           <Member Name="New" Value="0"/>
@@ -39,16 +40,18 @@ partial record OrderDto : global::OpenAutoMapper.OData.IODataEntity<global::Shop
         </EntityType>
         """;
 
-    /// <summary>The member table, key, navigations and CSDL of OrderDto (ADR 0004 D2).</summary>
-    public static global::OpenAutoMapper.OData.ODataEntityType EntityType { get; } = new(
+    private static readonly global::OpenAutoMapper.OData.ODataEntityType __odata_type = new(
         "Shop", "OrderDto", __odata_members,
         new int[] { 0 },
         new global::OpenAutoMapper.OData.ODataNavigation[]
         {
-            new("Lines", "Lines", true, static () => global::Shop.OrderLineDto.EntityType),
+            new("Lines", "Lines", true, "OrderId", static () => global::OpenAutoMapper.OData.ODataEntityType.Of<global::Shop.OrderLineDto>()),
         },
         new global::OpenAutoMapper.OData.ODataEnumType[] { __odata_enum0 },
         __odata_csdl);
+
+    /// <summary>The member table, key, navigations and CSDL of OrderDto (ADR 0004 D2).</summary>
+    static global::OpenAutoMapper.OData.ODataEntityType global::OpenAutoMapper.OData.IODataEntity<global::Shop.OrderDto>.EntityType => __odata_type;
 
     private static readonly global::System.Text.Json.JsonEncodedText __Id = global::System.Text.Json.JsonEncodedText.Encode("Id");
     private static readonly global::System.Text.Json.JsonEncodedText __Number = global::System.Text.Json.JsonEncodedText.Encode("Number");
@@ -57,20 +60,20 @@ partial record OrderDto : global::OpenAutoMapper.OData.IODataEntity<global::Shop
     private static readonly global::System.Text.Json.JsonEncodedText __Note = global::System.Text.Json.JsonEncodedText.Encode("note");
 
     /// <summary>Writes the members whose ordinal is not -1, in declaration order.</summary>
-    public static void WriteSelected(global::System.Text.Json.Utf8JsonWriter w, global::System.Data.Common.DbDataReader r, global::System.ReadOnlySpan<int> o)
+    static void global::OpenAutoMapper.OData.IODataEntity<global::Shop.OrderDto>.WriteSelected(global::System.Text.Json.Utf8JsonWriter w, global::System.Data.Common.DbDataReader r, global::System.ReadOnlySpan<int> o)
     {
         int i;
         if ((i = o[0]) >= 0) w.WriteNumber(__Id, r.GetInt32(i));
         if ((i = o[1]) >= 0) w.WriteString(__Number, r.GetString(i));
         if ((i = o[2]) >= 0) w.WriteNumber(__Total, r.GetDecimal(i));
-        if ((i = o[3]) >= 0) global::OpenAutoMapper.OData.GeneratedCodeSupport.WriteEnum(w, __Status, r, i, __odata_enum0, false);
+        if ((i = o[3]) >= 0) global::OpenAutoMapper.OData.GeneratedCodeSupport.WriteEnum(w, __Status, r, i, __odata_enum0);
         if ((i = o[4]) >= 0) { if (r.IsDBNull(i)) w.WriteNull(__Note); else w.WriteString(__Note, r.GetString(i)); }
     }
 
     private static readonly global::Shop.OrderDto __odata_defaults = new global::Shop.OrderDto();
 
     /// <summary>Creates the view model from the current row; members at ordinal -1 keep their defaults, navigations stay as initialized.</summary>
-    public static global::Shop.OrderDto Read(global::System.Data.Common.DbDataReader r, global::System.ReadOnlySpan<int> o)
+    static global::Shop.OrderDto global::OpenAutoMapper.OData.IODataEntity<global::Shop.OrderDto>.Read(global::System.Data.Common.DbDataReader r, global::System.ReadOnlySpan<int> o)
     {
         int i;
         return new global::Shop.OrderDto
@@ -78,7 +81,7 @@ partial record OrderDto : global::OpenAutoMapper.OData.IODataEntity<global::Shop
             Id = (i = o[0]) >= 0 ? r.GetInt32(i) : __odata_defaults.Id,
             Number = (i = o[1]) >= 0 ? r.GetString(i) : __odata_defaults.Number,
             Total = (i = o[2]) >= 0 ? r.GetDecimal(i) : __odata_defaults.Total,
-            Status = (i = o[3]) >= 0 ? (global::Shop.OrderStatus)global::OpenAutoMapper.OData.GeneratedCodeSupport.ReadEnum(r, i, __odata_enum0) : __odata_defaults.Status,
+            Status = (i = o[3]) >= 0 ? (global::Shop.OrderStatus)global::OpenAutoMapper.OData.GeneratedCodeSupport.ReadEnum(r, i) : __odata_defaults.Status,
             Note = (i = o[4]) >= 0 ? (r.IsDBNull(i) ? null : r.GetString(i)) : __odata_defaults.Note,
         };
     }

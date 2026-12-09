@@ -1,11 +1,9 @@
 using System.Data;
 using System.Data.Common;
 using System.Diagnostics.CodeAnalysis;
-using System.Text.Json;
-using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Logging;
 using Npgsql;
-using OpenAutoMapper.OData.Json;
+using OpenAutoMapper.OData.Composition;
 using OpenAutoMapper.Sql;
 using OpenAutoMapper.Sql.Composition;
 using OpenAutoMapper.Sql.Postgres;
@@ -13,176 +11,14 @@ using OpenAutoMapper.Sql.SqlServer;
 
 namespace OpenAutoMapper.OData.Tests;
 
-// Hand-written stand-ins for generated code (IODataEntity<T>) and base queries (SqlSource<T>), shaped like the sample's,
-// with one member of every value kind.
+// The base queries (SqlSource<T>) of the test view models (Model.cs), hand-made for both dialects, and the fakes the
+// tests run them on.
 
-public enum TStatus
-{
-    New,
-    Paid,
-    Shipped,
-    Cancelled,
-}
-
-[Flags]
-[SuppressMessage("Design", "CA1028:Enum storage should be Int32", Justification = "An Int16 flags enum on purpose.")]
-public enum TTags : short
-{
-    None = 0,
-    Gift = 1,
-    Express = 2,
-    Fragile = 4,
-}
-
-internal static class Gen
-{
-    public const string Ns = "Test";
-
-    public static readonly ODataEnumType Status = new(Ns, "TStatus", ["New", "Paid", "Shipped", "Cancelled"], [0, 1, 2, 3],
-        "<EnumType Name=\"TStatus\" UnderlyingType=\"Edm.Int32\"><Member Name=\"New\" Value=\"0\"/><Member Name=\"Paid\" Value=\"1\"/><Member Name=\"Shipped\" Value=\"2\"/><Member Name=\"Cancelled\" Value=\"3\"/></EnumType>\n");
-
-    public static readonly ODataEnumType Flags = new(Ns, "TTags", ["None", "Gift", "Express", "Fragile"], [0, 1, 2, 4],
-        "<EnumType Name=\"TTags\" UnderlyingType=\"Edm.Int16\" IsFlags=\"true\"><Member Name=\"None\" Value=\"0\"/><Member Name=\"Gift\" Value=\"1\"/><Member Name=\"Express\" Value=\"2\"/><Member Name=\"Fragile\" Value=\"4\"/></EnumType>\n");
-
-    /// <summary>Writes the selected members generically (generated code is straight-line; the output is the same).</summary>
-    public static void Write(ODataMember[] members, Utf8JsonWriter w, DbDataReader r, ReadOnlySpan<int> o)
-    {
-        foreach (var m in members)
-        {
-            var i = o[m.Index];
-            if (i < 0)
-            {
-                continue;
-            }
-
-            w.WritePropertyName(m.JsonName);
-            ODataJson.WriteValue(w, r, i, m.Kind, m.Enum, m.Enum is not null && r.GetFieldType(i) == typeof(string));
-        }
-    }
-
-    public static string Csdl(string name, ODataMember[] members, string extra = "") =>
-        $"<EntityType Name=\"{name}\"><Key><PropertyRef Name=\"Id\"/></Key>"
-        + string.Concat(members.Select(m => $"<Property Name=\"{m.Name}\" Type=\"{m.EdmType}\"{(m.Nullable ? "" : " Nullable=\"false\"")}/>"))
-        + extra + "</EntityType>\n";
-}
-
-public sealed class TOrder : IODataEntity<TOrder>
-{
-    private static readonly ODataMember[] _members =
-    [
-        new(0, "Id", "Id", ValueKind.Int32, false),
-        new(1, "Name", "Name", ValueKind.String, false),
-        new(2, "Total", "Total", ValueKind.Decimal, false),
-        new(3, "Status", "Status", ValueKind.Int32, false, Gen.Status),
-        new(4, "Flags", "Flags", ValueKind.Int16, false, Gen.Flags),
-        new(5, "Note", "Note", ValueKind.String, true),
-        new(6, "Created", "Created", ValueKind.DateTimeOffset, false),
-        new(7, "Day", "Day", ValueKind.DateOnly, true),
-        new(8, "At", "At", ValueKind.TimeOnly, true),
-        new(9, "Ratio", "Ratio", ValueKind.Double, true),
-        new(10, "Score", "Score", ValueKind.Single, true),
-        new(11, "Uid", "Uid", ValueKind.Guid, false),
-        new(12, "Active", "Active", ValueKind.Boolean, true),
-        new(13, "Stamp", "Stamp", ValueKind.DateTime, true),
-        new(14, "Small", "Small", ValueKind.Byte, false),
-        new(15, "Big", "Big", ValueKind.Int64, false),
-        new(16, "CustomerId", "CustomerId", ValueKind.Int32, true),
-    ];
-
-    public int Id { get; init; }
-
-    public string Name { get; init; } = "";
-
-    public decimal Total { get; init; }
-
-    public int? CustomerId { get; init; }
-
-    public List<TLine> Lines { get; init; } = [];
-
-    public TCustomer? Customer { get; init; }
-
-    public static ODataEntityType EntityType { get; } = new(Gen.Ns, "TOrder", _members, [0],
-    [
-        new ODataNavigation("Lines", nameof(Lines), true, static () => TLine.EntityType),
-        new ODataNavigation("Customer", nameof(Customer), false, static () => TCustomer.EntityType),
-    ], [Gen.Status, Gen.Flags], Gen.Csdl("TOrder", _members,
-        "<NavigationProperty Name=\"Lines\" Type=\"Collection(Test.TLine)\"/><NavigationProperty Name=\"Customer\" Type=\"Test.TCustomer\"/>"));
-
-    public static void WriteSelected(Utf8JsonWriter writer, DbDataReader reader, ReadOnlySpan<int> ordinals) => Gen.Write(_members, writer, reader, ordinals);
-
-    public static TOrder Read(DbDataReader reader, ReadOnlySpan<int> ordinals) => new()
-    {
-        Id = ordinals[0] >= 0 ? reader.GetInt32(ordinals[0]) : 0,
-        Name = ordinals[1] >= 0 ? reader.GetString(ordinals[1]) : "",
-        Total = ordinals[2] >= 0 ? reader.GetDecimal(ordinals[2]) : 0,
-    };
-}
-
-public sealed class TLine : IODataEntity<TLine>
-{
-    private static readonly ODataMember[] _members =
-    [
-        new(0, "Id", "Id", ValueKind.Int32, false),
-        new(1, "OrderId", "OrderId", ValueKind.Int32, false),
-        new(2, "Qty", "Qty", ValueKind.Int32, false),
-        new(3, "ProductId", "ProductId", ValueKind.Int64, false),
-    ];
-
-    public int OrderId { get; init; }
-
-    public long ProductId { get; init; }
-
-    public TProduct? Product { get; init; }
-
-    public static ODataEntityType EntityType { get; } = new(Gen.Ns, "TLine", _members, [0],
-        [new ODataNavigation("Product", nameof(Product), false, static () => TProduct.EntityType)], [],
-        Gen.Csdl("TLine", _members, "<NavigationProperty Name=\"Product\" Type=\"Test.TProduct\"/>"));
-
-    public static void WriteSelected(Utf8JsonWriter writer, DbDataReader reader, ReadOnlySpan<int> ordinals) => Gen.Write(_members, writer, reader, ordinals);
-
-    public static TLine Read(DbDataReader reader, ReadOnlySpan<int> ordinals) => new();
-}
-
-public sealed class TProduct : IODataEntity<TProduct>
-{
-    private static readonly ODataMember[] _members =
-    [
-        new(0, "Id", "Id", ValueKind.Int64, false),
-        new(1, "Name", "Name", ValueKind.String, false),
-    ];
-
-    public long Id { get; init; }
-
-    public static ODataEntityType EntityType { get; } = new(Gen.Ns, "TProduct", _members, [0], [], [], Gen.Csdl("TProduct", _members));
-
-    public static void WriteSelected(Utf8JsonWriter writer, DbDataReader reader, ReadOnlySpan<int> ordinals) => Gen.Write(_members, writer, reader, ordinals);
-
-    public static TProduct Read(DbDataReader reader, ReadOnlySpan<int> ordinals) => new();
-}
-
-public sealed class TCustomer : IODataEntity<TCustomer>
-{
-    private static readonly ODataMember[] _members =
-    [
-        new(0, "Id", "Id", ValueKind.Int32, false),
-        new(1, "Name", "Name", ValueKind.String, false),
-    ];
-
-    public int Id { get; init; }
-
-    public List<TOrder> Orders { get; init; } = [];
-
-    public static ODataEntityType EntityType { get; } = new(Gen.Ns, "TCustomer", _members, [0],
-        [new ODataNavigation("Orders", nameof(Orders), true, static () => TOrder.EntityType)], [],
-        Gen.Csdl("TCustomer", _members, "<NavigationProperty Name=\"Orders\" Type=\"Collection(Test.TOrder)\"/>"));
-
-    public static void WriteSelected(Utf8JsonWriter writer, DbDataReader reader, ReadOnlySpan<int> ordinals) => Gen.Write(_members, writer, reader, ordinals);
-
-    public static TCustomer Read(DbDataReader reader, ReadOnlySpan<int> ordinals) => new();
-}
-
-/// <summary>Base queries for both dialects, with the store types each provider's generator records.</summary>
-internal sealed class Sources(ISqlSession session, ISqlDialect dialect)
+/// <summary>
+/// Base queries for both dialects, with the store types each provider's generator records. Orders, lines and customers
+/// are filtered by <paramref name="tenant"/>, as a service's entity sets would be by the user's tenant.
+/// </summary>
+internal sealed class Sources(ISqlSession session, ISqlDialect dialect, int tenant = 1)
 {
     private static readonly (string Member, string Column, string Pg, string Ms, bool Nullable)[] _orderColumns =
     [
@@ -213,20 +49,20 @@ internal sealed class Sources(ISqlSession session, ISqlDialect dialect)
 
     public ISqlDialect Dialect { get; } = dialect;
 
-    private bool IsPostgres => Dialect.Name == "postgres";
+    private bool IsPostgres => Dialect is PostgresDialect or CannedDialect { Inner: PostgresDialect };
 
     private string Table(string name) => IsPostgres ? name : "dbo." + name;
 
     private SqlParam Tenant() => IsPostgres
-        ? new SqlParam("tenantId", () => new NpgsqlParameter<int> { TypedValue = 1 })
-        : new SqlParam("tenantId", () => SqlServerParameters.Int("@tenantId", 1));
+        ? new SqlParam("tenantId", () => new NpgsqlParameter<int> { TypedValue = tenant })
+        : new SqlParam("tenantId", () => SqlServerParameters.Int("@tenantId", tenant));
 
-    public SqlSource<TOrder> Orders(bool textStatus = false, bool withCte = false, bool unknownTypes = false)
+    public SqlSource<TOrder> Orders(bool withCte = false, bool unknownTypes = false)
     {
-        var columns = _orderColumns.Select(c => new SqlColumn(
+        var columns = _orderColumns.Select(c => new SqlSourceColumn(
             c.Member,
             c.Column,
-            unknownTypes ? "" : c.Member == "Status" && textStatus ? (IsPostgres ? "character varying" : "varchar(20)") : IsPostgres ? c.Pg : c.Ms,
+            unknownTypes ? "" : IsPostgres ? c.Pg : c.Ms,
             unknownTypes || c.Nullable)).ToArray();
         var select = "SELECT " + string.Join(", ", _orderColumns.Select(c => "o." + c.Column));
         SqlTemplate? with = withCte ? new SqlTemplate(["recent AS (SELECT * FROM " + Table("orders") + " WHERE tenant_id = ", ")"], [0]) : null;
@@ -239,7 +75,7 @@ internal sealed class Sources(ISqlSession session, ISqlDialect dialect)
 
     public SqlSource<TLine> Lines(bool withCte = false)
     {
-        SqlColumn[] columns =
+        SqlSourceColumn[] columns =
         [
             new("Id", "id", IsPostgres ? "integer" : "int", false),
             new("OrderId", "order_id", IsPostgres ? "integer" : "int", false),
@@ -261,12 +97,18 @@ internal sealed class Sources(ISqlSession session, ISqlDialect dialect)
             new SqlTemplate(["SELECT c.id, c.name FROM " + Table("customers") + " c WHERE c.tenant_id = ", ""], [0]),
             [new("Id", "id", IsPostgres ? "integer" : "int", false), new("Name", "name", IsPostgres ? "character varying" : "nvarchar(100)", false)], 1), [Tenant()]);
 
-    /// <summary>Orders with every navigation's source declared (lines, customer, and the lines' product).</summary>
-    public ODataSqlQuery<TOrder> All(ODataQuery<TOrder> q, SqlSource<TOrder>? orders = null) =>
-        q.ApplyTo(orders ?? Orders())
-            .Expand(o => o.Lines, Lines(), o => o.Id, l => l.OrderId)
-            .Expand(o => o.Customer, Customers(), o => o.CustomerId, c => c.Id)
-            .Expand((TLine l) => l.Product, Products(), l => l.ProductId, p => p.Id);
+    /// <summary>Orders as a service composes them: each navigation reads the source of its target type.</summary>
+    public ODataSqlQuery<TOrder> All(ODataQuery<TOrder> q, SqlSource<TOrder>? orders = null) => q.ApplyTo(orders ?? Orders(), Navigation);
+
+    /// <summary>The source of a navigation's target type, as an OData service would map it.</summary>
+    public NavigationSource Navigation(ODataEntityType target) => target.Name switch
+    {
+        nameof(TOrder) => NavigationSource.Of(Orders()),
+        nameof(TLine) => NavigationSource.Of(Lines()),
+        nameof(TCustomer) => NavigationSource.Of(Customers()),
+        nameof(TProduct) => NavigationSource.Of(Products()),
+        _ => throw new InvalidOperationException("No source for " + target.FullName),
+    };
 }
 
 /// <summary>A session whose connection is always open and runs nothing (the canned dialect answers instead).</summary>
@@ -360,11 +202,9 @@ internal sealed class CannedDialect(ISqlDialect inner, Func<IReadOnlyList<Compos
 
     public List<CancellationToken> Tokens { get; } = [];
 
-    public string Name => inner.Name;
+    public ISqlDialect Inner => inner;
 
     public bool PagingNeedsOrderBy => inner.PagingNeedsOrderBy;
-
-    public string LikeEscapeClause => inner.LikeEscapeClause;
 
     public void AppendIdentifier(System.Text.StringBuilder sb, string identifier) => inner.AppendIdentifier(sb, identifier);
 

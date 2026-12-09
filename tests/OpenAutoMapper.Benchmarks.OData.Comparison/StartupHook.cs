@@ -30,6 +30,7 @@ public static class StartupHook
                 var bytes = GC.GetTotalAllocatedBytes(precise: true);
                 client.GetStream().Write(Encoding.ASCII.GetBytes(bytes.ToString(CultureInfo.InvariantCulture) + "\n"));
             }
-        }) { IsBackground = true, Name = "alloc-probe" }.Start();
+        })
+        { IsBackground = true, Name = "alloc-probe" }.Start();
     }
 }

@@ -114,7 +114,7 @@ public sealed class SourceTests(SqlServerFixture fixture)
         source.Description.Sql.Segments[^1].Should().NotContain(";", "the statement's terminator is not part of the base");
         source.Parameters.Select(p => p.Name).Should().Equal("ids", "minPrice", "warehouse");
         source.Description.FindColumn("Shipments").Should().BeNull("a navigation binds to no column");
-        source.Description.FindColumn("Name").Should().Be(new SqlColumn("Name", "Name", "nvarchar(200)", true));
+        source.Description.FindColumn("Name").Should().Be(new SqlSourceColumn("Name", "Name", "nvarchar(200)", true));
 
         (await RunAsync(session, source)).Select(r => (string)r[1]).Should().Equal("SKU-0001");
         (await RunAsync(session, session.Items([1, 2], 10m, "WH-SOUTH"))).Select(r => (string)r[1]).Should().BeEquivalentTo(["SKU-0001", "SKU-0002"]);

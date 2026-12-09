@@ -11,8 +11,7 @@ public class NullSemanticsTests
 {
     private static string Where(string filter)
     {
-        var sql = Composer.Sql(Composer.Query<TOrder>("$select=Id&$filter=" + filter).ApplyTo(Sources.Postgres.Orders())
-            .Expand(o => o.Lines, Sources.Postgres.Lines(), o => o.Id, l => l.OrderId)).Sql;
+        var sql = Composer.Sql(Sources.Postgres.All(Composer.Query<TOrder>("$select=Id&$filter=" + filter))).Sql;
         var start = sql.IndexOf(") AS q WHERE ", StringComparison.Ordinal) + ") AS q WHERE ".Length;
         return sql[start..sql.IndexOf(" ORDER BY", StringComparison.Ordinal)];
     }

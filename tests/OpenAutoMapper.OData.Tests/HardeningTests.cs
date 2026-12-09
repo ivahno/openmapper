@@ -317,9 +317,9 @@ public class HardeningTests(ITestOutputHelper output)
             children.Should().HaveCount(3);
             foreach (var statement in children)
             {
-                var tail = src.Dialect.Name == "postgres" ? " LIMIT " : " OFFSET 0 ROWS FETCH NEXT ";
+                var tail = src.Dialect is PostgresDialect ? " LIMIT " : " OFFSET 0 ROWS FETCH NEXT ";
                 var cap = statement.Sql[(statement.Sql.LastIndexOf(tail, StringComparison.Ordinal) + tail.Length)..].Replace(" ROWS ONLY", "", StringComparison.Ordinal);
-                statement.Sql.Should().EndWith(tail + cap + (src.Dialect.Name == "postgres" ? "" : " ROWS ONLY"));
+                statement.Sql.Should().EndWith(tail + cap + (src.Dialect is PostgresDialect ? "" : " ROWS ONLY"));
                 statement.Scope.Describe().Single(p => p.Placeholder == cap).Parameter.Value.Should().Be(SqlValue.Of(25_001L));
             }
         }

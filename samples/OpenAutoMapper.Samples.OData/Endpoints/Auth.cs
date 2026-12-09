@@ -5,7 +5,7 @@ using Microsoft.IdentityModel.Tokens;
 namespace OpenAutoMapper.Samples.OData.Endpoints;
 
 // What a developer writes: optional JWT bearer authentication (off by default). Auth__Enabled=true and
-// Auth__SigningKey (HS256, at least 32 bytes) turn it on; harness/mint-token.py mints a development token.
+// Auth__SigningKey (HS256, at least 32 bytes) turn it on; eng/odata-harness/mint-token.py mints a development token.
 public static class Auth
 {
     public const string TenantPolicy = "tenant";

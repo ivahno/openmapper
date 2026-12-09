@@ -81,7 +81,7 @@ public sealed class SourceTests
         var code = RunDescribed(Orders, _ordersDescription).GeneratedSources.Single();
 
         code.Should().Contain("new int[] { 0, 0, 1, 2 }", "tenantId is used twice, then status and excluded");
-        code.Should().Contain("new global::OpenAutoMapper.Sql.Composition.SqlColumn(@\"CustomerName\", @\"customer_name\", @\"text\", true)", "unknown nullability is nullable");
+        code.Should().Contain("new global::OpenAutoMapper.Sql.Composition.SqlSourceColumn(@\"CustomerName\", @\"customer_name\", @\"text\", true)", "unknown nullability is nullable");
         code.Should().NotContain("Lines").And.NotContain("\"Customer\"").And.NotContain("Note");
         code.Should().Contain("Returns = \"rows\"", "oam sql prepare and verify check a source's columns by name");
     }

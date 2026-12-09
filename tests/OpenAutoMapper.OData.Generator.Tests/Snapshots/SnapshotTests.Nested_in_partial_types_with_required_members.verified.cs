@@ -15,6 +15,7 @@ partial class Api
                 new(0, "Code", "Code", global::OpenAutoMapper.Sql.Composition.ValueKind.String, false),
                 new(1, "Name", "Name", global::OpenAutoMapper.Sql.Composition.ValueKind.String, false),
                 new(2, "City", "City", global::OpenAutoMapper.Sql.Composition.ValueKind.String, true),
+                new(3, "SupplierId", "SupplierId", global::OpenAutoMapper.Sql.Composition.ValueKind.String, true),
             };
 
             private const string __odata_csdl =
@@ -24,38 +25,43 @@ partial class Api
                   <Property Name="Code" Type="Edm.String" Nullable="false"/>
                   <Property Name="Name" Type="Edm.String" Nullable="false"/>
                   <Property Name="City" Type="Edm.String"/>
+                  <Property Name="SupplierId" Type="Edm.String"/>
                   <NavigationProperty Name="Partners" Type="Collection(Outer.Supplier)"/>
                 </EntityType>
                 """;
 
-            /// <summary>The member table, key, navigations and CSDL of Supplier (ADR 0004 D2).</summary>
-            public static global::OpenAutoMapper.OData.ODataEntityType EntityType { get; } = new(
+            private static readonly global::OpenAutoMapper.OData.ODataEntityType __odata_type = new(
                 "Outer", "Supplier", __odata_members,
                 new int[] { 0 },
                 new global::OpenAutoMapper.OData.ODataNavigation[]
                 {
-                    new("Partners", "Partners", true, static () => global::Outer.Api.V1.Supplier.EntityType!),
+                    new("Partners", "Partners", true, "SupplierId", static () => global::OpenAutoMapper.OData.ODataEntityType.Of<global::Outer.Api.V1.Supplier>()),
                 },
                 global::System.Array.Empty<global::OpenAutoMapper.OData.ODataEnumType>(),
                 __odata_csdl);
 
+            /// <summary>The member table, key, navigations and CSDL of Supplier (ADR 0004 D2).</summary>
+            static global::OpenAutoMapper.OData.ODataEntityType global::OpenAutoMapper.OData.IODataEntity<global::Outer.Api.V1.Supplier>.EntityType => __odata_type;
+
             private static readonly global::System.Text.Json.JsonEncodedText __Code = global::System.Text.Json.JsonEncodedText.Encode("Code");
             private static readonly global::System.Text.Json.JsonEncodedText __Name = global::System.Text.Json.JsonEncodedText.Encode("Name");
             private static readonly global::System.Text.Json.JsonEncodedText __City = global::System.Text.Json.JsonEncodedText.Encode("City");
+            private static readonly global::System.Text.Json.JsonEncodedText __SupplierId = global::System.Text.Json.JsonEncodedText.Encode("SupplierId");
 
             /// <summary>Writes the members whose ordinal is not -1, in declaration order.</summary>
-            public static void WriteSelected(global::System.Text.Json.Utf8JsonWriter w, global::System.Data.Common.DbDataReader r, global::System.ReadOnlySpan<int> o)
+            static void global::OpenAutoMapper.OData.IODataEntity<global::Outer.Api.V1.Supplier>.WriteSelected(global::System.Text.Json.Utf8JsonWriter w, global::System.Data.Common.DbDataReader r, global::System.ReadOnlySpan<int> o)
             {
                 int i;
                 if ((i = o[0]) >= 0) w.WriteString(__Code, r.GetString(i));
                 if ((i = o[1]) >= 0) w.WriteString(__Name, r.GetString(i));
                 if ((i = o[2]) >= 0) { if (r.IsDBNull(i)) w.WriteNull(__City); else w.WriteString(__City, r.GetString(i)); }
+                if ((i = o[3]) >= 0) { if (r.IsDBNull(i)) w.WriteNull(__SupplierId); else w.WriteString(__SupplierId, r.GetString(i)); }
             }
 
             private static readonly global::Outer.Api.V1.Supplier __odata_defaults = new global::Outer.Api.V1.Supplier { Code = default!, Name = default!, Partners = default! };
 
             /// <summary>Creates the view model from the current row; members at ordinal -1 keep their defaults, navigations stay as initialized.</summary>
-            public static global::Outer.Api.V1.Supplier Read(global::System.Data.Common.DbDataReader r, global::System.ReadOnlySpan<int> o)
+            static global::Outer.Api.V1.Supplier global::OpenAutoMapper.OData.IODataEntity<global::Outer.Api.V1.Supplier>.Read(global::System.Data.Common.DbDataReader r, global::System.ReadOnlySpan<int> o)
             {
                 int i;
                 return new global::Outer.Api.V1.Supplier
@@ -63,6 +69,7 @@ partial class Api
                     Code = (i = o[0]) >= 0 ? r.GetString(i) : __odata_defaults.Code,
                     Name = (i = o[1]) >= 0 ? r.GetString(i) : __odata_defaults.Name,
                     City = (i = o[2]) >= 0 ? (r.IsDBNull(i) ? null : r.GetString(i)) : __odata_defaults.City,
+                    SupplierId = (i = o[3]) >= 0 ? (r.IsDBNull(i) ? null : r.GetString(i)) : __odata_defaults.SupplierId,
                     Partners = default!,
                 };
             }

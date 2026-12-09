@@ -1,3 +1,5 @@
+using System.Globalization;
+using OpenAutoMapper.OData.Composition;
 using OpenAutoMapper.OData.Language;
 using OpenAutoMapper.Sql;
 
@@ -22,11 +24,17 @@ public sealed class ODataQuery<T>
 
     internal ODataRequestInfo Request { get; }
 
-    /// <summary>Composes this request around a base query (ADR 0004 D3). Nothing runs until the result executes.</summary>
-    public ODataSqlQuery<T> ApplyTo(SqlSource<T> source)
+    /// <summary>
+    /// Composes this request around a base query (ADR 0004 D3). Nothing runs until the result executes. Without an
+    /// OData service the request can't name a navigation (<c>$expand</c>, <c>any</c>/<c>all</c>).
+    /// </summary>
+    public ODataSqlQuery<T> ApplyTo(SqlSource<T> source) => ApplyTo(source, null);
+
+    /// <summary>As a service composes it: navigations read the source <paramref name="navigations"/> gives for their target type.</summary>
+    internal ODataSqlQuery<T> ApplyTo(SqlSource<T> source, Func<ODataEntityType, NavigationSource>? navigations)
     {
         ArgumentNullException.ThrowIfNull(source);
-        return new ODataSqlQuery<T>(this, source);
+        return new ODataSqlQuery<T>(this, source, navigations);
     }
 
     internal static ODataQuery<T> Create(IReadOnlyList<KeyValuePair<string, string>> raw, ODataRequestKind kind, string? key, ODataLimits limits, ODataRequestInfo request)
@@ -42,7 +50,8 @@ public static class ODataQuery
 {
     /// <summary>
     /// Parses a query string such as <c>$filter=Total gt 100&amp;$top=10</c> (a leading '?' is allowed). Names and values
-    /// are percent-decoded; '+' is kept as '+'. Without HTTP, use the result with <see cref="ODataSqlQuery{T}.ToListAsync"/>.
+    /// are decoded as a browser encodes them and ASP.NET Core's <c>Request.Query</c> decodes them: '+' is a space and
+    /// <c>%2B</c> a plus sign. Without HTTP, use the result with <see cref="ODataSqlQuery{T}.ToListAsync"/>.
     /// </summary>
     public static ODataQuery<T> Parse<T>(string? queryString, ODataLimits? limits = null)
         where T : IODataEntity<T>
@@ -54,10 +63,7 @@ public static class ODataQuery
             text = text[1..];
         }
 
-        if (text.Length > limits.MaxQueryLength)
-        {
-            throw ODataException.BadRequest("LimitExceeded", $"The query string is longer than {limits.MaxQueryLength.ToString(System.Globalization.CultureInfo.InvariantCulture)} characters.");
-        }
+        CheckLength(text.Length, limits);
 
         var raw = new List<KeyValuePair<string, string>>();
         foreach (var part in text.Split('&'))
@@ -70,10 +76,21 @@ public static class ODataQuery
             var eq = part.IndexOf('=', StringComparison.Ordinal);
             var name = eq < 0 ? part : part[..eq];
             var value = eq < 0 ? "" : part[(eq + 1)..];
-            raw.Add(new(Uri.UnescapeDataString(name), Uri.UnescapeDataString(value)));
+            raw.Add(new(Decode(name), Decode(value)));
         }
 
         return Parse<T>(raw, limits);
+    }
+
+    private static string Decode(string text) => Uri.UnescapeDataString(text.Replace('+', ' '));
+
+    /// <summary><see cref="ODataLimits.MaxQueryLength"/>, checked on the query string as it arrives, before it is parsed.</summary>
+    internal static void CheckLength(int length, ODataLimits limits)
+    {
+        if (length > limits.MaxQueryLength)
+        {
+            throw ODataException.BadRequest("LimitExceeded", $"The query string is longer than {limits.MaxQueryLength.ToString(CultureInfo.InvariantCulture)} characters.");
+        }
     }
 
     /// <summary>Parses decoded query options (name, value), e.g. from a request's query collection.</summary>

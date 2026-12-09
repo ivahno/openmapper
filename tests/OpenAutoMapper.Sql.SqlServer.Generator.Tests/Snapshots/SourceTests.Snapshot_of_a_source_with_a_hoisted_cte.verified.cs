@@ -12,11 +12,11 @@ namespace Shop
         private static readonly global::OpenAutoMapper.Sql.Composition.SqlSourceDescription __oam_source_Shop_ItemData_Stock_7909929c_g_cs = new global::OpenAutoMapper.Sql.Composition.SqlSourceDescription(
             @"Shop.ItemData.Stock",
             new global::OpenAutoMapper.Sql.Composition.SqlTemplate(new string[] { @"SELECT n.ItemId, n.Sku, st.Total FROM named AS n JOIN stock AS st ON st.ItemId = n.ItemId WHERE n.Sku <> ", @"" }, new int[] { 1 }),
-            new global::OpenAutoMapper.Sql.Composition.SqlColumn[]
+            new global::OpenAutoMapper.Sql.Composition.SqlSourceColumn[]
             {
-                new global::OpenAutoMapper.Sql.Composition.SqlColumn(@"ItemId", @"ItemId", @"", true),
-                new global::OpenAutoMapper.Sql.Composition.SqlColumn(@"Sku", @"Sku", @"", true),
-                new global::OpenAutoMapper.Sql.Composition.SqlColumn(@"Total", @"Total", @"", true),
+                new global::OpenAutoMapper.Sql.Composition.SqlSourceColumn(@"ItemId", @"ItemId", @"", true),
+                new global::OpenAutoMapper.Sql.Composition.SqlSourceColumn(@"Sku", @"Sku", @"", true),
+                new global::OpenAutoMapper.Sql.Composition.SqlSourceColumn(@"Total", @"Total", @"", true),
             },
             2,
             new global::OpenAutoMapper.Sql.Composition.SqlTemplate(new string[] { @"stock AS (SELECT s.ItemId, SUM(s.Quantity) AS Total FROM dbo.Shipment AS s WHERE s.Quantity > ", @" GROUP BY s.ItemId),

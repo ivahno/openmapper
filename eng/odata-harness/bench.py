@@ -1,6 +1,6 @@
 """Rough numbers per provider: binary size, cold start (spawn -> first DB-backed 200, 5 runs) and latency of 200
 sequential keep-alive requests (after 20 warm-up) for a typical query and an $expand query; RSS at the end.
-Usage: python3 -B harness/bench.py BINARY [postgres|sqlserver ...]"""
+Usage: python3 -B eng/odata-harness/bench.py BINARY [postgres|sqlserver ...]"""
 import http.client
 import os
 import statistics

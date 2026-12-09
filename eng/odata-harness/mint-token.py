@@ -1,5 +1,5 @@
 """Mints a development HS256 JWT for Auth:Enabled=true (stdlib only; nothing in the server mints tokens).
-Usage: python3 -B harness/mint-token.py [--tenant 1] [--key KEY] [--minutes 60] [--no-tenant] [--expired]
+Usage: python3 -B eng/odata-harness/mint-token.py [--tenant 1] [--key KEY] [--minutes 60] [--no-tenant] [--expired]
 The key defaults to ODATA_DEV_SIGNING_KEY or the development key in README.md; the server must use the same
 (Auth__SigningKey). Issuer and audience: oam-odata-sample."""
 import argparse

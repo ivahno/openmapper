@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # The native OData sample against the standard stack, Microsoft.AspNetCore.OData + EF Core, on the same PostgreSQL data
-# and URLs (PLAN-odata.md OD10/K4; results in docs/odata-benchmarks.md):
+# and URLs (results in docs/odata-benchmarks.md):
 #   (a) the sample, PostgreSQL-only, Native AOT        (as eng/odata-sample-ci.sh publishes it)
 #   (b) the same sample, JIT (framework-dependent publish)
 #   (c) tests/OpenAutoMapper.Benchmarks.OData.Comparison, JIT (framework-dependent publish)
@@ -10,7 +10,7 @@
 # Correctness first (tests/OpenAutoMapper.Benchmarks.OData.Comparison/bench/compare.py check), then the measurements.
 #
 # Database: its own PostgreSQL 18 (compose project oam-odata-bench, container oam-bench-pg, 127.0.0.1:35432), seeded
-# from the sample's harness/db/postgres/init.sql, removed at the end unless --keep.
+# from eng/odata-harness/db/postgres/init.sql, removed at the end unless --keep.
 # Output: validation-screenshots/odata/logs/bench-comparison.txt (git-ignored) and the logs next to it.
 # Needs Docker, k6 and the .NET 11 SDK; macOS (sysctl, stat -f), as the dev machine. Installs dotnet-counters in a
 # temporary folder.
@@ -60,7 +60,7 @@ echo "    load on the machine at start: $(uptime | sed 's/.*load average/load av
 
 echo "==> PostgreSQL 18 (oam-bench-pg, 127.0.0.1:35432)"
 "${COMPOSE[@]}" up -d --wait >"$LOGS/bench-compose-up.log" 2>&1 || { echo "FAIL: the database did not become healthy"; cat "$LOGS/bench-compose-up.log"; exit 1; }
-docker exec -i oam-bench-pg psql -q -v ON_ERROR_STOP=1 -U postgres -d odata_sample <"$SAMPLE/harness/db/postgres/init.sql" >"$LOGS/bench-seed.log" 2>&1 \
+docker exec -i oam-bench-pg psql -q -v ON_ERROR_STOP=1 -U postgres -d odata_sample <"$REPO_ROOT/eng/odata-harness/db/postgres/init.sql" >"$LOGS/bench-seed.log" 2>&1 \
   || { echo "FAIL: seeding"; cat "$LOGS/bench-seed.log"; exit 1; }
 echo "    $(docker exec oam-bench-pg psql -U postgres -tAc 'SELECT version()' | cut -d, -f1); rows: $(docker exec oam-bench-pg psql -U postgres -d odata_sample -tAc \
   "SELECT format('%s orders, %s lines, %s customers, %s products', (SELECT count(*) FROM orders), (SELECT count(*) FROM order_lines), (SELECT count(*) FROM customers), (SELECT count(*) FROM products))")"

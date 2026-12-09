@@ -65,30 +65,30 @@ public static class PostgresParameters
         switch (value.Kind)
         {
             case ValueKind.DateTimeOffset:
-            {
-                var utc = value.Time.UtcDateTime;
-                return utc == DateTime.MinValue || utc == DateTime.MaxValue
-                    ? (utc.ToString(Timestamp, CultureInfo.InvariantCulture) + "+00", "timestamp with time zone")
-                    : null;
-            }
-
-            case ValueKind.DateTime:
-            {
-                var dt = value.DateTime;
-                if (dt != DateTime.MinValue && dt != DateTime.MaxValue)
                 {
-                    return null;
+                    var utc = value.Time.UtcDateTime;
+                    return utc == DateTime.MinValue || utc == DateTime.MaxValue
+                        ? (utc.ToString(Timestamp, CultureInfo.InvariantCulture) + "+00", "timestamp with time zone")
+                        : null;
                 }
 
-                var text = dt.ToString(Timestamp, CultureInfo.InvariantCulture);
-                return TypeOf(storeType) == NpgsqlDbType.TimestampTz ? (text + "+00", "timestamp with time zone") : (text, "timestamp without time zone");
-            }
+            case ValueKind.DateTime:
+                {
+                    var dt = value.DateTime;
+                    if (dt != DateTime.MinValue && dt != DateTime.MaxValue)
+                    {
+                        return null;
+                    }
+
+                    var text = dt.ToString(Timestamp, CultureInfo.InvariantCulture);
+                    return TypeOf(storeType) == NpgsqlDbType.TimestampTz ? (text + "+00", "timestamp with time zone") : (text, "timestamp without time zone");
+                }
 
             case ValueKind.DateOnly:
-            {
-                var d = value.DateOnly;
-                return d == DateOnly.MinValue || d == DateOnly.MaxValue ? (d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), "date") : null;
-            }
+                {
+                    var d = value.DateOnly;
+                    return d == DateOnly.MinValue || d == DateOnly.MaxValue ? (d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), "date") : null;
+                }
 
             default:
                 return null;

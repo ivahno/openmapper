@@ -383,7 +383,8 @@ EOF
 # dependency on OpenAutoMapper.OData), with the mapper and the SQL Server provider in the same compilation: each of the
 # three generators an analyzer exactly once, generated code warning-free at each framework's default C# version. It runs
 # the generated code without a database: the [ODataEntity] member table through ODataQuery.Parse, and the SqlSource<T>
-# the SQL Server generator writes for a base query. Hosting (MapODataService, MapEntitySet) isn't exercised here yet.
+# the SQL Server generator writes for a base query. It maps a service (MapODataService, MapEntitySet) without a server:
+# it builds the endpoints, which checks that every navigation leads to a mapped entity set, and serves $metadata.
 # With "odata-only", the consumer references the hosting package alone (the too-old SDK check below).
 write_odata_consumer() {
   local dir="$1" tfms="$2" mode="${3:-full}"
@@ -439,9 +440,16 @@ using OpenAutoMapper.Sql;
 [assembly: SqlColumn("dbo", "odata_item", "price", "decimal(10,2)")]
 [assembly: SqlColumn("dbo", "odata_item", "kind", "int")]
 [assembly: SqlColumn("dbo", "odata_item", "added_at", "datetimeoffset(7)", IsNullable = true)]
+[assembly: SqlColumn("dbo", "odata_item", "category_id", "int")]
+
+[assembly: SqlTable("dbo", "odata_category")]
+[assembly: SqlColumn("dbo", "odata_category", "id", "int", IsKey = true)]
+[assembly: SqlColumn("dbo", "odata_category", "name", "nvarchar(50)")]
 EOF
   cat > "$dir/Program.cs" <<'EOF'
 using System.ComponentModel.DataAnnotations;
+using System.Text;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.Data.SqlClient;
 using OpenAutoMapper;
 using OpenAutoMapper.OData;
@@ -464,6 +472,15 @@ public sealed partial record ItemDto
     public decimal Price { get; init; }
     public ItemKind Kind { get; init; }
     public DateTimeOffset? AddedAt { get; init; }
+    public int CategoryId { get; init; }
+    public CategoryDto? Category { get; init; }   // a navigation: joins on CategoryId, by convention
+}
+
+[ODataEntity]
+public sealed partial record CategoryDto
+{
+    public int Id { get; init; }
+    public string Name { get; init; } = "";
 }
 
 public sealed class ItemSummary
@@ -480,8 +497,11 @@ public sealed class SmokeProfile : Profile
 
 public static partial class ItemData
 {
-    [Sql("SELECT i.id, i.sku, i.price, i.kind, i.added_at FROM dbo.odata_item i WHERE i.price >= @minPrice")]
+    [Sql("SELECT i.id, i.sku, i.price, i.kind, i.added_at, i.category_id FROM dbo.odata_item i WHERE i.price >= @minPrice")]
     public static partial SqlSource<ItemDto> Items(SqlServerSession session, decimal minPrice);
+
+    [Sql("SELECT c.id, c.name FROM dbo.odata_category c")]
+    public static partial SqlSource<CategoryDto> Categories(SqlServerSession session);
 }
 
 public static class Program
@@ -501,7 +521,25 @@ public static class Program
         }
     }
 
-    public static int Main()
+    // Hosting without a server: the service's endpoints, built as the first request would build them, and $metadata.
+    private static async Task<(int Endpoints, string Csdl)> HostAsync()
+    {
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.Services.AddScoped(_ => new SqlServerSession(new SqlConnection()));
+        await using var app = builder.Build();
+        var odata = app.MapODataService<SqlServerSession>("/odata");
+        odata.MapEntitySet("Items", (session, user) => ItemData.Items(session, 5m));
+        odata.MapEntitySet("Categories", (session, _) => ItemData.Categories(session));
+        var endpoints = ((IEndpointRouteBuilder)app).DataSources.SelectMany(d => d.Endpoints).OfType<RouteEndpoint>().ToList();
+        var metadata = endpoints.Single(e => e.RoutePattern.RawText?.EndsWith("$metadata", StringComparison.Ordinal) == true);
+        var ctx = new DefaultHttpContext { RequestServices = app.Services };
+        using var body = new MemoryStream();
+        ctx.Response.Body = body;
+        await metadata.RequestDelegate!(ctx);
+        return (endpoints.Count, Encoding.UTF8.GetString(body.ToArray()));
+    }
+
+    public static async Task<int> Main()
     {
         // The OData generator's member table: a valid query parses, and mistakes are 400s.
         ODataQuery.Parse<ItemDto>("$filter=Price gt 5 and Kind eq 'Tool' and AddedAt ne null&$orderby=Price desc&$top=10&$select=Sku,Price&$count=true");
@@ -516,15 +554,20 @@ public static class Program
         var mapper = new MapperConfiguration(cfg => cfg.AddProfile<SmokeProfile>()).CreateMapper();
         var summary = mapper.Map<ItemSummary>(new ItemDto { Sku = "S-1", Price = 2.5m });
 
-        if (MemberCount<ItemDto>() != 5 || unknown != "400 UnknownProperty" || limit != "400 LimitExceeded"
-            || columns != "Id=id,Sku=sku,Price=price,Kind=kind,AddedAt=added_at" || source.Parameters.Length != 1
-            || summary.Sku != "S-1" || summary.Price != 2.5m)
+        // The hosting package: two entity sets (3 endpoints each) and the service's 2; the navigation's constraint in CSDL.
+        var (endpoints, csdl) = await HostAsync();
+        var constraint = csdl.Contains("<ReferentialConstraint Property=\"CategoryId\" ReferencedProperty=\"Id\"/>", StringComparison.Ordinal)
+            && csdl.Contains("<NavigationPropertyBinding Path=\"Category\" Target=\"Categories\"/>", StringComparison.Ordinal);
+
+        if (MemberCount<ItemDto>() != 6 || unknown != "400 UnknownProperty" || limit != "400 LimitExceeded"
+            || columns != "Id=id,Sku=sku,Price=price,Kind=kind,AddedAt=added_at,CategoryId=category_id" || source.Parameters.Length != 1
+            || summary.Sku != "S-1" || summary.Price != 2.5m || endpoints != 8 || !constraint)
         {
-            Console.Error.WriteLine($"FAIL: {MemberCount<ItemDto>()} members, '{unknown}', '{limit}', columns '{columns}', {source.Parameters.Length} parameter(s), mapped {summary.Sku} {summary.Price}");
+            Console.Error.WriteLine($"FAIL: {MemberCount<ItemDto>()} members, '{unknown}', '{limit}', columns '{columns}', {source.Parameters.Length} parameter(s), mapped {summary.Sku} {summary.Price}, {endpoints} endpoints, CSDL:\n{csdl}");
             return 1;
         }
 
-        Console.WriteLine($"ODATA SMOKE OK (built, {AppContext.TargetFrameworkName}): OData, SQL Server and mapper generators ran");
+        Console.WriteLine($"ODATA SMOKE OK (built, {AppContext.TargetFrameworkName}): OData, SQL Server and mapper generators ran; MapODataService served $metadata");
         return 0;
     }
 }

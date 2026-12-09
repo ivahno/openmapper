@@ -1,5 +1,5 @@
 """Runs the corpus against a running native binary and asserts status codes and key results.
-Usage: python3 -B harness/run_corpus.py --provider postgres|sqlserver [--base URL] [--stage N] [--token JWT] [--only NAME]"""
+Usage: python3 -B eng/odata-harness/run_corpus.py --provider postgres|sqlserver [--base URL] [--stage N] [--token JWT] [--only NAME]"""
 import argparse
 import http.client
 import json

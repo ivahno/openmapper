@@ -13,12 +13,12 @@ namespace Shop
             new global::OpenAutoMapper.Sql.Composition.SqlTemplate(new string[] { @"SELECT i.ItemId, i.Sku, i.Name, i.Grade
 FROM dbo.Item AS i
 WHERE i.WarehouseCode = ", @" AND (i.Grade >= ", @" OR i.Sku = ", @") AND i.ItemId IN (SELECT Value FROM ", @")" }, new int[] { 0, 1, 0, 2 }),
-            new global::OpenAutoMapper.Sql.Composition.SqlColumn[]
+            new global::OpenAutoMapper.Sql.Composition.SqlSourceColumn[]
             {
-                new global::OpenAutoMapper.Sql.Composition.SqlColumn(@"ItemId", @"ItemId", @"int", false),
-                new global::OpenAutoMapper.Sql.Composition.SqlColumn(@"Sku", @"Sku", @"varchar(20)", false),
-                new global::OpenAutoMapper.Sql.Composition.SqlColumn(@"Name", @"Name", @"nvarchar(200)", true),
-                new global::OpenAutoMapper.Sql.Composition.SqlColumn(@"Grade", @"Grade", @"tinyint", false),
+                new global::OpenAutoMapper.Sql.Composition.SqlSourceColumn(@"ItemId", @"ItemId", @"int", false),
+                new global::OpenAutoMapper.Sql.Composition.SqlSourceColumn(@"Sku", @"Sku", @"varchar(20)", false),
+                new global::OpenAutoMapper.Sql.Composition.SqlSourceColumn(@"Name", @"Name", @"nvarchar(200)", true),
+                new global::OpenAutoMapper.Sql.Composition.SqlSourceColumn(@"Grade", @"Grade", @"tinyint", false),
             },
             3);
 

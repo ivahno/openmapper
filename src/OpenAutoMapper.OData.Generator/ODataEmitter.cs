@@ -8,8 +8,8 @@ namespace OpenAutoMapper.OData.Generator;
 
 /// <summary>
 /// Writes the IODataEntity&lt;T&gt; implementation of one view model: the member table, the CSDL fragments, the select-mask
-/// JSON writer (straight-line typed getters) and the reader. Generated names start with "__" to stay clear of the
-/// view model's own members.
+/// JSON writer (straight-line typed getters) and the reader. The interface is implemented explicitly, so the view model
+/// gains no public member; generated names start with "__" to stay clear of its own members.
 /// </summary>
 internal static class ODataEmitter
 {
@@ -35,8 +35,8 @@ internal static class ODataEmitter
             w.Open(container);
         }
 
-        w.Open(e.Declaration + " : " + OData + "IODataEntity<" + e.TypeName + ">");
-        var hide = e.HidesBase ? "new " : "";
+        var entity = OData + "IODataEntity<" + e.TypeName + ">";
+        w.Open(e.Declaration + " : " + entity);
 
         for (var i = 0; i < e.Enums.Count; i++)
         {
@@ -44,6 +44,7 @@ internal static class ODataEmitter
             w.Line("private static readonly " + OData + "ODataEnumType __odata_enum" + i + " = new(" + Literal(en.EdmNamespace) + ", " + Literal(en.Name) + ",");
             w.Line("    new string[] { " + string.Join(", ", en.Names.Select(Literal)) + " },");
             w.Line("    new long[] { " + string.Join(", ", en.Values.Select(v => v.ToString(CultureInfo.InvariantCulture))) + " },");
+            w.Line("    " + Bool(en.IsFlags) + ",");
             w.Raw(EnumCsdl(en), ");");
             w.Line();
         }
@@ -67,19 +68,20 @@ internal static class ODataEmitter
         var navigations = e.Navigations.Count == 0
             ? "global::System.Array.Empty<" + OData + "ODataNavigation>()"
             : "new " + OData + "ODataNavigation[]\n    {\n" + string.Join("\n", e.Navigations.Select(n =>
-                "        new(" + Literal(n.Name) + ", " + Literal(n.ClrName) + ", " + Bool(n.IsCollection) + ", static () => " + n.TargetTypeName + ".EntityType" + SelfReference(n) + "),")) + "\n    }";
+                "        new(" + Literal(n.Name) + ", " + Literal(n.ClrName) + ", " + Bool(n.IsCollection) + ", " + Literal(n.ForeignKey)
+                + ", static () => " + OData + "ODataEntityType.Of<" + n.TargetTypeName + ">()),")) + "\n    }";
         var enums = e.Enums.Count == 0
             ? "global::System.Array.Empty<" + OData + "ODataEnumType>()"
             : "new " + OData + "ODataEnumType[] { " + string.Join(", ", Enumerable.Range(0, e.Enums.Count).Select(i => "__odata_enum" + i)) + " }";
-        // A navigation to the type itself reads EntityType inside its own initializer, which nullable analysis sees as unset.
-        string SelfReference(NavigationModel n) => n.TargetTypeName == e.TypeName ? "!" : "";
-        w.Line("/// <summary>The member table, key, navigations and CSDL of " + e.Name + " (ADR 0004 D2).</summary>");
-        w.Line("public static " + hide + OData + "ODataEntityType EntityType { get; } = new(");
+        w.Line("private static readonly " + OData + "ODataEntityType __odata_type = new(");
         w.Line("    " + Literal(e.EdmNamespace) + ", " + Literal(e.Name) + ", __odata_members,");
         w.Line("    new int[] { " + string.Join(", ", e.Key) + " },");
         w.Line("    " + navigations + ",");
         w.Line("    " + enums + ",");
         w.Line("    __odata_csdl);");
+        w.Line();
+        w.Line("/// <summary>The member table, key, navigations and CSDL of " + e.Name + " (ADR 0004 D2).</summary>");
+        w.Line("static " + OData + "ODataEntityType " + entity + ".EntityType => __odata_type;");
         w.Line();
 
         foreach (var m in e.Members)
@@ -88,9 +90,9 @@ internal static class ODataEmitter
         }
 
         w.Line();
-        WriteSelected(w, e, hide);
+        WriteSelected(w, e, entity);
         w.Line();
-        Read(w, e, hide);
+        Read(w, e, entity);
 
         w.Close();
         foreach (var unused in e.Containers)
@@ -101,17 +103,17 @@ internal static class ODataEmitter
         return w.ToString();
     }
 
-    private static void WriteSelected(Writer w, EntityModel e, string hide)
+    private static void WriteSelected(Writer w, EntityModel e, string entity)
     {
         w.Line("/// <summary>Writes the members whose ordinal is not -1, in declaration order.</summary>");
-        w.Open("public static " + hide + "void WriteSelected(global::System.Text.Json.Utf8JsonWriter w, global::System.Data.Common.DbDataReader r, global::System.ReadOnlySpan<int> o)");
+        w.Open("static void " + entity + ".WriteSelected(global::System.Text.Json.Utf8JsonWriter w, global::System.Data.Common.DbDataReader r, global::System.ReadOnlySpan<int> o)");
         w.Line("int i;");
         for (var k = 0; k < e.Members.Count; k++)
         {
             var m = e.Members[k];
             var name = "__" + m.ClrName;
             var write = m.Enum >= 0
-                ? Support + ".WriteEnum(w, " + name + ", r, i, __odata_enum" + m.Enum + ", " + Bool(e.Enums[m.Enum].IsFlags) + ")"
+                ? Support + ".WriteEnum(w, " + name + ", r, i, __odata_enum" + m.Enum + ")"
                 : m.Kind switch
                 {
                     "Boolean" => "w.WriteBoolean(" + name + ", r.GetBoolean(i))",
@@ -130,7 +132,7 @@ internal static class ODataEmitter
         w.Close();
     }
 
-    private static void Read(Writer w, EntityModel e, string hide)
+    private static void Read(Writer w, EntityModel e, string entity)
     {
         var reader = e.Reader;
         var fallback = reader.UseDefaults ? null : "default!";
@@ -145,7 +147,7 @@ internal static class ODataEmitter
         string Value(int k)
         {
             var m = e.Members[k];
-            var read = m.Enum >= 0 ? "(" + m.TypeName + ")" + Support + ".ReadEnum(r, i, __odata_enum" + m.Enum + ")" : Get(m.Kind);
+            var read = m.Enum >= 0 ? "(" + m.TypeName + ")" + Support + ".ReadEnum(r, i)" : Get(m.Kind);
             if (m.Nullable)
             {
                 read = "(r.IsDBNull(i) ? null : " + read + ")";
@@ -160,7 +162,7 @@ internal static class ODataEmitter
             .ToList();
 
         w.Line("/// <summary>Creates the view model from the current row; members at ordinal -1 keep their defaults, navigations stay as initialized.</summary>");
-        w.Open("public static " + hide + e.TypeName + " Read(global::System.Data.Common.DbDataReader r, global::System.ReadOnlySpan<int> o)");
+        w.Open("static " + e.TypeName + " " + entity + ".Read(global::System.Data.Common.DbDataReader r, global::System.ReadOnlySpan<int> o)");
         if (reader.Arguments.Any(k => k >= 0) || e.Members.Any(m => m.InInitializer))
         {
             w.Line("int i;");
@@ -236,8 +238,16 @@ internal static class ODataEmitter
         foreach (var n in e.Navigations)
         {
             sb.Append("  <NavigationProperty Name=\"").Append(Xml(n.Name)).Append("\" Type=\"")
-                .Append(n.IsCollection ? "Collection(" + Xml(n.TargetEdmName) + ")\"" : Xml(n.TargetEdmName) + "\" Nullable=\"" + Bool(n.Nullable) + "\"")
-                .Append("/>\n");
+                .Append(n.IsCollection ? "Collection(" + Xml(n.TargetEdmName) + ")\"" : Xml(n.TargetEdmName) + "\" Nullable=\"" + Bool(n.Nullable) + "\"");
+            if (n.Property is null)
+            {
+                sb.Append("/>\n");
+                continue;
+            }
+
+            // A single-valued navigation's foreign key is on this type (the dependent): CSDL 4.01 §8.5.
+            sb.Append(">\n    <ReferentialConstraint Property=\"").Append(Xml(n.Property)).Append("\" ReferencedProperty=\"").Append(Xml(n.ReferencedProperty!)).Append("\"/>\n")
+                .Append("  </NavigationProperty>\n");
         }
 
         return sb.Append("</EntityType>").ToString();

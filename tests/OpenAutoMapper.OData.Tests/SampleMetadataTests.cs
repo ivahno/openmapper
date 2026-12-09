@@ -9,6 +9,7 @@ using Microsoft.OData.Edm.Csdl;
 using Microsoft.OData.Edm.Validation;
 using OpenAutoMapper.OData.Json;
 using OpenAutoMapper.Samples.OData;
+using OpenAutoMapper.Sql;
 using OpenAutoMapper.Sql.Composition;
 using OpenAutoMapper.Sql.Postgres;
 using Xunit;
@@ -47,7 +48,11 @@ public sealed class SampleMetadataTests
 
         order.Key().Select(k => k.Name).Should().Equal("Id");
         ((IEdmNavigationProperty)order.FindProperty("Lines")).Type.IsCollection().Should().BeTrue();
-        ((IEdmNavigationProperty)order.FindProperty("Customer")).Type.IsNullable.Should().BeTrue();
+        var customer = (IEdmNavigationProperty)order.FindProperty("Customer");
+        customer.Type.IsNullable.Should().BeFalse("its foreign key CustomerId is an int");
+        (customer.DependentProperties().Single().Name, customer.PrincipalProperties().Single().Name).Should().Be(("CustomerId", "Id"));
+        var line = (IEdmEntityType)model.FindDeclaredType(ns + ".OrderLineDto");
+        ((IEdmNavigationProperty)line.FindProperty("ProductDetails")).DependentProperties().Single().Name.Should().Be("ProductId", "[ForeignKey] names it");
         order.FindProperty("Total").Type.AsDecimal().Scale.Should().BeNull("Scale=\"variable\"");
         order.FindProperty("Channel").Type.FullName().Should().Be("Edm.Byte");
         order.FindProperty("DueDate").Type.FullName().Should().Be("Edm.Date");
@@ -87,18 +92,18 @@ public sealed class SampleMetadataTests
             "\n      <EntityType Name=\"T\">\n        <Key><PropertyRef Name=\"Id\"/></Key>\n      </EntityType>\n      <EntityContainer Name=\"Container\">\n");
     }
 
-    /// <summary>The sample's entity sets (Endpoints/ODataEndpoints.cs); no request reaches a handler here.</summary>
+    /// <summary>The sample's entity sets (Endpoints/ODataService.Postgres.cs); no request reaches a base query here.</summary>
     private static async Task<string> MetadataAsync()
     {
         var builder = WebApplication.CreateSlimBuilder();
         builder.WebHost.UseTestServer();
         builder.Logging.ClearProviders();
         await using var app = builder.Build();
-        var odata = app.MapODataService("/odata");
-        odata.MapEntitySet<OrderDto, PostgresSession>("Orders", NotCalled<OrderDto>);
-        odata.MapEntitySet<OrderLineDto, PostgresSession>("OrderLines", NotCalled<OrderLineDto>);
-        odata.MapEntitySet<CustomerDto, PostgresSession>("Customers", NotCalled<CustomerDto>);
-        odata.MapEntitySet<ProductDto, PostgresSession>("Products", NotCalled<ProductDto>);
+        var odata = app.MapODataService<PostgresSession>("/odata");
+        odata.MapEntitySet("Orders", NotCalled<OrderDto>);
+        odata.MapEntitySet("OrderLines", NotCalled<OrderLineDto>);
+        odata.MapEntitySet("Customers", NotCalled<CustomerDto>);
+        odata.MapEntitySet("Products", NotCalled<ProductDto>);
         await app.StartAsync();
         using var client = app.GetTestClient();
         using var response = await client.GetAsync(new Uri("/odata/$metadata", UriKind.Relative));
@@ -109,7 +114,7 @@ public sealed class SampleMetadataTests
         return csdl;
     }
 
-    private static ODataSqlQuery<T> NotCalled<T>(ODataQuery<T> query, PostgresSession session, System.Security.Claims.ClaimsPrincipal user)
+    private static SqlSource<T> NotCalled<T>(PostgresSession session, System.Security.Claims.ClaimsPrincipal user)
         where T : IODataEntity<T> =>
         throw new InvalidOperationException("$metadata runs no query.");
 

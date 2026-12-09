@@ -44,6 +44,7 @@ public sealed class ODataGenerator : IIncrementalGenerator
         "OMODATA005" => ODataDiagnostics.DuplicateName,
         "OMODATA006" => ODataDiagnostics.StaticOrAbstract,
         "OMODATA007" => ODataDiagnostics.NoConstructor,
-        _ => ODataDiagnostics.InvalidName,
+        "OMODATA008" => ODataDiagnostics.InvalidName,
+        _ => ODataDiagnostics.NoForeignKey,
     };
 }

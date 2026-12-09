@@ -19,7 +19,7 @@ public sealed class CsdlTests
 {
     private static readonly ODataEntityType[] _entities =
     [
-        OrderDto.EntityType, OrderLineDto.EntityType, ProductDto.EntityType, Kinds.AllKinds.EntityType, Supplier.EntityType,
+        ODataEntityType.Of<OrderDto>(), ODataEntityType.Of<OrderLineDto>(), ODataEntityType.Of<ProductDto>(), ODataEntityType.Of<Kinds.AllKinds>(), ODataEntityType.Of<Supplier>(),
     ];
 
     [Fact]
@@ -46,7 +46,9 @@ public sealed class CsdlTests
         var item = (IEdmNavigationProperty)line.FindProperty("Item");
         item.ToEntityType().Should().BeSameAs(model.FindDeclaredType("Shop.Catalog.ProductDto"));
         item.Type.IsNullable.Should().BeFalse();
-        ((IEdmNavigationProperty)line.FindProperty("Order")).Type.IsNullable.Should().BeTrue();
+        item.DependentProperties().Select(p => p.Name).Should().Equal("ProductId");
+        item.PrincipalProperties().Select(p => p.Name).Should().Equal("Id");
+        ((IEdmNavigationProperty)line.FindProperty("Order")).Type.IsNullable.Should().BeFalse("its foreign key OrderId is an int");
 
         var flags = (IEdmEnumType)model.FindDeclaredType("Shop.ViewModels.LineOptions");
         flags.IsFlags.Should().BeTrue();

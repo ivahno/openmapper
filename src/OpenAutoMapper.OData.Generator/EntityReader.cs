@@ -15,6 +15,7 @@ internal static class EntityReader
     public const string EntityAttribute = "OpenAutoMapper.OData.ODataEntityAttribute";
     private const string IgnoreAttribute = "OpenAutoMapper.OData.ODataIgnoreAttribute";
     private const string KeyAttribute = "System.ComponentModel.DataAnnotations.KeyAttribute";
+    private const string ForeignKeyAttribute = "System.ComponentModel.DataAnnotations.Schema.ForeignKeyAttribute";
     private const string JsonIgnoreAttribute = "System.Text.Json.Serialization.JsonIgnoreAttribute";
     private const string JsonPropertyNameAttribute = "System.Text.Json.Serialization.JsonPropertyNameAttribute";
     private const string SetsRequiredMembersAttribute = "System.Diagnostics.CodeAnalysis.SetsRequiredMembersAttribute";
@@ -65,7 +66,7 @@ internal static class EntityReader
         var properties = PublicProperties(type);
         var members = new List<MemberModel>();
         var memberSymbols = new List<IPropertySymbol>();
-        var navigations = new List<NavigationModel>();
+        var navigations = new List<(IPropertySymbol Property, string Name, INamedTypeSymbol Target, bool IsCollection)>();
         var enums = new List<(string TypeName, EnumModel Model)>();
         var keyed = new List<int>();
         foreach (var property in properties)
@@ -85,8 +86,7 @@ internal static class EntityReader
             var nullable = property.NullableAnnotation != NullableAnnotation.NotAnnotated;
             if (Navigation(property.Type) is { } navigation)
             {
-                var (target, isCollection) = navigation;
-                navigations.Add(new NavigationModel(property.Name, name, target.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat), EdmNamespace(target) + "." + target.Name, isCollection, nullable));
+                navigations.Add((property, name, navigation.Target, navigation.IsCollection));
                 continue;
             }
 
@@ -131,7 +131,7 @@ internal static class EntityReader
         }
 
         var names = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (var (clrName, name) in members.Select(m => (m.ClrName, m.Name)).Concat(navigations.Select(n => (n.ClrName, n.Name))))
+        foreach (var (clrName, name) in members.Select(m => (m.ClrName, m.Name)).Concat(navigations.Select(n => (n.Property.Name, n.Name))))
         {
             if (names.TryGetValue(name, out var other))
             {
@@ -148,6 +148,25 @@ internal static class EntityReader
         if (key.Count == 0 || key.Any(k => members[k].Nullable))
         {
             errors.Add(DiagnosticInfo.Create(ODataDiagnostics.NoKey, typeLocation, display));
+        }
+
+        var navigationModels = new List<NavigationModel>();
+        if (key.Count > 0 && !key.Any(k => members[k].Nullable))
+        {
+            var self = new KeyedMembers(memberSymbols.Select((p, i) => Scalar(p, members[i].Name)).ToList(), key);
+            foreach (var n in navigations)
+            {
+                var location = n.Property.Locations.FirstOrDefault(l => l.IsInSource) ?? typeLocation;
+                if (ForeignKey(type, self, n.Property, n.Target, n.IsCollection, out var foreignKey, out var constraint) is { } problem)
+                {
+                    errors.Add(DiagnosticInfo.Create(ODataDiagnostics.NoForeignKey, location, display, n.Property.Name, problem));
+                    continue;
+                }
+
+                navigationModels.Add(new NavigationModel(
+                    n.Property.Name, n.Name, n.Target.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat), EdmNamespace(n.Target) + "." + n.Target.Name,
+                    n.IsCollection, constraint?.Nullable ?? true, foreignKey, constraint?.Property, constraint?.Referenced));
+            }
         }
 
         var reader = Reader(context.SemanticModel.Compilation, type, properties, memberSymbols, members);
@@ -169,12 +188,6 @@ internal static class EntityReader
             containers.Insert(0, Declaration(t));
         }
 
-        var hidesBase = false;
-        for (var t = type.BaseType; t is not null; t = t.BaseType)
-        {
-            hidesBase |= Has(t, EntityAttribute);
-        }
-
         var entity = new EntityModel(
             ns,
             EdmNamespace(type),
@@ -183,14 +196,112 @@ internal static class EntityReader
             Declaration(type),
             EquatableArray<string>.From(containers),
             display.Replace("@", "") + ".OData.g.cs",
-            hidesBase,
             EquatableArray<MemberModel>.From(members),
-            EquatableArray<NavigationModel>.From(navigations),
+            EquatableArray<NavigationModel>.From(navigationModels),
             EquatableArray<EnumModel>.From(enums.Select(e => e.Model)),
             EquatableArray<int>.From(key),
             reader!);
         return new EntityResult(entity, EquatableArray<DiagnosticInfo>.Empty);
     }
+
+    /// <summary>
+    /// The foreign key of a navigation (ADR 0004 D8), or why there is none. A single-valued navigation <c>X</c> joins its
+    /// target's key with a member of this type: the one <c>[ForeignKey]</c> names, else <c>XId</c>. A collection joins
+    /// this type's key with a member of the target: the one <c>[ForeignKey]</c> names, else this type's name without a
+    /// Dto, ViewModel or Model suffix, plus Id (<c>OrderDto.Lines</c>: <c>OrderLineDto.OrderId</c>). The key and the
+    /// foreign key are both integers, both strings or both Guids, and the key has one member.
+    /// </summary>
+    private static string? ForeignKey(INamedTypeSymbol type, KeyedMembers self, IPropertySymbol navigation, INamedTypeSymbol target, bool isCollection,
+        out string foreignKey, out (string Property, string Referenced, bool Nullable)? constraint)
+    {
+        constraint = null;
+        var named = navigation.GetAttributes().FirstOrDefault(a => Is(a, ForeignKeyAttribute))?.ConstructorArguments.FirstOrDefault().Value as string;
+        var other = Keyed(target);
+        var (holder, holderName, principal, principalName) = isCollection ? (other, target.Name, self, type.Name) : (self, type.Name, other, target.Name);
+        foreignKey = named ?? (isCollection ? WithoutSuffix(type.Name) : navigation.Name) + "Id";
+        if (principal.Key.Count != 1)
+        {
+            // No key at all is the principal's own error (OMODATA003); several are this navigation's.
+            return principal.Key.Count == 0 ? null : $"'{principalName}' has a composite key, and a navigation joins on a key of one member";
+        }
+
+        var fk = foreignKey;
+        var member = holder.Members.FirstOrDefault(m => m.ClrName == fk);
+        if (member is null)
+        {
+            return $"'{holderName}' has no OData member '{foreignKey}' to hold the key of '{principalName}'";
+        }
+
+        var key = principal.Members[principal.Key[0]];
+        if (member.KeyKind is null || member.KeyKind != key.KeyKind)
+        {
+            return $"'{holderName}.{member.ClrName}' is {member.TypeName} and the key '{principalName}.{key.ClrName}' is {key.TypeName}; both must be integers, both strings or both Guids";
+        }
+
+        if (!isCollection)
+        {
+            constraint = (member.Name, key.Name, member.Nullable);
+        }
+
+        return null;
+    }
+
+    private static string WithoutSuffix(string name)
+    {
+        foreach (var suffix in new[] { "ViewModel", "Model", "Dto" })
+        {
+            if (name.Length > suffix.Length && name.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
+            {
+                return name.Substring(0, name.Length - suffix.Length);
+            }
+        }
+
+        return name;
+    }
+
+    /// <summary>The scalar members of a navigation's target and its key, by the rules <see cref="Read"/> applies.</summary>
+    private static KeyedMembers Keyed(INamedTypeSymbol type)
+    {
+        var scalars = new List<ScalarInfo>();
+        var keyed = new List<int>();
+        foreach (var property in PublicProperties(type))
+        {
+            if (Has(property, IgnoreAttribute) || IsJsonIgnored(property) || Navigation(property.Type) is not null)
+            {
+                continue;
+            }
+
+            var name = property.GetAttributes().FirstOrDefault(a => Is(a, JsonPropertyNameAttribute))?.ConstructorArguments.FirstOrDefault().Value as string ?? property.Name;
+            if (Has(property, KeyAttribute))
+            {
+                keyed.Add(scalars.Count);
+            }
+
+            scalars.Add(Scalar(property, name));
+        }
+
+        var key = keyed.Count > 0 ? keyed : scalars.FindIndex(m => m.ClrName == "Id") is var id and >= 0 ? new List<int> { id } : new List<int>();
+        return new KeyedMembers(scalars, key);
+    }
+
+    /// <summary>A member as a key or foreign key: integers of any width match each other, strings and Guids themselves.</summary>
+    private static ScalarInfo Scalar(IPropertySymbol property, string name)
+    {
+        var type = property.Type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullableType ? nullableType.TypeArguments[0] : property.Type;
+        var keyKind = type.TypeKind == TypeKind.Enum ? null : Kind(type) switch
+        {
+            "Byte" or "Int16" or "Int32" or "Int64" => "integer",
+            "String" => "string",
+            "Guid" => "Guid",
+            _ => null,
+        };
+        var nullable = !SymbolEqualityComparer.Default.Equals(type, property.Type) || (!type.IsValueType && property.NullableAnnotation != NullableAnnotation.NotAnnotated);
+        return new ScalarInfo(property.Name, name, keyKind, property.Type.ToDisplayString(), nullable);
+    }
+
+    private sealed record ScalarInfo(string ClrName, string Name, string? KeyKind, string TypeName, bool Nullable);
+
+    private sealed record KeyedMembers(List<ScalarInfo> Members, List<int> Key);
 
     /// <summary>Public instance properties with a public getter, base types first, each in declaration order.</summary>
     private static List<IPropertySymbol> PublicProperties(INamedTypeSymbol type)

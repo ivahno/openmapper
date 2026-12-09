@@ -105,7 +105,7 @@ public sealed class SourceTests(PostgresFixture fixture)
         source.Parameters.Select(p => p.Name).Should().Equal("minPrice", "grade", "skus");
         source.Description.Columns.Select(c => c.Member).Should().Equal("ItemId", "Sku", "Name", "Price", "Tags", "Grade");
         source.Description.FindColumn("Notes").Should().BeNull("a navigation binds to no column");
-        source.Description.FindColumn("Name").Should().Be(new SqlColumn("Name", "name", "text", true));
+        source.Description.FindColumn("Name").Should().Be(new SqlSourceColumn("Name", "name", "text", true));
 
         var rows = await RunAsync(session, source);
 

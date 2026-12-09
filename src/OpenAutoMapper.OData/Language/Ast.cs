@@ -92,7 +92,7 @@ internal readonly record struct ExprType(bool IsPredicate, ValueKind Kind, OData
 
     public bool IsNumeric => IsValue && Enum is null && Kinds.IsNumeric(Kind);
 
-    public bool IsIntegral => IsValue && Enum is null && Kinds.IsIntegral(Kind);
+    public bool IsIntegral => IsValue && Enum is null && ValueKinds.IsIntegral(Kind);
 
     public bool IsString => IsValue && Enum is null && Kind == ValueKind.String;
 
@@ -101,9 +101,7 @@ internal readonly record struct ExprType(bool IsPredicate, ValueKind Kind, OData
 
 internal static class Kinds
 {
-    public static bool IsIntegral(ValueKind kind) => kind is ValueKind.Byte or ValueKind.Int16 or ValueKind.Int32 or ValueKind.Int64;
-
-    public static bool IsNumeric(ValueKind kind) => IsIntegral(kind) || kind is ValueKind.Single or ValueKind.Double or ValueKind.Decimal;
+    public static bool IsNumeric(ValueKind kind) => ValueKinds.IsIntegral(kind) || kind is ValueKind.Single or ValueKind.Double or ValueKind.Decimal;
 
     /// <summary>The kind both numeric operands are promoted to (OData: integers widen; any decimal makes decimal; any
     /// floating point makes double, or single when both are single).</summary>
@@ -269,6 +267,20 @@ internal sealed class AnyAllExpr(bool isAll, Scope outer, ODataNavigation naviga
     public override ExprType Type => ExprType.Predicate;
 }
 
+/// <summary>The null predicate: neither true nor false (so <c>not</c> of it is null too).</summary>
+internal sealed class NullBoolLiteral : Expr
+{
+    public override ExprType Type => ExprType.Predicate;
+}
+
+/// <summary>A Boolean value used as a condition: null when the value is null.</summary>
+internal sealed class IsTrueExpr(Expr value) : Expr
+{
+    public Expr Value { get; } = value;
+
+    public override ExprType Type => ExprType.Predicate;
+}
+
 internal readonly record struct OrderKey(ODataMember Member, bool Descending);
 
 internal sealed record AggregateSpec(AggregateKind Kind, ODataMember? Source, ODataMember Output);
@@ -276,12 +288,9 @@ internal sealed record AggregateSpec(AggregateKind Kind, ODataMember? Source, OD
 /// <summary>$apply: filter(...) transformations, then groupby((…),aggregate(…)) or aggregate(…).</summary>
 internal sealed record ApplySpec(Expr? PreFilter, ODataMember[] GroupBy, AggregateSpec[] Aggregates, Scope Output);
 
-internal sealed class ExpandSpec
+/// <summary>The options a request and each of its <c>$expand</c> items take: <c>$select $filter $orderby $top $skip $count $expand</c>.</summary>
+internal class QueryOptions
 {
-    public required ODataNavigation Navigation { get; init; }
-
-    public required Scope Scope { get; init; }
-
     public required ODataMember[] Select { get; init; }
 
     public bool SelectExplicit { get; init; }
@@ -290,13 +299,24 @@ internal sealed class ExpandSpec
 
     public required OrderKey[] OrderBy { get; init; }
 
-    public int Top { get; init; }
+    /// <summary>Null when not given; always set on an expansion (<see cref="ODataLimits.MaxTop"/> by default).</summary>
+    public int? Top { get; init; }
 
     public int Skip { get; init; }
 
     public bool Count { get; init; }
 
     public required ExpandSpec[] Expand { get; init; }
+}
+
+internal sealed class ExpandSpec : QueryOptions
+{
+    public required ODataNavigation Navigation { get; init; }
+
+    public required Scope Scope { get; init; }
+
+    /// <summary>The nested page's size.</summary>
+    public int Take => Top.GetValueOrDefault();
 }
 
 internal enum ODataRequestKind
@@ -307,7 +327,7 @@ internal enum ODataRequestKind
 }
 
 /// <summary>The query plan of one request.</summary>
-internal sealed class ODataQueryPlan
+internal sealed class ODataQueryPlan : QueryOptions
 {
     public required ODataEntityType EntityType { get; init; }
 
@@ -319,22 +339,6 @@ internal sealed class ODataQueryPlan
 
     /// <summary>The relation $filter/$orderby/$select see: the root, or the $apply output.</summary>
     public Scope Output => Apply?.Output ?? Root;
-
-    public required ODataMember[] Select { get; init; }
-
-    public bool SelectExplicit { get; init; }
-
-    public Expr? Filter { get; init; }
-
-    public required OrderKey[] OrderBy { get; init; }
-
-    public int? Top { get; init; }
-
-    public int Skip { get; init; }
-
-    public bool Count { get; init; }
-
-    public required ExpandSpec[] Expand { get; init; }
 
     /// <summary>Key value of a lookup by key (<see cref="ODataRequestKind.Entity"/>).</summary>
     public SqlValue? Key { get; init; }

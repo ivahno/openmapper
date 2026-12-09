@@ -1,6 +1,6 @@
 """The test corpus: URLs, expected status codes and expected results.
 
-Expected results come from harness/seed_model.py (the same rows the databases hold) and OData's rules (ADR 0004 D7),
+Expected results come from eng/odata-harness/seed_model.py (the same rows the databases hold) and OData's rules (ADR 0004 D7),
 written out per case, never from the app's own output. Where the result depends on collation, the case says so
 (`ci`): SQL Server's default collation is case-insensitive, PostgreSQL's (en_US.utf8) is not.
 
@@ -904,4 +904,23 @@ CASES += [
     Case("rows-data-error", "/rows/Orders", {"$filter": "Total div (Id sub Id) gt 1"}, status=400, stage=S9),
     Case("rows-substring-beyond-int", "/rows/Orders", {"$filter": "substring(Number, Id add 3000000000) eq 'x'"}, status=400, stage=S9),
     Case("rows-limit", "/rows/Orders", {"$filter": nested_indexof(4) + " eq 0"}, status=400, stage=S9),
+]
+
+
+def orders_back_to_customer(body, ctx):
+    expect([r["Id"] for r in body["value"]] == [c["id"] for c in customers_of(ctx)], "customers")
+    for r in body["value"]:
+        first = sorted(o["id"] for o in ctx.orders() if o["customer_id"] == r["Id"])[:1]
+        expect([x["Id"] for x in r["Orders"]] == first and all(x["Customer"] == {"Id": r["Id"]} for x in r["Orders"]), f"customer {r['Id']}: {r['Orders']}")
+
+
+S10 = 10
+CASES += [
+    # Navigations read their target type's entity set on every set: Customers -> Orders -> Customer was a 501 while
+    # each set declared its own child sources.
+    Case("expand-back-to-the-parent-type", "/odata/Customers", {"$select": "Id", "$expand": "Orders($select=Id;$orderby=Id;$top=1;$expand=Customer($select=Id))"},
+         stage=S10, check=orders_back_to_customer),
+    # ODataQuery.Parse(string) reads '+' as a space, as Request.Query does.
+    Case("rows-plus-is-a-space", "/rows/Orders", raw_query="%24filter=Total+gt+1000&%24select=Id,Total", stage=S10,
+         check=lambda b, c: expect(sorted(r["Id"] for r in b) == sorted(o["id"] for o in c.orders() if o["total"] > 1000), f"{b}")),
 ]

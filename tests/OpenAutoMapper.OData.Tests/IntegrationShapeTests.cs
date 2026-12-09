@@ -2,6 +2,7 @@ using System.Data.Common;
 using System.Text.Json;
 using FluentAssertions;
 using Npgsql;
+using OpenAutoMapper.OData.Composition;
 using OpenAutoMapper.Sql;
 using OpenAutoMapper.Sql.Composition;
 using OpenAutoMapper.Sql.Postgres;
@@ -18,14 +19,14 @@ public class IntegrationShapeTests
 {
     private static SqlSource<TProduct> Repeated(ISqlDialect dialect)
     {
-        var pg = dialect.Name == "postgres";
+        var pg = dialect is PostgresDialect;
         SqlParam P(string name, long value) => pg
             ? new SqlParam(name, () => new NpgsqlParameter<long> { TypedValue = value })
             : new SqlParam(name, () => SqlServerParameters.BigInt("@" + name, value));
         var description = new SqlSourceDescription(
             "Test.Data.Repeated",
             new SqlTemplate(["SELECT p.id, p.name FROM recent p WHERE p.a = ", " OR p.b = ", " OR p.c = ", "\n-- trailing comment\n"], [0, 1, 0]),
-            [new SqlColumn("Id", "id", "", true), new SqlColumn("Name", "name", "", true)],
+            [new SqlSourceColumn("Id", "id", "", true), new SqlSourceColumn("Name", "name", "", true)],
             parameterCount: 3,
             with: new SqlTemplate(["recent AS (SELECT * FROM products WHERE since > ", ")"], [2]));
         return new SqlSource<TProduct>(new FakeSession(), dialect, description, [P("a", 1), P("b", 2), P("c", 3)]);
@@ -60,11 +61,11 @@ public class IntegrationShapeTests
     {
         var q = Composer.Query<TFresh>("$select=Id&$expand=Lines($select=Id)&$filter=Lines/any(l: l/Qty gt 1)");
         var source = new SqlSource<TFresh>(Sources.Postgres.Session, PostgresDialect.Instance,
-            new SqlSourceDescription("Test.Data.Fresh", new SqlTemplate(["SELECT f.id FROM fresh f"], []), [new SqlColumn("Id", "id", "integer", false)], 0), []);
+            new SqlSourceDescription("Test.Data.Fresh", new SqlTemplate(["SELECT f.id FROM fresh f"], []), [new SqlSourceColumn("Id", "id", "integer", false)], 0), []);
         var lines = new SqlSource<TLine>(Sources.Postgres.Session, PostgresDialect.Instance, Sources.Postgres.Lines().Description, Sources.Postgres.Lines().Parameters);
-        var (sql, _) = Composer.Sql(q.ApplyTo(source).Expand(f => f.Lines, lines, f => f.Id, l => l.OrderId));
+        var (sql, _) = Composer.Sql(q.ApplyTo(source, _ => NavigationSource.Of(lines)));
         sql.Should().Contain("EXISTS (SELECT 1 FROM (").And.Contain("ROW_NUMBER() OVER (PARTITION BY c1.\"order_id\"");
-        Json.ODataMetadata.ComposeCsdl([("Fresh", TFresh.EntityType), ("Lines", TLine.EntityType)])
+        Json.ODataMetadata.ComposeCsdl([("Fresh", TFresh.EntityType), ("Lines", ODataEntityType.Of<TLine>())])
             .Should().Contain("<NavigationPropertyBinding Path=\"Lines\" Target=\"Lines\"/>");
     }
 
@@ -105,8 +106,8 @@ public sealed class TFresh : IODataEntity<TFresh>
 
     public List<TLine> Lines { get; init; } = [];
 
-    public static ODataEntityType EntityType => new(Gen.Ns, "TFresh", [new ODataMember(0, "Id", "Id", ValueKind.Int32, false)], [0],
-        [new ODataNavigation("Lines", nameof(Lines), true, static () => new ODataEntityType(Gen.Ns, "TLine", TLine.EntityType.Members, [0], [], [], TLine.EntityType.Csdl))],
+    public static ODataEntityType EntityType => new("Test", "TFresh", [new ODataMember(0, "Id", "Id", ValueKind.Int32, false)], [0],
+        [new ODataNavigation("Lines", nameof(Lines), true, "OrderId", static () => new ODataEntityType("Test", "TLine", ODataEntityType.Of<TLine>().Members, [0], [], [], ODataEntityType.Of<TLine>().Csdl))],
         [], "<EntityType Name=\"TFresh\"/>\n");
 
     public static void WriteSelected(Utf8JsonWriter writer, DbDataReader reader, ReadOnlySpan<int> ordinals)

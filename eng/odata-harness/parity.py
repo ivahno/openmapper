@@ -1,7 +1,7 @@
 """Runs every successful corpus URL on both providers and compares the JSON.
 Raw: byte-level after removing the host:port. Normalized: numbers compared as decimals (scale ignored), date-times as
 UTC instants. Reports, per URL: identical / format-only difference / content difference (collation-dependent or not).
-Usage: python3 -B harness/parity.py [--stage N]"""
+Usage: python3 -B eng/odata-harness/parity.py [--stage N]"""
 import argparse
 import http.client
 import json

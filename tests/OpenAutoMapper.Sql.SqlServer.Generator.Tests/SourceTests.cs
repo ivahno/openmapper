@@ -86,8 +86,8 @@ public sealed class SourceTests
         var code = Run(Items).GeneratedSources.Single();
 
         code.Should().Contain("new int[] { 0, 1, 0, 2 }", "@warehouse, @grade, @warehouse, @ids");
-        code.Should().Contain("new global::OpenAutoMapper.Sql.Composition.SqlColumn(@\"Name\", @\"Name\", @\"nvarchar(200)\", true)");
-        code.Should().Contain("new global::OpenAutoMapper.Sql.Composition.SqlColumn(@\"Grade\", @\"Grade\", @\"tinyint\", false)");
+        code.Should().Contain("new global::OpenAutoMapper.Sql.Composition.SqlSourceColumn(@\"Name\", @\"Name\", @\"nvarchar(200)\", true)");
+        code.Should().Contain("new global::OpenAutoMapper.Sql.Composition.SqlSourceColumn(@\"Grade\", @\"Grade\", @\"tinyint\", false)");
         code.Should().Contain("SqlServerParameters.StructuredInts(\"@ids\", \"dbo.IntList\", ids)");
         code.Should().NotContain("Shipments");
         code.Should().NotContain("@\"\\n\"", "the trailing ';' is not part of the base");
@@ -98,9 +98,9 @@ public sealed class SourceTests
     {
         var code = Run(Stock).GeneratedSources.Single();
 
-        code.Should().Contain("new int[] { 1 }),\n            new global::OpenAutoMapper.Sql.Composition.SqlColumn[]", "the SELECT uses @warehouse, numbered in the WITH list");
+        code.Should().Contain("new int[] { 1 }),\n            new global::OpenAutoMapper.Sql.Composition.SqlSourceColumn[]", "the SELECT uses @warehouse, numbered in the WITH list");
         code.Should().Contain("new int[] { 0, 1 }));", "the WITH list uses @min, then @warehouse");
-        code.Should().Contain("new global::OpenAutoMapper.Sql.Composition.SqlColumn(@\"Total\", @\"Total\", @\"\", true)", "a CTE's column types aren't known at build time");
+        code.Should().Contain("new global::OpenAutoMapper.Sql.Composition.SqlSourceColumn(@\"Total\", @\"Total\", @\"\", true)", "a CTE's column types aren't known at build time");
         code.Should().Contain("WHERE n.Sku <> \", @\"\" }, new int[] { 1 })", "a trailing comment is outside the query");
     }
 

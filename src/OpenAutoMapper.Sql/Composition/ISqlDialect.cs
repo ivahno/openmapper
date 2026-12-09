@@ -49,9 +49,6 @@ public enum AggregateKind
 
 public interface ISqlDialect
 {
-    /// <summary>"postgres" or "sqlserver".</summary>
-    string Name { get; }
-
     /// <summary>Quotes an identifier taken from generated metadata (never from client input).</summary>
     void AppendIdentifier(StringBuilder sb, string identifier);
 
@@ -67,17 +64,17 @@ public interface ISqlDialect
     /// <summary>Appends the paging clause after ORDER BY. <paramref name="skip"/> is null when 0.</summary>
     void AppendPaging(SqlWriter writer, SqlParam take, SqlParam? skip);
 
-    /// <summary>Escapes LIKE metacharacters of a client literal; the pattern then travels as a parameter.</summary>
+    /// <summary>
+    /// Escapes LIKE metacharacters of a client literal with '!', the escape character the composer declares
+    /// (<c>ESCAPE '!'</c>); the pattern then travels as a parameter.
+    /// </summary>
     string EscapeLike(string literal);
-
-    /// <summary>The ESCAPE clause matching <see cref="EscapeLike"/>.</summary>
-    string LikeEscapeClause { get; }
 
     /// <summary>
     /// Appends a canonical function call; each argument writes itself, exactly once (arguments nest, so a template
     /// that wrote one twice would double the SQL per level). <paramref name="argumentKind"/> is the kind of the first
     /// argument (date parts of a DateTimeOffset are taken in UTC; of a DateTime, as stored). The call must return null
-    /// when an argument is null.
+    /// when an argument is null. The composer writes round, floor and ceiling of an integer itself.
     /// </summary>
     void AppendFunction(SqlWriter writer, ScalarFunction scalarFunction, ValueKind argumentKind, ReadOnlySpan<Action<SqlWriter>> arguments);
 
@@ -190,6 +187,24 @@ public sealed class SqlWriter
         return this;
     }
 
+    /// <summary><c>name(arg, arg, …)</c>, each argument written once.</summary>
+    public SqlWriter Call(string name, ReadOnlySpan<Action<SqlWriter>> arguments)
+    {
+        Sb.Append(name).Append('(');
+        for (var i = 0; i < arguments.Length; i++)
+        {
+            if (i > 0)
+            {
+                Sb.Append(", ");
+            }
+
+            arguments[i](this);
+        }
+
+        Sb.Append(')');
+        return this;
+    }
+
     /// <summary>Writes a base query (or its hoisted WITH list), each parameter slot as this scope's placeholder.</summary>
     public SqlWriter Template(SqlTemplate template, SqlParam[] values)
     {
@@ -212,8 +227,8 @@ public static class Aggregates
     public static ValueKind ResultKind(AggregateKind aggregate, ValueKind source) => aggregate switch
     {
         AggregateKind.Count or AggregateKind.CountDistinct => ValueKind.Int64,
-        AggregateKind.Sum => source is ValueKind.Byte or ValueKind.Int16 or ValueKind.Int32 or ValueKind.Int64 ? ValueKind.Int64 : source,
-        AggregateKind.Average => source is ValueKind.Byte or ValueKind.Int16 or ValueKind.Int32 or ValueKind.Int64 ? ValueKind.Double : source,
+        AggregateKind.Sum => ValueKinds.IsIntegral(source) ? ValueKind.Int64 : source,
+        AggregateKind.Average => ValueKinds.IsIntegral(source) ? ValueKind.Double : source,
         _ => source,
     };
 }

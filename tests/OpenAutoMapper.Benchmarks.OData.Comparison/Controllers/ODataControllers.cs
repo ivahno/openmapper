@@ -16,26 +16,26 @@ namespace OpenAutoMapper.Benchmarks.OData.Comparison.Controllers;
 
 public sealed class OrdersController(AppDb db) : TenantODataController(db)
 {
-    private static readonly HashSet<string> All = ["Customer", "Customer/Orders", "Lines", "Lines/ProductDetails"];
+    private static readonly HashSet<string> _all = ["Customer", "Customer/Orders", "Lines", "Lines/ProductDetails"];
 
     [EnableQuery(PageSize = 100, MaxTop = 100, MaxExpansionDepth = 2, MaxOrderByNodeCount = 5)]
-    public ActionResult<IQueryable<OrderDto>> Get() => Query(db => Projections.Orders(db, NavigationsOf<OrderDto>(All)));
+    public ActionResult<IQueryable<OrderDto>> Get() => Query(db => Projections.Orders(db, NavigationsOf<OrderDto>(_all)));
 }
 
 public sealed class OrderLinesController(AppDb db) : TenantODataController(db)
 {
-    private static readonly HashSet<string> All = ["ProductDetails"];
+    private static readonly HashSet<string> _all = ["ProductDetails"];
 
     [EnableQuery(PageSize = 100, MaxTop = 100, MaxExpansionDepth = 2, MaxOrderByNodeCount = 5)]
-    public ActionResult<IQueryable<OrderLineDto>> Get() => Query(db => Projections.OrderLines(db, NavigationsOf<OrderLineDto>(All)));
+    public ActionResult<IQueryable<OrderLineDto>> Get() => Query(db => Projections.OrderLines(db, NavigationsOf<OrderLineDto>(_all)));
 }
 
 public sealed class CustomersController(AppDb db) : TenantODataController(db)
 {
-    private static readonly HashSet<string> All = ["Orders", "Orders/Lines"];
+    private static readonly HashSet<string> _all = ["Orders", "Orders/Lines"];
 
     [EnableQuery(PageSize = 100, MaxTop = 100, MaxExpansionDepth = 2, MaxOrderByNodeCount = 5)]
-    public ActionResult<IQueryable<CustomerDto>> Get() => Query(db => Projections.Customers(db, NavigationsOf<CustomerDto>(All)));
+    public ActionResult<IQueryable<CustomerDto>> Get() => Query(db => Projections.Customers(db, NavigationsOf<CustomerDto>(_all)));
 }
 
 public sealed class ProductsController(AppDb db) : ODataController

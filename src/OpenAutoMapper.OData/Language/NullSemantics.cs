@@ -154,63 +154,63 @@ internal static class NullSemantics
             case NullBoolLiteral:
                 return (_false, _false);
             case LogicalExpr l:
-            {
-                var (lt, lf) = Lower(l.Left, n);
-                var (rt, rf) = Lower(l.Right, n);
-                return l.IsOr ? (Or(lt, rt), And(lf, rf)) : (And(lt, rt), Or(lf, rf));
-            }
+                {
+                    var (lt, lf) = Lower(l.Left, n);
+                    var (rt, rf) = Lower(l.Right, n);
+                    return l.IsOr ? (Or(lt, rt), And(lf, rf)) : (And(lt, rt), Or(lf, rf));
+                }
 
             case NotExpr not:
-            {
-                var (t, f) = Lower(not.Inner, n);
-                return (f, t);
-            }
+                {
+                    var (t, f) = Lower(not.Inner, n);
+                    return (f, t);
+                }
 
             case CompareExpr c:
                 return Compare(c, n);
             case LikeExpr like:
-            {
-                if (like.Pattern.IsNull)
                 {
-                    return (_false, _false);   // contains(x, null) is null
+                    if (like.Pattern.IsNull)
+                    {
+                        return (_false, _false);   // contains(x, null) is null
+                    }
+
+                    var target = Value(like.Target, n);
+                    var guard = NotNull(target);
+                    var s = like.Pattern.Value!.Value.Str!;
+                    return (And(guard, new PLike(target, like.Kind, s, false)), And(guard, new PLike(target, like.Kind, s, true)));
                 }
 
-                var target = Value(like.Target, n);
-                var guard = NotNull(target);
-                var s = like.Pattern.Value!.Value.Str!;
-                return (And(guard, new PLike(target, like.Kind, s, false)), And(guard, new PLike(target, like.Kind, s, true)));
-            }
-
             case HasExpr has:
-            {
-                var target = Value(has.Target, n);
-                var flags = new VLiteral(has.Flags);
-                var masked = new VArith(ArithOp.BitAnd, target, flags, target.Kind, target.Nullable);
-                var guard = NotNull(target);
-                return (And(guard, new PCompare(masked, CmpOp.Eq, flags)), And(guard, new PCompare(masked, CmpOp.Ne, flags)));
-            }
+                {
+                    var target = Value(has.Target, n);
+                    var flags = new VLiteral(has.Flags);
+                    var masked = new VArith(ArithOp.BitAnd, target, flags, target.Kind, target.Nullable);
+                    var guard = NotNull(target);
+                    return (And(guard, new PCompare(masked, CmpOp.Eq, flags)), And(guard, new PCompare(masked, CmpOp.Ne, flags)));
+                }
 
             case IsTrueExpr isTrue:
-            {
-                var value = Value(isTrue.Value, n);
-                var guard = NotNull(value);
-                return (And(guard, new PCompare(value, CmpOp.Eq, new VLiteral(new LiteralExpr(SqlValue.Of(true))))),
-                        And(guard, new PCompare(value, CmpOp.Eq, new VLiteral(new LiteralExpr(SqlValue.Of(false))))));
-            }
+                {
+                    var value = Value(isTrue.Value, n);
+                    var guard = NotNull(value);
+                    return (And(guard, new PCompare(value, CmpOp.Eq, new VLiteral(new LiteralExpr(SqlValue.Of(true))))),
+                            And(guard, new PCompare(value, CmpOp.Eq, new VLiteral(new LiteralExpr(SqlValue.Of(false))))));
+                }
 
             case InExpr i:
                 return In(i, n);
             case AnyAllExpr a:
-            {
-                if (!a.IsAll)
                 {
-                    var where = a.Predicate is null ? _true : Lower(a.Predicate, n).T;
-                    return (new PExists(a, where, false), new PExists(a, where, true));
-                }
+                    if (!a.IsAll)
+                    {
+                        var where = a.Predicate is null ? _true : Lower(a.Predicate, n).T;
+                        return (new PExists(a, where, false), new PExists(a, where, true));
+                    }
 
-                var violates = Not(Lower(a.Predicate!, n).T);   // a child for which the predicate isn't true
-                return (new PExists(a, violates, true), new PExists(a, violates, false));
-            }
+                    var violates = Not(Lower(a.Predicate!, n).T);   // a child for which the predicate isn't true
+                    return (new PExists(a, violates, true), new PExists(a, violates, false));
+                }
 
             default:
                 throw new InvalidOperationException("Not a boolean expression: " + e.GetType().Name);
@@ -288,17 +288,17 @@ internal static class NullSemantics
             case LiteralExpr { IsNull: false } l:
                 return new VLiteral(l);
             case FuncExpr f:
-            {
-                var args = f.Arguments.Select(a => Value(a, n)).ToArray();
-                return new VFunc(f.Function, args, f.Type.Kind, args.Any(a => a.Nullable));
-            }
+                {
+                    var args = f.Arguments.Select(a => Value(a, n)).ToArray();
+                    return new VFunc(f.Function, args, f.Type.Kind, args.Any(a => a.Nullable));
+                }
 
             case ArithExpr a:
-            {
-                var left = Value(a.Left, n);
-                var right = a.Right is null ? null : Value(a.Right, n);
-                return new VArith(a.Op, left, right, a.Type.Kind, left.Nullable || right?.Nullable == true);
-            }
+                {
+                    var left = Value(a.Left, n);
+                    var right = a.Right is null ? null : Value(a.Right, n);
+                    return new VArith(a.Op, left, right, a.Type.Kind, left.Nullable || right?.Nullable == true);
+                }
 
             default:
                 throw new InvalidOperationException("Not a value: " + e.GetType().Name);

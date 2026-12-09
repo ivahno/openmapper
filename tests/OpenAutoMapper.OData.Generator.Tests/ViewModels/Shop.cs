@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using System.ComponentModel.DataAnnotations.Schema;
 using System.Text.Json.Serialization;
 using OpenAutoMapper.OData;
 
@@ -31,7 +32,10 @@ public sealed partial record OrderDto
     public string Secret { get; init; } = "unset";
 }
 
-/// <summary>A settable class pointing back at its order (single-valued) and at a product in another namespace.</summary>
+/// <summary>
+/// A settable class pointing back at its order (single-valued, OrderId by convention) and at a product in another
+/// namespace (its foreign key named with [ForeignKey]).
+/// </summary>
 [ODataEntity]
 public sealed partial class OrderLineDto
 {
@@ -47,8 +51,11 @@ public sealed partial class OrderLineDto
 
     public LineOptions Flags { get; set; }
 
+    public int ProductId { get; set; }
+
     public OrderDto? Order { get; set; }
 
+    [ForeignKey(nameof(ProductId))]
     public Catalog.ProductDto Item { get; set; } = null!;
 
     /// <summary>Computed: written from a column, never set by Read.</summary>

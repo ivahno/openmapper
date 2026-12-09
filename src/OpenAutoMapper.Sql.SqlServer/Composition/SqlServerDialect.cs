@@ -15,7 +15,7 @@ namespace OpenAutoMapper.Sql.SqlServer;
 /// <summary>
 /// The composition dialect of this provider (ADR 0004 D3): what OData's composer needs to write and run SQL here.
 /// Generated <c>[Sql]</c> methods that return <c>SqlSource&lt;T&gt;</c> pass <see cref="Instance"/>.
-/// [Bracketed] identifiers, OFFSET … ROWS FETCH NEXT … ROWS ONLY (needs ORDER BY), LIKE … ESCAPE '!' with '[' escaped too,
+/// [Bracketed] identifiers, OFFSET … ROWS FETCH NEXT … ROWS ONLY (needs ORDER BY), LIKE escaping with '!' and '[' escaped too,
 /// named parameters typed by <see cref="SqlServerParameters.FromStoreType"/> (widened when a value doesn't fit the
 /// column) and shared by all statements of one command (one round trip), COUNT_BIG and casts so aggregates have the
 /// provider-neutral kinds.
@@ -32,12 +32,7 @@ public sealed class SqlServerDialect : ISqlDialect
 
     public static SqlServerDialect Instance { get; } = new();
 
-    public string Name => "sqlserver";
-
     public bool PagingNeedsOrderBy => true;
-
-    // '!', as PostgreSQL's dialect: an escape character no string literal mode reads differently.
-    public string LikeEscapeClause => " ESCAPE '!'";
 
     public void AppendIdentifier(StringBuilder sb, string identifier)
     {
@@ -106,10 +101,10 @@ public sealed class SqlServerDialect : ISqlDialect
         switch (scalarFunction)
         {
             case ScalarFunction.ToLower:
-                Call("LOWER", w, args);
+                w.Call("LOWER", args);
                 break;
             case ScalarFunction.ToUpper:
-                Call("UPPER", w, args);
+                w.Call("UPPER", args);
                 break;
             case ScalarFunction.Trim:
                 w.Append("LTRIM(RTRIM(");
@@ -191,44 +186,21 @@ public sealed class SqlServerDialect : ISqlDialect
             case ScalarFunction.Now:
                 w.Append("SYSDATETIMEOFFSET()");
                 break;
-            case ScalarFunction.Round or ScalarFunction.Floor or ScalarFunction.Ceiling when IsIntegral(argumentKind):
-                w.Append('(');
-                args[0](w);
-                w.Append(')');
-                break;
             case ScalarFunction.Round:
                 w.Append("ROUND(");
                 args[0](w);
                 w.Append(", 0)");
                 break;
             case ScalarFunction.Floor:
-                Call("FLOOR", w, args);
+                w.Call("FLOOR", args);
                 break;
             case ScalarFunction.Ceiling:
-                Call("CEILING", w, args);
+                w.Call("CEILING", args);
                 break;
             default:
                 throw new NotSupportedException($"Function {scalarFunction} is not supported by the SQL Server dialect.");
         }
     }
-
-    private static void Call(string name, SqlWriter w, Action<SqlWriter>[] args)
-    {
-        w.Append(name).Append('(');
-        for (var i = 0; i < args.Length; i++)
-        {
-            if (i > 0)
-            {
-                w.Append(", ");
-            }
-
-            args[i](w);
-        }
-
-        w.Append(')');
-    }
-
-    private static bool IsIntegral(ValueKind kind) => kind is ValueKind.Byte or ValueKind.Int16 or ValueKind.Int32 or ValueKind.Int64;
 
     public void AppendAggregate(SqlWriter writer, AggregateKind aggregate, ValueKind source, Action<SqlWriter>? argument)
     {
@@ -244,12 +216,12 @@ public sealed class SqlServerDialect : ISqlDialect
                 argument!(w);
                 w.Append(')');
                 return;
-            case AggregateKind.Sum when IsIntegral(source):
+            case AggregateKind.Sum when ValueKinds.IsIntegral(source):
                 w.Append("SUM(CAST(");   // SUM(int) is int and overflows
                 argument!(w);
                 w.Append(" AS bigint))");
                 return;
-            case AggregateKind.Average when IsIntegral(source):
+            case AggregateKind.Average when ValueKinds.IsIntegral(source):
                 w.Append("AVG(CAST(");   // AVG(int) truncates to int
                 argument!(w);
                 w.Append(" AS float))");

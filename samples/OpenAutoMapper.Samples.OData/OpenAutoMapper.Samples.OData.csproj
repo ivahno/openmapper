@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
   <!--
     OData over view models, native (ADR 0004): a minimal API published with Native AOT over PostgreSQL and SQL Server,
-    run in CI by eng/odata-sample-ci.sh (corpus, parity, hand-written SQL comparison, fuzz). Database:Provider picks the
+    run in CI by eng/odata-sample-ci.sh with eng/odata-harness/ (corpus, parity, hand-written SQL comparison, fuzz). Database:Provider picks the
     database at startup.
 
     -p:Providers=all (default)  PostgreSQL and SQL Server in one binary.
@@ -27,7 +27,7 @@
     <!-- SqlServerSession throws in globalization-invariant mode (SqlClient needs culture data, ADR 0001 D1). -->
     <InvariantGlobalization>false</InvariantGlobalization>
     <!-- obj/<providers>/ and bin/<providers>/ (Directory.Build.props): keep the other variant's files out. -->
-    <DefaultItemExcludes>$(DefaultItemExcludes);obj/**;bin/**;harness/**</DefaultItemExcludes>
+    <DefaultItemExcludes>$(DefaultItemExcludes);obj/**;bin/**</DefaultItemExcludes>
   </PropertyGroup>
 
   <PropertyGroup Condition="'$(Providers)' == 'all'">

@@ -68,20 +68,33 @@ dotnet add package OpenAutoMapper.Sql.Postgres     # or OpenAutoMapper.Sql.SqlSe
 [ODataEntity]
 public sealed partial record OrderDto
 {
-    [Key] public int Id { get; init; }
+    public int Id { get; init; }
     public string Number { get; init; } = "";
     public decimal Total { get; init; }
+    public List<OrderLineDto> Lines { get; init; } = [];   // a navigation: joins on OrderLineDto.OrderId
+}
+
+[ODataEntity]
+public sealed partial record OrderLineDto
+{
+    public int Id { get; init; }
+    public int OrderId { get; init; }
+    public int Quantity { get; init; }
 }
 
 public static partial class OrderData
 {
     [Sql("SELECT o.id, o.number, o.total FROM orders o WHERE o.tenant_id = @tenantId")]
     public static partial SqlSource<OrderDto> Orders(PostgresSession session, int tenantId);
+
+    [Sql("SELECT l.id, l.order_id, l.quantity FROM order_lines l WHERE l.tenant_id = @tenantId")]
+    public static partial SqlSource<OrderLineDto> Lines(PostgresSession session, int tenantId);
 }
 
-app.MapODataService("/odata")
-   .MapEntitySet<OrderDto, PostgresSession>("Orders", (q, session, user) => q.ApplyTo(OrderData.Orders(session, user.TenantId())));
-// GET /odata/Orders?$filter=Total gt 100&$orderby=Total desc&$top=10&$count=true
+var odata = app.MapODataService<PostgresSession>("/odata");
+odata.MapEntitySet("Orders", (session, user) => OrderData.Orders(session, user.TenantId()));
+odata.MapEntitySet("OrderLines", (session, user) => OrderData.Lines(session, user.TenantId()));
+// GET /odata/Orders?$filter=Total gt 100&$orderby=Total desc&$top=10&$count=true&$expand=Lines
 ```
 
 | Package | What it is |

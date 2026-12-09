@@ -27,13 +27,15 @@ partial record ProductDto : global::OpenAutoMapper.OData.IODataEntity<global::Ca
         </EntityType>
         """;
 
-    /// <summary>The member table, key, navigations and CSDL of ProductDto (ADR 0004 D2).</summary>
-    public static global::OpenAutoMapper.OData.ODataEntityType EntityType { get; } = new(
+    private static readonly global::OpenAutoMapper.OData.ODataEntityType __odata_type = new(
         "Catalog", "ProductDto", __odata_members,
         new int[] { 0 },
         global::System.Array.Empty<global::OpenAutoMapper.OData.ODataNavigation>(),
         global::System.Array.Empty<global::OpenAutoMapper.OData.ODataEnumType>(),
         __odata_csdl);
+
+    /// <summary>The member table, key, navigations and CSDL of ProductDto (ADR 0004 D2).</summary>
+    static global::OpenAutoMapper.OData.ODataEntityType global::OpenAutoMapper.OData.IODataEntity<global::Catalog.ProductDto>.EntityType => __odata_type;
 
     private static readonly global::System.Text.Json.JsonEncodedText __Id = global::System.Text.Json.JsonEncodedText.Encode("Id");
     private static readonly global::System.Text.Json.JsonEncodedText __Name = global::System.Text.Json.JsonEncodedText.Encode("Name");
@@ -42,7 +44,7 @@ partial record ProductDto : global::OpenAutoMapper.OData.IODataEntity<global::Ca
     private static readonly global::System.Text.Json.JsonEncodedText __Unit = global::System.Text.Json.JsonEncodedText.Encode("Unit");
 
     /// <summary>Writes the members whose ordinal is not -1, in declaration order.</summary>
-    public static void WriteSelected(global::System.Text.Json.Utf8JsonWriter w, global::System.Data.Common.DbDataReader r, global::System.ReadOnlySpan<int> o)
+    static void global::OpenAutoMapper.OData.IODataEntity<global::Catalog.ProductDto>.WriteSelected(global::System.Text.Json.Utf8JsonWriter w, global::System.Data.Common.DbDataReader r, global::System.ReadOnlySpan<int> o)
     {
         int i;
         if ((i = o[0]) >= 0) w.WriteNumber(__Id, r.GetInt32(i));
@@ -53,7 +55,7 @@ partial record ProductDto : global::OpenAutoMapper.OData.IODataEntity<global::Ca
     }
 
     /// <summary>Creates the view model from the current row; members at ordinal -1 keep their defaults, navigations stay as initialized.</summary>
-    public static global::Catalog.ProductDto Read(global::System.Data.Common.DbDataReader r, global::System.ReadOnlySpan<int> o)
+    static global::Catalog.ProductDto global::OpenAutoMapper.OData.IODataEntity<global::Catalog.ProductDto>.Read(global::System.Data.Common.DbDataReader r, global::System.ReadOnlySpan<int> o)
     {
         int i;
         return new global::Catalog.ProductDto(

@@ -14,7 +14,7 @@ namespace OpenAutoMapper.Sql.Postgres;
 /// <summary>
 /// The composition dialect of this provider (ADR 0004 D3): what OData's composer needs to write and run SQL here.
 /// Generated <c>[Sql]</c> methods that return <c>SqlSource&lt;T&gt;</c> pass <see cref="Instance"/>.
-/// "Quoted" identifiers, LIMIT/OFFSET, LIKE … ESCAPE '!', positional $n parameters per statement (typed
+/// "Quoted" identifiers, LIMIT/OFFSET, LIKE escaping with '!', positional $n parameters per statement (typed
 /// <c>NpgsqlParameter&lt;T&gt;</c>, unnamed), NULLS FIRST/LAST to match OData's null ordering, and an
 /// <see cref="NpgsqlBatch"/> for one round trip.
 /// </summary>
@@ -26,12 +26,7 @@ public sealed class PostgresDialect : ISqlDialect
 
     public static PostgresDialect Instance { get; } = new();
 
-    public string Name => "postgres";
-
     public bool PagingNeedsOrderBy => false;
-
-    // '!' rather than '\': with standard_conforming_strings=off, '\' inside a literal escapes the quote that ends it.
-    public string LikeEscapeClause => " ESCAPE '!'";
 
     public void AppendIdentifier(StringBuilder sb, string identifier)
     {
@@ -92,16 +87,16 @@ public sealed class PostgresDialect : ISqlDialect
         switch (scalarFunction)
         {
             case ScalarFunction.ToLower:
-                Call("lower", w, args);
+                w.Call("lower", args);
                 break;
             case ScalarFunction.ToUpper:
-                Call("upper", w, args);
+                w.Call("upper", args);
                 break;
             case ScalarFunction.Trim:
-                Call("btrim", w, args);
+                w.Call("btrim", args);
                 break;
             case ScalarFunction.Length:
-                Call("char_length", w, args);
+                w.Call("char_length", args);
                 break;
             case ScalarFunction.IndexOf:
                 w.Append("(strpos(");
@@ -166,11 +161,6 @@ public sealed class PostgresDialect : ISqlDialect
             case ScalarFunction.Now:
                 w.Append("now()");
                 break;
-            case ScalarFunction.Round or ScalarFunction.Floor or ScalarFunction.Ceiling when IsIntegral(argumentKind):
-                w.Append('(');
-                args[0](w);
-                w.Append(')');
-                break;
             case ScalarFunction.Round when argumentKind is ValueKind.Double or ValueKind.Single:
                 // round(double precision) breaks ties to even; numeric rounds them away from zero, as SQL Server does.
                 w.Append("CAST(round(CAST(");
@@ -178,36 +168,18 @@ public sealed class PostgresDialect : ISqlDialect
                 w.Append(" AS numeric)) AS double precision)");
                 break;
             case ScalarFunction.Round:
-                Call("round", w, args);
+                w.Call("round", args);
                 break;
             case ScalarFunction.Floor:
-                Call("floor", w, args);
+                w.Call("floor", args);
                 break;
             case ScalarFunction.Ceiling:
-                Call("ceil", w, args);
+                w.Call("ceil", args);
                 break;
             default:
                 throw new NotSupportedException($"Function {scalarFunction} is not supported by the PostgreSQL dialect.");
         }
     }
-
-    private static void Call(string name, SqlWriter w, ReadOnlySpan<Action<SqlWriter>> args)
-    {
-        w.Append(name).Append('(');
-        for (var i = 0; i < args.Length; i++)
-        {
-            if (i > 0)
-            {
-                w.Append(", ");
-            }
-
-            args[i](w);
-        }
-
-        w.Append(')');
-    }
-
-    private static bool IsIntegral(ValueKind kind) => kind is ValueKind.Byte or ValueKind.Int16 or ValueKind.Int32 or ValueKind.Int64;
 
     public void AppendAggregate(SqlWriter writer, AggregateKind aggregate, ValueKind source, Action<SqlWriter>? argument)
     {
@@ -228,7 +200,7 @@ public sealed class PostgresDialect : ISqlDialect
                 argument!(w);
                 w.Append(") AS bigint)");
                 return;
-            case AggregateKind.Average when IsIntegral(source):
+            case AggregateKind.Average when ValueKinds.IsIntegral(source):
                 w.Append("AVG(CAST(");
                 argument!(w);
                 w.Append(" AS double precision))");

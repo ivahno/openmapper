@@ -15,13 +15,13 @@ namespace Shop
 from shop.orders o
 join shop.customers c on c.id = o.customer_id and c.tenant_id = ", @"
 where o.tenant_id = ", @" and o.status <> ", @" and o.id <> all(", @")" }, new int[] { 0, 0, 1, 2 }),
-            new global::OpenAutoMapper.Sql.Composition.SqlColumn[]
+            new global::OpenAutoMapper.Sql.Composition.SqlSourceColumn[]
             {
-                new global::OpenAutoMapper.Sql.Composition.SqlColumn(@"Id", @"id", @"integer", false),
-                new global::OpenAutoMapper.Sql.Composition.SqlColumn(@"Number", @"number", @"character varying", false),
-                new global::OpenAutoMapper.Sql.Composition.SqlColumn(@"Total", @"total", @"numeric", false),
-                new global::OpenAutoMapper.Sql.Composition.SqlColumn(@"Status", @"status", @"smallint", false),
-                new global::OpenAutoMapper.Sql.Composition.SqlColumn(@"CustomerName", @"customer_name", @"text", true),
+                new global::OpenAutoMapper.Sql.Composition.SqlSourceColumn(@"Id", @"id", @"integer", false),
+                new global::OpenAutoMapper.Sql.Composition.SqlSourceColumn(@"Number", @"number", @"character varying", false),
+                new global::OpenAutoMapper.Sql.Composition.SqlSourceColumn(@"Total", @"total", @"numeric", false),
+                new global::OpenAutoMapper.Sql.Composition.SqlSourceColumn(@"Status", @"status", @"smallint", false),
+                new global::OpenAutoMapper.Sql.Composition.SqlSourceColumn(@"CustomerName", @"customer_name", @"text", true),
             },
             3);
 
