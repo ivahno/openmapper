@@ -137,7 +137,7 @@ internal static class ODataEmitter
         if (reader.UseDefaults)
         {
             // Members at ordinal -1 keep what the type's own initializers give them.
-            var required = reader.RequiredForDefaults.Count == 0 ? "()" : " { " + string.Join(", ", reader.RequiredForDefaults.Select(r => r + " = default!")) + " }";
+            var required = reader.RequiredForDefaults.Count == 0 ? "()" : " { " + string.Join(", ", reader.RequiredForDefaults.Select(r => EntityReader.Escape(r) + " = default!")) + " }";
             w.Line("private static readonly " + e.TypeName + " __odata_defaults = new " + e.TypeName + required + ";");
             w.Line();
         }
@@ -151,12 +151,12 @@ internal static class ODataEmitter
                 read = "(r.IsDBNull(i) ? null : " + read + ")";
             }
 
-            return "(i = o[" + k + "]) >= 0 ? " + read + " : " + (fallback ?? "__odata_defaults." + m.ClrName);
+            return "(i = o[" + k + "]) >= 0 ? " + read + " : " + (fallback ?? "__odata_defaults." + EntityReader.Escape(m.ClrName));
         }
 
         var arguments = reader.Arguments.Select(k => k >= 0 ? Value(k) : "default!").ToList();
-        var initializers = Enumerable.Range(0, e.Members.Count).Where(k => e.Members[k].InInitializer).Select(k => e.Members[k].ClrName + " = " + Value(k))
-            .Concat(reader.RequiredOthers.Select(r => r + " = default!"))
+        var initializers = Enumerable.Range(0, e.Members.Count).Where(k => e.Members[k].InInitializer).Select(k => EntityReader.Escape(e.Members[k].ClrName) + " = " + Value(k))
+            .Concat(reader.RequiredOthers.Select(r => EntityReader.Escape(r) + " = default!"))
             .ToList();
 
         w.Line("/// <summary>Creates the view model from the current row; members at ordinal -1 keep their defaults, navigations stay as initialized.</summary>");

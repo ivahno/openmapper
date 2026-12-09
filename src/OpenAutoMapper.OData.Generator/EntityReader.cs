@@ -162,7 +162,7 @@ internal static class EntityReader
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        var ns = type.ContainingNamespace.IsGlobalNamespace ? null : type.ContainingNamespace.ToDisplayString();
+        var ns = type.ContainingNamespace.IsGlobalNamespace ? null : string.Join(".", type.ContainingNamespace.ToDisplayString().Split('.').Select(Escape));
         var containers = new List<string>();
         for (var t = type.ContainingType; t is not null; t = t.ContainingType)
         {
@@ -182,7 +182,7 @@ internal static class EntityReader
             type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
             Declaration(type),
             EquatableArray<string>.From(containers),
-            display + ".OData.g.cs",
+            display.Replace("@", "") + ".OData.g.cs",
             hidesBase,
             EquatableArray<MemberModel>.From(members),
             EquatableArray<NavigationModel>.From(navigations),
@@ -225,22 +225,30 @@ internal static class EntityReader
     }
 
     /// <summary>
-    /// The parameterless constructor, else the one with the most parameters that all match a public property by name
-    /// (case-insensitively). Members it doesn't take go to the object initializer when they have a setter or init
-    /// accessor the type can call. Sets <see cref="MemberModel.InInitializer"/>.
+    /// The constructor whose parameters all match a public property by name (case-insensitively) and that, with the
+    /// object initializer, lets the reader set the most members; on a tie the parameterless one (unselected members then
+    /// keep the type's own defaults), else the one with the most parameters. Members it doesn't take go to the object
+    /// initializer when they have a setter or init accessor the type can call. Sets <see cref="MemberModel.InInitializer"/>.
     /// </summary>
     private static ReaderModel? Reader(Compilation compilation, INamedTypeSymbol type, List<IPropertySymbol> properties, List<IPropertySymbol> memberSymbols, List<MemberModel> members)
     {
+        var settable = memberSymbols.Select(p => p.SetMethod is { } setter && compilation.IsSymbolAccessibleWithin(setter, type, type)).ToList();
         IMethodSymbol? constructor = null;
-        int[]? arguments = null;
+        int[] arguments = Array.Empty<int>();
+        var assigned = -1;
         foreach (var candidate in type.InstanceConstructors.OrderBy(c => c.Parameters.Length == 0 ? 0 : 1).ThenByDescending(c => c.Parameters.Length))
         {
             var matched = candidate.Parameters.Select(p => p.RefKind == RefKind.None ? Match(properties, p.Name) : null).ToList();
-            if (matched.All(m => m is not null) && !candidate.Parameters.Any(p => SymbolEqualityComparer.Default.Equals(p.Type, type)))
+            if (matched.Any(m => m is null) || candidate.Parameters.Any(p => SymbolEqualityComparer.Default.Equals(p.Type, type)))
             {
-                constructor = candidate;
-                arguments = matched.Select(m => memberSymbols.IndexOf(m!)).ToArray();
-                break;
+                continue;
+            }
+
+            var candidateArguments = matched.Select(m => memberSymbols.IndexOf(m!)).ToArray();
+            var candidateAssigned = Enumerable.Range(0, members.Count).Count(i => settable[i] || candidateArguments.Contains(i));
+            if (candidateAssigned > assigned)
+            {
+                (constructor, arguments, assigned) = (candidate, candidateArguments, candidateAssigned);
             }
         }
 
@@ -253,16 +261,14 @@ internal static class EntityReader
         var required = setsRequired ? new List<string>() : RequiredMembers(type);
         for (var i = 0; i < members.Count; i++)
         {
-            var setter = memberSymbols[i].SetMethod;
-            var settable = setter is not null && compilation.IsSymbolAccessibleWithin(setter, type, type);
             var isRequired = required.Contains(members[i].ClrName);
-            members[i] = members[i] with { InInitializer = isRequired || (settable && !arguments!.Contains(i)) };
+            members[i] = members[i] with { InInitializer = isRequired || (settable[i] && !arguments.Contains(i)) };
         }
 
         var initialized = new HashSet<string>(members.Where(m => m.InInitializer).Select(m => m.ClrName), StringComparer.Ordinal);
         var useDefaults = constructor.Parameters.Length == 0;
         return new ReaderModel(
-            EquatableArray<int>.From(arguments!),
+            EquatableArray<int>.From(arguments),
             EquatableArray<string>.From(required.Where(r => !initialized.Contains(r))),
             EquatableArray<string>.From(useDefaults ? required : new List<string>()),
             useDefaults);
@@ -363,8 +369,11 @@ internal static class EntityReader
                 TypeKind.Interface => "interface",
                 _ => "class",
             };
-        return "partial " + keyword + " " + type.Name;
+        return "partial " + keyword + " " + Escape(type.Name);
     }
+
+    /// <summary>A name as C# code writes it: a keyword gets '@'.</summary>
+    public static string Escape(string name) => SyntaxFacts.GetKeywordKind(name) == SyntaxKind.None ? name : "@" + name;
 
     private static bool IsJsonIgnored(IPropertySymbol property)
     {

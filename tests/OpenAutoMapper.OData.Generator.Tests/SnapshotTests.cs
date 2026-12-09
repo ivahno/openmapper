@@ -145,6 +145,15 @@ public sealed class SnapshotTests
             }
 
             [ODataEntity]
+            public partial class GetterOnly
+            {
+                private GetterOnly() { }
+                public GetterOnly(int id) { Id = id; }
+                public int Id { get; }
+                public string? Note { get; set; }
+            }
+
+            [ODataEntity]
             public partial class CtorOnly
             {
                 public CtorOnly(string name, int ID) { Id = ID; Name = name; }
@@ -157,6 +166,7 @@ public sealed class SnapshotTests
         run.CompilationErrors.Should().BeEmpty();
         run.GeneratedCodeWarnings.Should().BeEmpty();
         run.Source("Both").Should().Contain("return new global::Both\n").And.Contain("Name = (i = o[1]) >= 0 ? r.GetString(i) : __odata_defaults.Name,");
+        run.Source("GetterOnly").Should().Contain("return new global::GetterOnly(\n            (i = o[0]) >= 0 ? r.GetInt32(i) : default!)");
         run.Source("CtorOnly").Should().Contain("""
                     return new global::CtorOnly(
                         (i = o[1]) >= 0 ? r.GetString(i) : default!,
@@ -165,6 +175,54 @@ public sealed class SnapshotTests
                         Note = (i = o[2]) >= 0 ? (r.IsDBNull(i) ? null : r.GetString(i)) : default!,
                     };
             """);
+    }
+
+    [Fact]
+    public void Keyword_named_members_and_types_are_escaped_in_code_but_not_in_names()
+    {
+        var run = GeneratorHarness.Run(GeneratorHarness.Usings + """
+
+            namespace Shop;
+
+            [ODataEntity]
+            public partial class @event
+            {
+                [Key] public required int @class { get; init; }
+                public string @default { get; set; } = "";
+            }
+
+            [ODataEntity]
+            public partial record @struct(int Id, string @params);
+            """);
+
+        run.GeneratorDiagnostics.Should().BeEmpty();
+        run.CompilationErrors.Should().BeEmpty();
+        run.GeneratedCodeWarnings.Should().BeEmpty();
+        run.Source("@event").Should().Contain("@class = (i = o[0]) >= 0 ? r.GetInt32(i) : __odata_defaults.@class,")
+            .And.Contain("new(0, \"class\", \"class\", ").And.Contain("<EntityType Name=\"event\">");
+    }
+
+    [Theory]
+    [InlineData("List<Line>")]
+    [InlineData("IReadOnlyList<Line>")]
+    [InlineData("IList<Line>")]
+    [InlineData("ICollection<Line>")]
+    [InlineData("IEnumerable<Line>")]
+    [InlineData("Line[]")]
+    public void Collections_of_an_entity_are_collection_navigations(string type)
+    {
+        var run = GeneratorHarness.Run(GeneratorHarness.Usings + $$"""
+
+            namespace Shop;
+
+            [ODataEntity] public partial class Order { public int Id { get; set; } public {{type}} Lines { get; set; } = null!; }
+            [ODataEntity] public partial class Line { public int Id { get; set; } }
+            """);
+
+        run.GeneratorDiagnostics.Should().BeEmpty();
+        run.CompilationErrors.Should().BeEmpty();
+        run.Source("Order").Should().Contain("new(\"Lines\", \"Lines\", true, static () => global::Shop.Line.EntityType)")
+            .And.Contain("<NavigationProperty Name=\"Lines\" Type=\"Collection(Shop.Line)\"/>");
     }
 
     [Fact]
