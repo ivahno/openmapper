@@ -183,6 +183,72 @@ public sealed class BindingTests
         run.Ids().Should().NotContain("OMSQL018");
     }
 
+    // Integration of the OData sample (1.3.0): the same snake_case SQL binds on PostgreSQL and on SQL Server, as the
+    // runtime and oam sql verify already matched it (SqlColumnNames).
+    [Fact]
+    public void Snake_case_columns_meet_members_ignoring_underscores()
+    {
+        var run = Run("""
+            [Sql("SELECT ItemId AS item_id, Sku AS sku, Name AS display_name, CreatedAt AS created_at FROM dbo.Item;")]
+            public static partial Task<IReadOnlyList<SnakeRow>> M(ISqlSession s, CancellationToken ct);
+            """);
+
+        Clean(run);
+        Source(run).Should().Contain("ItemId = __reader.GetInt32(0)").And.Contain("DisplayName = ").And.Contain("CreatedAt = ");
+    }
+
+    [Fact]
+    public void A_column_of_a_members_exact_name_wins_over_one_that_matches_only_ignoring_underscores()
+    {
+        var run = Run("""
+            [Sql("SELECT ItemId AS Item_Id, ItemId FROM dbo.Item;")]
+            public static partial Task<IReadOnlyList<TwinRow>> M(ISqlSession s, CancellationToken ct);
+            """);
+
+        Clean(run);
+        Source(run).Should().Contain("Item_Id = __reader.GetInt32(0)").And.Contain("ItemId = __reader.GetInt32(1)");
+    }
+
+    [Fact]
+    public void A_column_that_matches_two_members_only_ignoring_underscores_is_an_error()
+    {
+        var run = Run("""
+            [Sql("SELECT ItemId AS item__id FROM dbo.Item;")]
+            public static partial Task<IReadOnlyList<TwinRow>> M(ISqlSession s, CancellationToken ct);
+            """);
+
+        run.Ids().Should().Equal("OMSQL002");
+        run.GeneratorDiagnostics.Single().GetMessage(System.Globalization.CultureInfo.InvariantCulture).Should().Contain("'item__id' matches members ItemId and Item_Id");
+        run.CompilationErrors.Where(d => !d.Id.StartsWith("OMSQL", System.StringComparison.Ordinal)).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Two_columns_that_meet_one_member_are_a_duplicate()
+    {
+        var run = Run("""
+            [Sql("SELECT ItemId, Sku AS item_id FROM dbo.Item;")]
+            public static partial Task<IReadOnlyList<IdRow>> M(ISqlSession s, CancellationToken ct);
+            """);
+
+        run.Ids().Should().Equal("OMSQL019");
+        run.CompilationErrors.Where(d => !d.Id.StartsWith("OMSQL", System.StringComparison.Ordinal)).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void A_snake_case_base_query_binds_its_columns_to_the_members_they_fill()
+    {
+        var run = Run("""
+            [Sql("SELECT i.ItemId AS item_id, i.Name AS display_name, i.CreatedAt AS created_at, i.Sku AS sku FROM dbo.Item AS i WHERE i.WarehouseCode = @warehouse")]
+            public static partial SqlSource<SnakeRow> Items(OpenAutoMapper.Sql.SqlServer.SqlServerSession session, string warehouse);
+            """);
+
+        Clean(run);
+        Source(run).Should()
+            .Contain("SqlColumn(@\"ItemId\", @\"item_id\", @\"int\", false)")
+            .And.Contain("SqlColumn(@\"DisplayName\", @\"display_name\", @\"nvarchar(200)\", true)")
+            .And.Contain("SqlColumn(@\"CreatedAt\", @\"created_at\", @\"datetime2(7)\", false)");
+    }
+
     private static GeneratorRun Run(string members) => GeneratorHarness.Run(GeneratorHarness.Metadata, GeneratorHarness.Usings + $$"""
 
         namespace Probe;
@@ -198,6 +264,25 @@ public sealed class BindingTests
         {
             public string MergeAction { get; set; } = "";
             public string ShipmentNo { get; set; } = "";
+        }
+
+        public sealed class SnakeRow
+        {
+            public int ItemId { get; set; }
+            public string Sku { get; set; } = "";
+            public string? DisplayName { get; set; }
+            public DateTime CreatedAt { get; set; }
+        }
+
+        public sealed class TwinRow
+        {
+            public int ItemId { get; set; }
+            public int Item_Id { get; set; }
+        }
+
+        public sealed class IdRow
+        {
+            public int ItemId { get; set; }
         }
 
         public static partial class Q

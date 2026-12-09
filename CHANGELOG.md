@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `[Sql]` methods may return `SqlSource<T>` (ADR 0004 D3), the base query OData composes around: synchronous, on `SqlServerSession` or `PostgresSession`. Both generators check that the SQL is a single `SELECT` (OMSQL023) without `ORDER BY`, `TOP`, `LIMIT`, `OFFSET`/`FETCH` or `INTO` at its top level (OMSQL024), bind its columns to `T`'s members by the existing rules (navigation members bind to no column), and emit a description with the SQL cut at its parameters and each column's store type and nullability. SQL Server moves a `WITH` list before the composed `SELECT`. `oam sql prepare` and `oam sql verify` cover these methods like any other.
 
+### Changed
+
+- SQL Server: the generator binds a result column to a member ignoring underscores as well as case (`created_at` fills `CreatedAt`), as the PostgreSQL generator, the runtime and `oam sql verify` already did, so the same snake_case SQL builds against both providers. A column of a member's exact name (ignoring case) wins; a column that matches two members only ignoring underscores is OMSQL002, and two columns that meet one member are OMSQL019. Queries that built before generate the same code.
+
 ## [1.2.1] - 2026-12-07
 
 ### Changed

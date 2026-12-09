@@ -327,10 +327,32 @@ internal static class SqlEmitter
                     continue;
                 }
 
+                // A column meets the member of its name ignoring case, else the one member whose name matches it ignoring
+                // underscores too (created_at reads into CreatedAt), as the PostgreSQL generator, the runtime and
+                // oam sql verify match them (SqlColumnNames).
                 var member = bindableMembers.FirstOrDefault(m => string.Equals(m.Name, column.Name, StringComparison.OrdinalIgnoreCase));
                 if (member is null)
                 {
+                    var candidates = bindableMembers.Where(m => SqlColumnNames.Match(column.Name, m.Name)).ToList();
+                    if (candidates.Count > 1)
+                    {
+                        report(SqlDiagnostics.InvalidMethod, new[] { method.QueryName, $"result column '{column.Name}' matches members {string.Join(" and ", candidates.Select(m => m.Name))} of '{element.TypeName}' ignoring underscores; alias it to one of them" });
+                        continue;
+                    }
+
+                    member = candidates.FirstOrDefault();
+                }
+
+                if (member is null)
+                {
                     report(SqlDiagnostics.ColumnWithoutMember, new[] { method.QueryName, column.Name, element.TypeName });
+                    continue;
+                }
+
+                // Two columns that meet one member (item_id and ItemId) would both fill it.
+                if (bindings.Any(b => ReferenceEquals(b.Member, member)))
+                {
+                    report(SqlDiagnostics.DuplicateResultColumn, new[] { method.QueryName, column.Name });
                     continue;
                 }
 
@@ -345,7 +367,7 @@ internal static class SqlEmitter
             var complete = !bind.HasStar && bind.Columns.All(c => c.UnnamedExpression is null);
             foreach (var member in complete ? bindableMembers : Enumerable.Empty<MemberModel>())
             {
-                if (!bind.Columns.Any(c => string.Equals(c.Name, member.Name, StringComparison.OrdinalIgnoreCase)))
+                if (!bind.Columns.Any(c => SqlColumnNames.Match(c.Name, member.Name)))
                 {
                     report(SqlDiagnostics.MemberWithoutColumn, new[] { method.QueryName, member.Name, element.TypeName });
                 }

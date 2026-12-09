@@ -120,8 +120,8 @@ For each `[Sql]` method the generator parses the SQL and checks it against the m
 - **Parameter types come from the columns.** `@sku` compared with a `varchar(20)` column is sent as `varchar(20)`, so
   SQL Server seeks the index without an implicit conversion (a plain `string` parameter would be `nvarchar` and scan).
   A parameter that meets no column (inside a function call, a procedure argument) needs `[SqlParam("type")]`.
-- **Every result column has a member** of the result type and every member has a column (by name, case-insensitive;
-  `[SqlIgnore]` skips a member). Types must fit: a nullable column needs a nullable member, an outer-joined column is
+- **Every result column has a member** of the result type and every member has a column (by name, ignoring case and
+  underscores, so `created_at` fills `CreatedAt`; a column of the member's exact name wins; `[SqlIgnore]` skips a member). Types must fit: a nullable column needs a nullable member, an outer-joined column is
   nullable even if the table says NOT NULL.
 - **Method parameters match the SQL's parameters**, none missing, none unused.
 - **One result set** per method, no `SELECT *`, every expression named (`AS Name`).
