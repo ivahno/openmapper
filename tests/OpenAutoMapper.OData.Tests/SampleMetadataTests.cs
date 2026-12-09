@@ -47,7 +47,11 @@ public sealed class SampleMetadataTests
 
         order.Key().Select(k => k.Name).Should().Equal("Id");
         ((IEdmNavigationProperty)order.FindProperty("Lines")).Type.IsCollection().Should().BeTrue();
-        ((IEdmNavigationProperty)order.FindProperty("Customer")).Type.IsNullable.Should().BeTrue();
+        var customer = (IEdmNavigationProperty)order.FindProperty("Customer");
+        customer.Type.IsNullable.Should().BeFalse("its foreign key CustomerId is an int");
+        (customer.DependentProperties().Single().Name, customer.PrincipalProperties().Single().Name).Should().Be(("CustomerId", "Id"));
+        var line = (IEdmEntityType)model.FindDeclaredType(ns + ".OrderLineDto");
+        ((IEdmNavigationProperty)line.FindProperty("ProductDetails")).DependentProperties().Single().Name.Should().Be("ProductId", "[ForeignKey] names it");
         order.FindProperty("Total").Type.AsDecimal().Scale.Should().BeNull("Scale=\"variable\"");
         order.FindProperty("Channel").Type.FullName().Should().Be("Edm.Byte");
         order.FindProperty("DueDate").Type.FullName().Should().Be("Edm.Date");

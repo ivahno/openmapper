@@ -1,4 +1,3 @@
-using System.ComponentModel.DataAnnotations;
 using OpenAutoMapper.OData;
 
 namespace OpenAutoMapper.Samples.OData;
@@ -7,7 +6,7 @@ namespace OpenAutoMapper.Samples.OData;
 [ODataEntity]
 public sealed partial record ProductDto
 {
-    [Key] public long Id { get; init; }
+    public long Id { get; init; }
     public string Name { get; init; } = "";
     public string? Category { get; init; }
     public decimal ListPrice { get; init; }

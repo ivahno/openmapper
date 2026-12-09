@@ -4,11 +4,14 @@ using OpenAutoMapper.OData;
 
 namespace Shop.Catalog;
 
-/// <summary>A positional record: built through its constructor.</summary>
+/// <summary>A positional record: built through its constructor. Its lines join on OrderLineDto.ProductId (by convention).</summary>
 [ODataEntity]
 public sealed partial record ProductDto(int Id, string Name, decimal Price, Shop.ViewModels.OrderStatus? LastStatus)
 {
     public string Unit { get; init; } = "pcs";
+
+    /// <summary>The foreign key of <see cref="Supplier.Products"/> (by convention).</summary>
+    public int? SupplierId { get; init; }
 
     public IReadOnlyList<Shop.ViewModels.OrderLineDto> Lines { get; init; } = Array.Empty<Shop.ViewModels.OrderLineDto>();
 }

@@ -74,7 +74,7 @@ public sealed class DiagnosticTests
         Single(Run("""[ODataEntity] public partial class Order { public int Id { get; set; } public string Name { get; set; } = ""; [JsonPropertyName("Name")] public string Other { get; set; } = ""; }"""), "OMODATA005")
             .GetMessage(CultureInfo.InvariantCulture).Should().Contain("Members 'Name' and 'Other' of 'Order' have the same OData name 'Name'");
         Single(Run("""
-            [ODataEntity] public partial class Order { public int Id { get; set; } [JsonPropertyName("Line")] public int Count { get; set; } public Line? Line { get; set; } }
+            [ODataEntity] public partial class Order { public int Id { get; set; } [JsonPropertyName("Line")] public int Count { get; set; } public int LineId { get; set; } public Line? Line { get; set; } }
             [ODataEntity] public partial class Line { public int Id { get; set; } }
             """), "OMODATA005");
     }
@@ -100,6 +100,52 @@ public sealed class DiagnosticTests
         var run = Run("""[ODataEntity] public partial class Order { public int Id { get; set; } [JsonPropertyName("first-name")] public string FirstName { get; set; } = ""; }""");
 
         Single(run, "OMODATA008").GetMessage(CultureInfo.InvariantCulture).Should().Contain("The OData name 'first-name' of 'Order' is not an OData identifier");
+    }
+
+    [Theory]
+    [InlineData("public Customer? Customer { get; set; }", "'Order' has no OData member 'CustomerId' to hold the key of 'Customer'")]
+    [InlineData("[ForeignKey(\"BuyerId\")] public Customer? Customer { get; set; }", "'Order' has no OData member 'BuyerId' to hold the key of 'Customer'")]
+    [InlineData("[ODataIgnore] public int CustomerId { get; set; } public Customer? Customer { get; set; }", "'Order' has no OData member 'CustomerId' to hold the key of 'Customer'")]
+    [InlineData("public string CustomerId { get; set; } = \"\"; public Customer? Customer { get; set; }", "'Order.CustomerId' is string and the key 'Customer.Id' is int; both must be integers, both strings or both Guids")]
+    [InlineData("public Status CustomerId { get; set; } public Customer? Customer { get; set; }", "'Order.CustomerId' is Status and the key 'Customer.Id' is int; both must be integers, both strings or both Guids")]
+    [InlineData("public List<Line> Lines { get; set; } = new();", "'Line' has no OData member 'OrderId' to hold the key of 'Order'")]
+    [InlineData("public int PairId { get; set; } public Pair? Pair { get; set; }", "'Pair' has a composite key, and a navigation joins on a key of one member")]
+    public void OMODATA009_a_navigation_without_a_usable_foreign_key(string members, string problem)
+    {
+        var run = Run($$"""
+            using System.ComponentModel.DataAnnotations.Schema;
+            [ODataEntity] public partial class Order { public int Id { get; set; } {{members}} }
+            [ODataEntity] public partial class Customer { public int Id { get; set; } }
+            [ODataEntity] public partial class Line { public int Id { get; set; } public int OrderNumber { get; set; } }
+            [ODataEntity] public partial class Pair { [Key] public int A { get; set; } [Key] public int B { get; set; } public int OrderId { get; set; } }
+            public enum Status { Open }
+            """);
+
+        var diagnostic = Single(run, "OMODATA009");
+        diagnostic.GetMessage(CultureInfo.InvariantCulture).Should().Be(
+            $"Navigation 'Order.{run.Input.SyntaxTrees[0].ToString().Substring(diagnostic.Location.SourceSpan.Start, diagnostic.Location.SourceSpan.Length)}' has no usable foreign key: {problem}. "
+            + "Name it with [ForeignKey] (System.ComponentModel.DataAnnotations.Schema) on the navigation, or mark the navigation [ODataIgnore]");
+        run.GeneratedSources.Should().NotContain(s => s.Contains("partial class Order", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("public int CustomerId { get; set; } public Customer? Customer { get; set; }")]
+    [InlineData("public long? Buyer { get; set; } [ForeignKey(nameof(Buyer))] public Customer? Customer { get; set; }")]
+    [InlineData("public List<Line> Lines { get; set; } = new();")]
+    [InlineData("[ForeignKey(nameof(Line.OrderNumber))] public List<Line> Numbered { get; set; } = new();")]
+    [InlineData("[ODataIgnore] public Customer? Customer { get; set; }")]
+    public void A_foreign_key_by_convention_or_ForeignKey_or_an_ignored_navigation_needs_no_diagnostic(string members)
+    {
+        // Line.OrderId matches OrderDto by convention: the Dto suffix is dropped.
+        var run = Run($$"""
+            using System.ComponentModel.DataAnnotations.Schema;
+            [ODataEntity] public partial class OrderDto { public int Id { get; set; } {{members.Replace("public Customer", "public CustomerDto", StringComparison.Ordinal)}} }
+            [ODataEntity] public partial class CustomerDto { public int Id { get; set; } }
+            [ODataEntity] public partial class Line { public int Id { get; set; } public short OrderId { get; set; } public int OrderNumber { get; set; } }
+            """);
+
+        run.GeneratorDiagnostics.Should().BeEmpty();
+        run.CompilationErrors.Should().BeEmpty();
     }
 
     [Fact]

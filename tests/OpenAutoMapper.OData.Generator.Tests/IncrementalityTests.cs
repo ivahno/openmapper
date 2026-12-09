@@ -24,6 +24,7 @@ public sealed class IncrementalityTests
         public sealed partial class LineDto
         {
             public int Id { get; set; }
+            public int OrderId { get; set; }
             public OrderDto? Order { get; set; }
         }
 

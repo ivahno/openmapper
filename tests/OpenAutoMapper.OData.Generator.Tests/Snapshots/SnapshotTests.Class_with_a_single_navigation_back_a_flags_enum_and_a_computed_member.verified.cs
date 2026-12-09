@@ -36,20 +36,24 @@ partial class OrderLineDto : global::OpenAutoMapper.OData.IODataEntity<global::S
           <Property Name="Product" Type="Edm.String" Nullable="false"/>
           <Property Name="Options" Type="Shop.LineOptions" Nullable="false"/>
           <Property Name="Display" Type="Edm.String" Nullable="false"/>
-          <NavigationProperty Name="Order" Type="Shop.OrderDto" Nullable="true"/>
+          <NavigationProperty Name="Order" Type="Shop.OrderDto" Nullable="false">
+            <ReferentialConstraint Property="OrderId" ReferencedProperty="Id"/>
+          </NavigationProperty>
         </EntityType>
         """;
 
-    /// <summary>The member table, key, navigations and CSDL of OrderLineDto (ADR 0004 D2).</summary>
-    public static global::OpenAutoMapper.OData.ODataEntityType EntityType { get; } = new(
+    private static readonly global::OpenAutoMapper.OData.ODataEntityType __odata_type = new(
         "Shop", "OrderLineDto", __odata_members,
         new int[] { 0 },
         new global::OpenAutoMapper.OData.ODataNavigation[]
         {
-            new("Order", "Order", false, static () => global::Shop.OrderDto.EntityType),
+            new("Order", "Order", false, "OrderId", static () => global::OpenAutoMapper.OData.ODataEntityType.Of<global::Shop.OrderDto>()),
         },
         new global::OpenAutoMapper.OData.ODataEnumType[] { __odata_enum0 },
         __odata_csdl);
+
+    /// <summary>The member table, key, navigations and CSDL of OrderLineDto (ADR 0004 D2).</summary>
+    static global::OpenAutoMapper.OData.ODataEntityType global::OpenAutoMapper.OData.IODataEntity<global::Shop.OrderLineDto>.EntityType => __odata_type;
 
     private static readonly global::System.Text.Json.JsonEncodedText __Id = global::System.Text.Json.JsonEncodedText.Encode("Id");
     private static readonly global::System.Text.Json.JsonEncodedText __OrderId = global::System.Text.Json.JsonEncodedText.Encode("OrderId");
@@ -58,7 +62,7 @@ partial class OrderLineDto : global::OpenAutoMapper.OData.IODataEntity<global::S
     private static readonly global::System.Text.Json.JsonEncodedText __Display = global::System.Text.Json.JsonEncodedText.Encode("Display");
 
     /// <summary>Writes the members whose ordinal is not -1, in declaration order.</summary>
-    public static void WriteSelected(global::System.Text.Json.Utf8JsonWriter w, global::System.Data.Common.DbDataReader r, global::System.ReadOnlySpan<int> o)
+    static void global::OpenAutoMapper.OData.IODataEntity<global::Shop.OrderLineDto>.WriteSelected(global::System.Text.Json.Utf8JsonWriter w, global::System.Data.Common.DbDataReader r, global::System.ReadOnlySpan<int> o)
     {
         int i;
         if ((i = o[0]) >= 0) w.WriteNumber(__Id, r.GetInt32(i));
@@ -71,7 +75,7 @@ partial class OrderLineDto : global::OpenAutoMapper.OData.IODataEntity<global::S
     private static readonly global::Shop.OrderLineDto __odata_defaults = new global::Shop.OrderLineDto();
 
     /// <summary>Creates the view model from the current row; members at ordinal -1 keep their defaults, navigations stay as initialized.</summary>
-    public static global::Shop.OrderLineDto Read(global::System.Data.Common.DbDataReader r, global::System.ReadOnlySpan<int> o)
+    static global::Shop.OrderLineDto global::OpenAutoMapper.OData.IODataEntity<global::Shop.OrderLineDto>.Read(global::System.Data.Common.DbDataReader r, global::System.ReadOnlySpan<int> o)
     {
         int i;
         return new global::Shop.OrderLineDto

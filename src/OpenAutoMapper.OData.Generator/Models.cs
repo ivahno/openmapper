@@ -16,7 +16,6 @@ internal sealed record EntityModel(
     string Declaration,
     EquatableArray<string> Containers,
     string HintName,
-    bool HidesBase,
     EquatableArray<MemberModel> Members,
     EquatableArray<NavigationModel> Navigations,
     EquatableArray<EnumModel> Enums,
@@ -32,7 +31,14 @@ internal sealed record EntityResult(EntityModel? Entity, EquatableArray<Diagnost
 /// </summary>
 internal sealed record MemberModel(string ClrName, string Name, string Kind, string TypeName, bool Nullable, int Enum, bool InInitializer);
 
-internal sealed record NavigationModel(string ClrName, string Name, string TargetTypeName, string TargetEdmName, bool IsCollection, bool Nullable);
+/// <summary>
+/// A navigation. <see cref="ForeignKey"/> is the C# name of the member that holds the key it joins on: on this type for
+/// a single-valued navigation (it holds the target's key), on the target for a collection (it holds this type's key).
+/// For a single-valued navigation, <see cref="Property"/> and <see cref="ReferencedProperty"/> are the OData names of
+/// the CSDL referential constraint: the foreign key here and the target's key; it is nullable when its foreign key is
+/// (CSDL ties the principal's multiplicity to the dependent properties' nullability).
+/// </summary>
+internal sealed record NavigationModel(string ClrName, string Name, string TargetTypeName, string TargetEdmName, bool IsCollection, bool Nullable, string ForeignKey, string? Property, string? ReferencedProperty);
 
 internal sealed record EnumModel(string EdmNamespace, string Name, string UnderlyingEdmType, bool IsFlags, EquatableArray<string> Names, EquatableArray<long> Values);
 

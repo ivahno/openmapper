@@ -30,6 +30,9 @@ internal static class ODataDiagnostics
     public static readonly DiagnosticDescriptor InvalidName = Error("OMODATA008", "OData name is not a valid identifier",
         "The OData name '{1}' of '{0}' is not an OData identifier (a letter or '_', then letters, digits or '_', at most 128 characters)");
 
+    public static readonly DiagnosticDescriptor NoForeignKey = Error("OMODATA009", "Navigation without a usable foreign key",
+        "Navigation '{0}.{1}' has no usable foreign key: {2}. Name it with [ForeignKey] (System.ComponentModel.DataAnnotations.Schema) on the navigation, or mark the navigation [ODataIgnore]");
+
     private static DiagnosticDescriptor Error(string id, string title, string message) =>
         new(id, title, message, Category, DiagnosticSeverity.Error, isEnabledByDefault: true);
 }

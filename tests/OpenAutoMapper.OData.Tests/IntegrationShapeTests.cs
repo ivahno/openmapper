@@ -106,7 +106,7 @@ public sealed class TFresh : IODataEntity<TFresh>
     public List<TLine> Lines { get; init; } = [];
 
     public static ODataEntityType EntityType => new(Gen.Ns, "TFresh", [new ODataMember(0, "Id", "Id", ValueKind.Int32, false)], [0],
-        [new ODataNavigation("Lines", nameof(Lines), true, static () => new ODataEntityType(Gen.Ns, "TLine", TLine.EntityType.Members, [0], [], [], TLine.EntityType.Csdl))],
+        [new ODataNavigation("Lines", nameof(Lines), true, "OrderId", static () => new ODataEntityType(Gen.Ns, "TLine", TLine.EntityType.Members, [0], [], [], TLine.EntityType.Csdl))],
         [], "<EntityType Name=\"TFresh\"/>\n");
 
     public static void WriteSelected(Utf8JsonWriter writer, DbDataReader reader, ReadOnlySpan<int> ordinals)

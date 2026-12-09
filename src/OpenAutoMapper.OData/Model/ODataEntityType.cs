@@ -16,7 +16,15 @@ public sealed class ODataEntityType
         Navigations = navigations;
         Enums = enums;
         Csdl = csdl;
+        foreach (var navigation in navigations)
+        {
+            navigation.Declaring = this;
+        }
     }
+
+    /// <summary>The entity type of a view model: what the OData generator implements as <c>IODataEntity&lt;T&gt;.EntityType</c>.</summary>
+    public static ODataEntityType Of<T>()
+        where T : IODataEntity<T> => T.EntityType;
 
     public string Namespace { get; }
 
@@ -42,6 +50,10 @@ public sealed class ODataEntityType
     public ODataMember? FindMember(ReadOnlySpan<char> name) => Find(Members, name, static m => m.Name);
 
     public ODataNavigation? FindNavigation(ReadOnlySpan<char> name) => Find(Navigations, name, static n => n.Name);
+
+    /// <summary>The scalar member with a C# name, for keys the generator names; a missing one is a broken model.</summary>
+    internal ODataMember ByClrName(string clrName) =>
+        Array.Find(Members, m => m.ClrName == clrName) ?? throw new InvalidOperationException($"{FullName} has no scalar member '{clrName}'.");
 
     private static TItem? Find<TItem>(TItem[] items, ReadOnlySpan<char> name, Func<TItem, string> nameOf)
         where TItem : class
@@ -102,16 +114,22 @@ public sealed class ODataMember
     public string EdmType => Enum is { } e ? e.FullName : EdmTypes.Of(Kind);
 }
 
-/// <summary>A navigation member: absent from the payload unless expanded; filled from a child source.</summary>
+/// <summary>
+/// A navigation member: absent from the payload unless expanded. Its rows come from the entity set mapped for its target
+/// type, joined on the target's key and <see cref="ForeignKey"/>.
+/// </summary>
 public sealed class ODataNavigation
 {
     private readonly Func<ODataEntityType> _target;
+    private ODataMember? _parentKey;
+    private ODataMember? _childKey;
 
-    public ODataNavigation(string name, string clrName, bool isCollection, Func<ODataEntityType> target)
+    public ODataNavigation(string name, string clrName, bool isCollection, string foreignKey, Func<ODataEntityType> target)
     {
         Name = name;
         ClrName = clrName;
         IsCollection = isCollection;
+        ForeignKey = foreignKey;
         _target = target;
         JsonName = JsonEncodedText.Encode(name);
         CountJsonName = JsonEncodedText.Encode(name + "@odata.count");
@@ -119,13 +137,28 @@ public sealed class ODataNavigation
 
     public string Name { get; }
 
-    /// <summary>The C# member name, matched against the developer's <c>o => o.Lines</c>.</summary>
+    /// <summary>The C# member name.</summary>
     public string ClrName { get; }
 
     public bool IsCollection { get; }
 
+    /// <summary>
+    /// The C# name of the member that holds the key the navigation joins on: on the declaring type for a single-valued
+    /// navigation (it holds the target's key), on the target for a collection (it holds the declaring type's key).
+    /// </summary>
+    public string ForeignKey { get; }
+
     /// <summary>Lazy, so two entity types can point at each other without a static-initialization cycle.</summary>
     public ODataEntityType Target => _target();
+
+    /// <summary>The type that declares the navigation (set by its <see cref="ODataEntityType"/>).</summary>
+    internal ODataEntityType Declaring { get; set; } = null!;
+
+    /// <summary>The member of the declaring type a child row's <see cref="ChildKey"/> equals.</summary>
+    internal ODataMember ParentKey => _parentKey ??= IsCollection ? Declaring.Members[Declaring.Key[0]] : Declaring.ByClrName(ForeignKey);
+
+    /// <summary>The member of the target type that identifies the parent a row belongs to.</summary>
+    internal ODataMember ChildKey => _childKey ??= IsCollection ? Target.ByClrName(ForeignKey) : Target.Members[Target.Key[0]];
 
     public JsonEncodedText JsonName { get; }
 

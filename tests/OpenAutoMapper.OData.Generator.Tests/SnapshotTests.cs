@@ -107,13 +107,14 @@ public sealed class SnapshotTests
                     public required string Name { get; init; }
                     public string? City { get; set; }
                     public required List<Supplier> Partners { get; init; }
+                    public string? SupplierId { get; set; }
                 }
             }
         }
         """, "Supplier");
 
     [Fact]
-    public Task Entity_deriving_from_an_entity_hides_the_base_members() => Verify(GeneratorHarness.Usings + """
+    public Task Entity_deriving_from_an_entity_implements_the_interface_for_itself() => Verify(GeneratorHarness.Usings + """
 
         [ODataEntity]
         public partial class Animal
@@ -216,12 +217,12 @@ public sealed class SnapshotTests
             namespace Shop;
 
             [ODataEntity] public partial class Order { public int Id { get; set; } public {{type}} Lines { get; set; } = null!; }
-            [ODataEntity] public partial class Line { public int Id { get; set; } }
+            [ODataEntity] public partial class Line { public int Id { get; set; } public long OrderId { get; set; } }
             """);
 
         run.GeneratorDiagnostics.Should().BeEmpty();
         run.CompilationErrors.Should().BeEmpty();
-        run.Source("Order").Should().Contain("new(\"Lines\", \"Lines\", true, static () => global::Shop.Line.EntityType)")
+        run.Source("Order").Should().Contain("new(\"Lines\", \"Lines\", true, \"OrderId\", static () => global::OpenAutoMapper.OData.ODataEntityType.Of<global::Shop.Line>())")
             .And.Contain("<NavigationProperty Name=\"Lines\" Type=\"Collection(Shop.Line)\"/>");
     }
 
@@ -236,6 +237,7 @@ public sealed class SnapshotTests
             {
                 public int Id { get; set; }
                 public string Name { get; set; }
+                public int? ParentId { get; set; }
                 public Legacy Parent { get; set; }
             }
             """);
@@ -244,7 +246,8 @@ public sealed class SnapshotTests
         run.GeneratedCodeWarnings.Should().BeEmpty();
         var source = run.Source("Legacy");
         source.Should().Contain("new(1, \"Name\", \"Name\", global::OpenAutoMapper.Sql.Composition.ValueKind.String, true)")
-            .And.Contain("<NavigationProperty Name=\"Parent\" Type=\"Default.Legacy\" Nullable=\"true\"/>")
+            .And.Contain("<NavigationProperty Name=\"Parent\" Type=\"Default.Legacy\" Nullable=\"true\">")
+            .And.Contain("<ReferentialConstraint Property=\"ParentId\" ReferencedProperty=\"Id\"/>")
             .And.Contain("if (r.IsDBNull(i)) w.WriteNull(__Name);");
     }
 

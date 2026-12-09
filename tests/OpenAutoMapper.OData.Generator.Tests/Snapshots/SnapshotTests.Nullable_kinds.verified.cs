@@ -60,13 +60,15 @@ partial class NullableKinds : global::OpenAutoMapper.OData.IODataEntity<global::
         </EntityType>
         """;
 
-    /// <summary>The member table, key, navigations and CSDL of NullableKinds (ADR 0004 D2).</summary>
-    public static global::OpenAutoMapper.OData.ODataEntityType EntityType { get; } = new(
+    private static readonly global::OpenAutoMapper.OData.ODataEntityType __odata_type = new(
         "Kinds", "NullableKinds", __odata_members,
         new int[] { 0 },
         global::System.Array.Empty<global::OpenAutoMapper.OData.ODataNavigation>(),
         new global::OpenAutoMapper.OData.ODataEnumType[] { __odata_enum0 },
         __odata_csdl);
+
+    /// <summary>The member table, key, navigations and CSDL of NullableKinds (ADR 0004 D2).</summary>
+    static global::OpenAutoMapper.OData.ODataEntityType global::OpenAutoMapper.OData.IODataEntity<global::Kinds.NullableKinds>.EntityType => __odata_type;
 
     private static readonly global::System.Text.Json.JsonEncodedText __Id = global::System.Text.Json.JsonEncodedText.Encode("Id");
     private static readonly global::System.Text.Json.JsonEncodedText __Boolean = global::System.Text.Json.JsonEncodedText.Encode("Boolean");
@@ -86,7 +88,7 @@ partial class NullableKinds : global::OpenAutoMapper.OData.IODataEntity<global::
     private static readonly global::System.Text.Json.JsonEncodedText __Mode = global::System.Text.Json.JsonEncodedText.Encode("Mode");
 
     /// <summary>Writes the members whose ordinal is not -1, in declaration order.</summary>
-    public static void WriteSelected(global::System.Text.Json.Utf8JsonWriter w, global::System.Data.Common.DbDataReader r, global::System.ReadOnlySpan<int> o)
+    static void global::OpenAutoMapper.OData.IODataEntity<global::Kinds.NullableKinds>.WriteSelected(global::System.Text.Json.Utf8JsonWriter w, global::System.Data.Common.DbDataReader r, global::System.ReadOnlySpan<int> o)
     {
         int i;
         if ((i = o[0]) >= 0) w.WriteNumber(__Id, r.GetInt64(i));
@@ -110,7 +112,7 @@ partial class NullableKinds : global::OpenAutoMapper.OData.IODataEntity<global::
     private static readonly global::Kinds.NullableKinds __odata_defaults = new global::Kinds.NullableKinds();
 
     /// <summary>Creates the view model from the current row; members at ordinal -1 keep their defaults, navigations stay as initialized.</summary>
-    public static global::Kinds.NullableKinds Read(global::System.Data.Common.DbDataReader r, global::System.ReadOnlySpan<int> o)
+    static global::Kinds.NullableKinds global::OpenAutoMapper.OData.IODataEntity<global::Kinds.NullableKinds>.Read(global::System.Data.Common.DbDataReader r, global::System.ReadOnlySpan<int> o)
     {
         int i;
         return new global::Kinds.NullableKinds

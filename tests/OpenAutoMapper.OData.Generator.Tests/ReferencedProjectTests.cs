@@ -19,6 +19,7 @@ public sealed class ReferencedProjectTests
         {
             [Key] public string Code { get; init; } = "";
             public Tier Tier { get; init; }
+            [JsonPropertyName("order")] public int? OrderId { get; init; }
         }
 
         public enum Tier { Basic, Gold }
@@ -27,6 +28,7 @@ public sealed class ReferencedProjectTests
     private const string App = GeneratorHarness.Usings + """
 
         using System.Buffers;
+        using System.ComponentModel.DataAnnotations.Schema;
         using System.Text;
         using System.Text.Json;
 
@@ -37,7 +39,8 @@ public sealed class ReferencedProjectTests
         {
             public int Id { get; set; }
             public Lib.Tier Tier { get; set; }
-            public Lib.CustomerDto Customer { get; set; } = null!;
+            public string CustomerCode { get; set; } = "";
+            [ForeignKey(nameof(CustomerCode))] public Lib.CustomerDto Customer { get; set; } = null!;
             public Lib.CustomerDto[] Others { get; set; } = Array.Empty<Lib.CustomerDto>();
         }
 
@@ -45,11 +48,15 @@ public sealed class ReferencedProjectTests
         {
             public static string Run(System.Data.Common.DbDataReader row)
             {
-                var order = OrderDto.EntityType;
-                var customer = order.FindNavigation("Customer")!.Target;
-                return order.FullName + " -> " + customer.FullName + " key " + customer.Members[customer.Key[0]].Name
-                    + " " + Write<Lib.CustomerDto>(row) + " " + Lib.CustomerDto.Read(row, new[] { 0, 1 }).Tier;
+                var order = ODataEntityType.Of<OrderDto>();
+                var customer = order.FindNavigation("Customer")!;
+                var others = order.FindNavigation("Others")!;
+                return order.FullName + " -> " + customer.Target.FullName + " key " + customer.Target.Members[customer.Target.Key[0]].Name
+                    + " on " + customer.ForeignKey + ", others on " + others.ForeignKey
+                    + " " + Write<Lib.CustomerDto>(row) + " " + Read<Lib.CustomerDto>(row).Tier;
             }
+
+            private static T Read<T>(System.Data.Common.DbDataReader row) where T : IODataEntity<T> => T.Read(row, new[] { 0, 1, -1 });
 
             private static string Write<T>(System.Data.Common.DbDataReader row) where T : IODataEntity<T>
             {
@@ -57,7 +64,7 @@ public sealed class ReferencedProjectTests
                 using (var writer = new Utf8JsonWriter(buffer))
                 {
                     writer.WriteStartObject();
-                    T.WriteSelected(writer, row, new[] { 0, 1 });
+                    T.WriteSelected(writer, row, new[] { 0, 1, -1 });
                     writer.WriteEndObject();
                 }
 
@@ -78,14 +85,15 @@ public sealed class ReferencedProjectTests
         app.GeneratorDiagnostics.Should().BeEmpty();
         app.CompilationErrors.Should().BeEmpty();
         var source = app.Source("OrderDto");
-        source.Should().Contain("new(\"Customer\", \"Customer\", false, static () => global::Lib.CustomerDto.EntityType)")
+        source.Should().Contain("new(\"Customer\", \"Customer\", false, \"CustomerCode\", static () => global::OpenAutoMapper.OData.ODataEntityType.Of<global::Lib.CustomerDto>())")
             .And.Contain("<NavigationProperty Name=\"Others\" Type=\"Collection(Lib.CustomerDto)\"/>")
+            .And.Contain("<ReferentialConstraint Property=\"CustomerCode\" ReferencedProperty=\"Code\"/>")
             .And.Contain("<Property Name=\"Tier\" Type=\"Lib.Tier\" Nullable=\"false\"/>");
 
         var assemblies = GeneratorHarness.Load(libraryImage, app.Emit());
         var run = assemblies[1].GetType("App.Probe")!.GetMethod("Run")!;
         var result = (string)run.Invoke(null, [new Testing.FakeDataReader("C-1", 1)])!;
 
-        result.Should().Be("""App.OrderDto -> Lib.CustomerDto key Code {"Code":"C-1","Tier":"Gold"} Gold""");
+        result.Should().Be("""App.OrderDto -> Lib.CustomerDto key Code on CustomerCode, others on OrderId {"Code":"C-1","Tier":"Gold"} Gold""");
     }
 }

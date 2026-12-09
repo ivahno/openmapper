@@ -102,8 +102,8 @@ public sealed class TOrder : IODataEntity<TOrder>
 
     public static ODataEntityType EntityType { get; } = new(Gen.Ns, "TOrder", _members, [0],
     [
-        new ODataNavigation("Lines", nameof(Lines), true, static () => TLine.EntityType),
-        new ODataNavigation("Customer", nameof(Customer), false, static () => TCustomer.EntityType),
+        new ODataNavigation("Lines", nameof(Lines), true, "OrderId", static () => TLine.EntityType),
+        new ODataNavigation("Customer", nameof(Customer), false, "CustomerId", static () => TCustomer.EntityType),
     ], [Gen.Status, Gen.Flags], Gen.Csdl("TOrder", _members,
         "<NavigationProperty Name=\"Lines\" Type=\"Collection(Test.TLine)\"/><NavigationProperty Name=\"Customer\" Type=\"Test.TCustomer\"/>"));
 
@@ -134,7 +134,7 @@ public sealed class TLine : IODataEntity<TLine>
     public TProduct? Product { get; init; }
 
     public static ODataEntityType EntityType { get; } = new(Gen.Ns, "TLine", _members, [0],
-        [new ODataNavigation("Product", nameof(Product), false, static () => TProduct.EntityType)], [],
+        [new ODataNavigation("Product", nameof(Product), false, "ProductId", static () => TProduct.EntityType)], [],
         Gen.Csdl("TLine", _members, "<NavigationProperty Name=\"Product\" Type=\"Test.TProduct\"/>"));
 
     public static void WriteSelected(Utf8JsonWriter writer, DbDataReader reader, ReadOnlySpan<int> ordinals) => Gen.Write(_members, writer, reader, ordinals);
@@ -172,7 +172,7 @@ public sealed class TCustomer : IODataEntity<TCustomer>
     public List<TOrder> Orders { get; init; } = [];
 
     public static ODataEntityType EntityType { get; } = new(Gen.Ns, "TCustomer", _members, [0],
-        [new ODataNavigation("Orders", nameof(Orders), true, static () => TOrder.EntityType)], [],
+        [new ODataNavigation("Orders", nameof(Orders), true, "CustomerId", static () => TOrder.EntityType)], [],
         Gen.Csdl("TCustomer", _members, "<NavigationProperty Name=\"Orders\" Type=\"Collection(Test.TOrder)\"/>"));
 
     public static void WriteSelected(Utf8JsonWriter writer, DbDataReader reader, ReadOnlySpan<int> ordinals) => Gen.Write(_members, writer, reader, ordinals);
