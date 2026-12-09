@@ -11,6 +11,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `[Sql]` methods may return `SqlSource<T>` (ADR 0004 D3), the base query OData composes around: synchronous, on `SqlServerSession` or `PostgresSession`. Both generators check that the SQL is a single `SELECT` (OMSQL023) without `ORDER BY`, `TOP`, `LIMIT`, `OFFSET`/`FETCH` or `INTO` at its top level (OMSQL024), bind its columns to `T`'s members by the existing rules (navigation members bind to no column), and emit a description with the SQL cut at its parameters and each column's store type and nullability. SQL Server moves a `WITH` list before the composed `SELECT`. `oam sql prepare` and `oam sql verify` cover these methods like any other.
 
+### Security
+
+- OData (ADR 0004 D8), from a security review of the 1.3.0 OData support: the cost of a request is bounded and client
+  input yields a 400 that names the reason, never a 500. SQL Server's `indexof` no longer writes its arguments twice
+  (nested calls doubled the SQL per level), and new limits cap function nesting (`MaxFunctionDepth`), composed SQL
+  (`MaxSqlLength`), `$apply` steps, any/all operators and parameters per round trip, and the rows and bytes of a
+  response (`MaxResponseRows`, `MaxResponseBytes`). `MaxNodeCount` covers the whole request. `@odata.context` and
+  `@odata.nextLink` no longer come from the `Host` header: they are path-absolute unless
+  `ODataServiceBuilder.ServiceRoot` is set. Timeouts are a 503. Option names compare ignoring ASCII case only. Both
+  dialects escape LIKE with `!`. PostgreSQL sends the CLR's date boundaries as dates, not ±infinity.
+
 ### Changed
 
 - SQL Server: the generator binds a result column to a member ignoring underscores as well as case (`created_at` fills `CreatedAt`), as the PostgreSQL generator, the runtime and `oam sql verify` already did, so the same snake_case SQL builds against both providers. A column of a member's exact name (ignoring case) wins; a column that matches two members only ignoring underscores is OMSQL002, two columns that meet one member are OMSQL019, and a member no column filled is still OMSQL011. Queries that built before generate the same code.
