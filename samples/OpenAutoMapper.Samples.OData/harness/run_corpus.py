@@ -95,7 +95,7 @@ def main():
             elif case.check:
                 case.check(body, ctx)
             passed += 1
-            note = f"  [{body['error']['code']}]" if status >= 400 else ""
+            note = (f"  [{body['error']['code']}]" if case.odata_error else "  [not an OData error]") if status >= 400 else ""
             print(f"PASS {case.name}{note}")
         except Fail as e:
             failed += 1
