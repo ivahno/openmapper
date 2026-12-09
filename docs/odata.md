@@ -280,8 +280,8 @@ ASPNETCORE_ENVIRONMENT=Development dotnet run --urls http://localhost:5080      
 ASPNETCORE_ENVIRONMENT=Development ./Shop --urls http://localhost:5080              # the published Native AOT binary
 ```
 
-A published binary runs as Production by default, on port 5000. There the hook is off, so the request below answers
-400 `MissingTenant` until authentication supplies the tenant (step 5).
+A published binary runs as Production by default, on port 5000. There the hook is off, so the request below, sent to
+port 5000, answers 400 `MissingTenant` until authentication supplies the tenant (step 5).
 
 ```sh
 curl -G -H 'X-Tenant: 1' http://localhost:5080/odata/Orders --data-urlencode '$select=Number,Total' \
@@ -315,7 +315,7 @@ public static class Tenant
             ? id
             : throw new ODataException(400, "MissingTenant", "The request has no tenant.");
 
-    // Development only: X-Tenant: 1 becomes the claim tenant=1. With JWT on, the token's claim is used instead.
+    // Development only, and never together with JWT: X-Tenant: 1 becomes the claim tenant=1, so a header alone would choose the tenant.
     public static IApplicationBuilder UseTenantHeader(this IApplicationBuilder app) => app.Use(static (ctx, next) =>
     {
         if (ctx.Request.Headers["X-Tenant"] is [{ } value])
