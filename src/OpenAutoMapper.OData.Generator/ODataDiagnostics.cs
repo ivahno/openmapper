@@ -1,0 +1,35 @@
+using Microsoft.CodeAnalysis;
+
+namespace OpenAutoMapper.OData.Generator;
+
+internal static class ODataDiagnostics
+{
+    private const string Category = "OpenAutoMapper.OData";
+
+    public static readonly DiagnosticDescriptor NotPartial = Error("OMODATA001", "[ODataEntity] type is not partial",
+        "'{0}' must be partial so that the OData generator can implement IODataEntity<T> on it");
+
+    public static readonly DiagnosticDescriptor Generic = Error("OMODATA002", "[ODataEntity] type is generic",
+        "'{0}' is generic or nested in a generic type; an OData entity type can't be generic");
+
+    public static readonly DiagnosticDescriptor NoKey = Error("OMODATA003", "[ODataEntity] type has no key",
+        "'{0}' has no key; mark a member [Key] (System.ComponentModel.DataAnnotations) or name it Id");
+
+    public static readonly DiagnosticDescriptor UnsupportedMember = Error("OMODATA004", "Member type not supported by OData",
+        "Member '{0}.{1}' has type '{2}', which OData can't expose; mark it [ODataIgnore] (complex types are not supported yet)");
+
+    public static readonly DiagnosticDescriptor DuplicateName = Error("OMODATA005", "Two members have the same OData name",
+        "Members '{1}' and '{2}' of '{0}' have the same OData name '{3}'; rename one with [JsonPropertyName] or mark it [ODataIgnore]");
+
+    public static readonly DiagnosticDescriptor StaticOrAbstract = Error("OMODATA006", "[ODataEntity] on a static or abstract type",
+        "'{0}' is {1}; [ODataEntity] needs a concrete type the generated reader can create");
+
+    public static readonly DiagnosticDescriptor NoConstructor = Error("OMODATA007", "No constructor the generated reader can call",
+        "'{0}' has no parameterless constructor and no constructor whose parameters all match members by name");
+
+    public static readonly DiagnosticDescriptor InvalidName = Error("OMODATA008", "OData name is not a valid identifier",
+        "The OData name '{1}' of '{0}' is not an OData identifier (a letter or '_', then letters, digits or '_', at most 128 characters)");
+
+    private static DiagnosticDescriptor Error(string id, string title, string message) =>
+        new(id, title, message, Category, DiagnosticSeverity.Error, isEnabledByDefault: true);
+}

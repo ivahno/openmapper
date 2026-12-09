@@ -57,6 +57,9 @@
     <PackageVersion Include="Verify.Xunit" Version="31.12.5" />
     <PackageVersion Include="Verify.SourceGenerators" Version="2.5.0" />
 
+    <!-- OData generator tests: the generated CSDL is read back by Microsoft.OData.Edm's CsdlReader (test-only, ADR 0004); 8.x because 9.x has no net8.0 build. -->
+    <PackageVersion Include="Microsoft.OData.Edm" Version="8.5.0" />
+
     <!-- Roslyn testing -->
     <PackageVersion Include="Microsoft.CodeAnalysis.CSharp.Analyzer.Testing" Version="1.1.4" />
 

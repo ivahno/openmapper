@@ -16,4 +16,29 @@
     <InternalsVisibleTo Include="OpenAutoMapper.OData.Tests" />
     <InternalsVisibleTo Include="OpenAutoMapper.OData.AspNetCore" />
   </ItemGroup>
+
+  <!-- The OData generator ships in this package (as the SQL provider packages ship theirs): a build-order reference,
+       the assembly staged into obj/ during the build and packed from that copy under analyzers/dotnet/cs, once. It has
+       no dependencies, so nothing is merged. The compiler check stops a build on a compiler too old to load it (OM0001). -->
+  <ItemGroup>
+    <ProjectReference Include="../OpenAutoMapper.OData.Generator/OpenAutoMapper.OData.Generator.csproj"
+                      ReferenceOutputAssembly="false"
+                      PrivateAssets="all" />
+  </ItemGroup>
+  <PropertyGroup>
+    <_ODataGeneratorAssemblyPath>$(MSBuildThisFileDirectory)../OpenAutoMapper.OData.Generator/bin/$(Configuration)/netstandard2.0/OpenAutoMapper.OData.Generator.dll</_ODataGeneratorAssemblyPath>
+    <_StagedODataGeneratorDir>$(BaseIntermediateOutputPath)gen-analyzer</_StagedODataGeneratorDir>
+    <_StagedODataGeneratorPath>$(_StagedODataGeneratorDir)/OpenAutoMapper.OData.Generator.dll</_StagedODataGeneratorPath>
+  </PropertyGroup>
+  <Target Name="StageODataGeneratorAnalyzer" AfterTargets="Build">
+    <Error Condition="!Exists('$(_ODataGeneratorAssemblyPath)')"
+           Text="The OData generator was not found at '$(_ODataGeneratorAssemblyPath)'; cannot bundle it into the package." />
+    <Copy SourceFiles="$(_ODataGeneratorAssemblyPath)"
+          DestinationFolder="$(_StagedODataGeneratorDir)"
+          SkipUnchangedFiles="true" />
+  </Target>
+  <ItemGroup>
+    <None Include="$(_StagedODataGeneratorPath)" Pack="true" PackagePath="analyzers/dotnet/cs" Visible="false" />
+    <None Include="$(MSBuildThisFileDirectory)../../eng/packaging/compiler-check.targets" Pack="true" PackagePath="buildTransitive/OpenAutoMapper.OData.targets" Visible="false" />
+  </ItemGroup>
 </Project>

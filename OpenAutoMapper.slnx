@@ -13,6 +13,7 @@
     <Project Path="src/OpenAutoMapper.Sql.Testing/OpenAutoMapper.Sql.Testing.csproj" />
     <Project Path="src/OpenAutoMapper.Cli/OpenAutoMapper.Cli.csproj" />
     <Project Path="src/OpenAutoMapper.OData/OpenAutoMapper.OData.csproj" />
+    <Project Path="src/OpenAutoMapper.OData.Generator/OpenAutoMapper.OData.Generator.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/OpenAutoMapper.Abstractions.Tests/OpenAutoMapper.Abstractions.Tests.csproj" />
@@ -30,6 +31,8 @@
     <Project Path="tests/OpenAutoMapper.Cli.Tests/OpenAutoMapper.Cli.Tests.csproj" />
     <Project Path="tests/OpenAutoMapper.Sql.IntegrationTests/OpenAutoMapper.Sql.IntegrationTests.csproj" />
     <Project Path="tests/OpenAutoMapper.Sql.Postgres.IntegrationTests/OpenAutoMapper.Sql.Postgres.IntegrationTests.csproj" />
+    <Project Path="tests/OpenAutoMapper.OData.Generator.Tests/OpenAutoMapper.OData.Generator.Tests.csproj" />
+    <Project Path="tests/OpenAutoMapper.OData.AotProbe/OpenAutoMapper.OData.AotProbe.csproj" />
   </Folder>
   <Folder Name="/samples/">
     <Project Path="samples/OpenAutoMapper.Samples.Basic/OpenAutoMapper.Samples.Basic.csproj" />

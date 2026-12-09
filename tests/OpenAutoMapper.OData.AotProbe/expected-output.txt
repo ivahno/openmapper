@@ -1,0 +1,8 @@
+{"Id":1,"Number":"A-1","Total":10.50,"Status":"Paid","Note":null}
+{"Id":2,"Status":"Shipped"}
+{"Id":7,"OrderId":1,"ShipOn":"2026-12-08","ShipAt":"09:30:05.5","Status":"Shipped"}
+{"Id":8,"ShipAt":null}
+Read 3 '' Shipped lines=0
+Read 9 3 2026-01-02 null New
+OpenAutoMapper.OData.AotProbe.OrderDto key=Id Id:Edm.Int32 Number:Edm.String Total:Edm.Decimal Status:OpenAutoMapper.OData.AotProbe.Status Note:Edm.String? Lines->*OpenAutoMapper.OData.AotProbe.LineDto csdl=9 lines
+OpenAutoMapper.OData.AotProbe.LineDto key=Id Id:Edm.Int32 OrderId:Edm.Int32 ShipOn:Edm.Date ShipAt:Edm.TimeOfDay? Status:OpenAutoMapper.OData.AotProbe.Status Order->OpenAutoMapper.OData.AotProbe.OrderDto csdl=9 lines
