@@ -147,7 +147,7 @@ public sealed class ODataServiceBuilder : IEndpointConventionBuilder
             foreach (var part in (prefer ?? "").Split(','))
             {
                 var p = part.Trim();
-                if (p.StartsWith("odata.maxpagesize=", StringComparison.OrdinalIgnoreCase)
+                if (p.Length > 18 && System.Text.Ascii.EqualsIgnoreCase(p.AsSpan(0, 18), "odata.maxpagesize=")
                     && int.TryParse(p.AsSpan(18), NumberStyles.None, CultureInfo.InvariantCulture, out var n) && n > 0)
                 {
                     pageSize = Math.Min(n, limits.PageSize);

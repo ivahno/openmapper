@@ -432,4 +432,36 @@ public class HardeningTests(ITestOutputHelper output)
         var customers = Composer.Query<TCustomer>("$filter=Orders/any(o: o/Lines/any(l: l/Qty gt 1) and o/Total gt 5)");
         customers.Plan.Filter.Should().NotBeNull();
     }
+
+    // ---------------- F7: option names compare ASCII-only ----------------
+
+    [Theory]
+    [InlineData("$s\u212Aip")]   // KELVIN SIGN lower-cases to 'k'
+    [InlineData("$f\u0131lter")]   // dotless i upper-cases to 'I'
+    [InlineData("$\u017Fkip")]   // long s upper-cases to 'S'
+    [InlineData("$f\u0130lter")]   // dotted capital I
+    public void A_non_ASCII_option_name_is_never_a_system_option(string name)
+    {
+        name = System.Text.RegularExpressions.Regex.Unescape(name);
+        var e = Assert.Throws<ODataException>(() => Language.ODataParser.Collect([new(name, "5")]));
+        (e.Status, e.Code).Should().Be((400, "UnknownQueryOption"));
+        Language.ODataParser.Canonical(name[1..]).Should().BeNull("without '$' it is a custom option, ignored");
+        Assert.Throws<ODataException>(() => Composer.Query<TOrder>("$expand=Lines(" + name + "=1)")).Code.Should().Be("UnknownQueryOption");
+    }
+
+    [Fact]
+    public void Values_named_by_ASCII_words_compare_ASCII_only_too()
+    {
+        // U+017F (long s) upper-cases to 'S' under OrdinalIgnoreCase.
+        Assert.Throws<ODataException>(() => Composer.Query<TOrder>("$count=fal\u017Fe")).Code.Should().Be("InvalidValue");
+        Assert.Throws<ODataException>(() => Composer.Query<TOrder>("$format=j\u017Fon")).Code.Should().Be("NotSupported");
+        Composer.Query<TOrder>("$count=FALSE&$format=JSON").Plan.Count.Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData("$SKIP", "skip")]
+    [InlineData("Filter", "filter")]
+    [InlineData("$OrderBy", "orderby")]
+    public void ASCII_option_names_stay_case_insensitive(string name, string canonical) =>
+        Language.ODataParser.Canonical(name).Should().Be(canonical);
 }

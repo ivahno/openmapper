@@ -20,17 +20,21 @@ internal static class ODataParser
 
     private static readonly string[] _forbiddenOnSingle = ["filter", "orderby", "top", "skip", "count"];
 
-    /// <summary>The canonical name of a query option, or null for a custom option (ignored).</summary>
+    /// <summary>
+    /// The canonical name of a query option, or null for a custom option (ignored). Names compare ignoring ASCII case
+    /// only: culture or Unicode case rules would fold '$s\u212Aip' (KELVIN SIGN) into $skip or '$f\u0131lter' (dotless i)
+    /// into $filter, so a name with any non-ASCII character is never a system option.
+    /// </summary>
     public static string? Canonical(string name, bool nested = false)
     {
         var bare = name.StartsWith('$') ? name[1..] : name;
-        var lower = bare.ToLowerInvariant();
-        if (Array.IndexOf(_supported, lower) >= 0)
+        var lower = System.Text.Ascii.IsValid(bare) ? bare.ToLowerInvariant() : null;
+        if (lower is not null && Array.IndexOf(_supported, lower) >= 0)
         {
             return lower;
         }
 
-        if (Array.IndexOf(_unsupported, lower) >= 0)
+        if (lower is not null && Array.IndexOf(_unsupported, lower) >= 0)
         {
             throw ODataException.NotSupported($"Query option '{name}'", name);
         }
@@ -94,7 +98,8 @@ internal static class ODataParser
         var root = Scope.Of(type);
         var budget = new ExpressionBudget(limits);
         string? Get(string k) => options.TryGetValue(k, out var v) ? v : null;
-        if (Get("format") is { } format && !format.Equals("json", StringComparison.OrdinalIgnoreCase) && !format.StartsWith("application/json", StringComparison.OrdinalIgnoreCase))
+        if (Get("format") is { } format && !System.Text.Ascii.EqualsIgnoreCase(format, "json")
+            && !(format.Length >= 16 && System.Text.Ascii.EqualsIgnoreCase(format.AsSpan(0, 16), "application/json")))
         {
             throw ODataException.NotSupported($"$format={format}", "$format");
         }
@@ -201,8 +206,8 @@ internal static class ODataParser
     }
 
     private static bool ParseBool(string text, string target) =>
-        text.Equals("true", StringComparison.OrdinalIgnoreCase) ? true
-        : text.Equals("false", StringComparison.OrdinalIgnoreCase) ? false
+        System.Text.Ascii.EqualsIgnoreCase(text, "true") ? true
+        : System.Text.Ascii.EqualsIgnoreCase(text, "false") ? false
         : throw ODataException.BadRequest("InvalidValue", $"{target} must be true or false.", target);
 
     private static SqlValue ParseKey(ODataEntityType type, string text)

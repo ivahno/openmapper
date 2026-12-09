@@ -870,4 +870,11 @@ CASES += [
     Case("any-nested-through-variable", "/odata/Customers", {"$filter": "Orders/any(o: o/Lines/any(l: l/Quantity ge 9) and o/Total gt 100)", "$select": "Id"}, stage=S9,
          check=lambda b, c: expect([r["Id"] for r in b["value"]] == [cu["id"] for cu in customers_of(c) if any(
              o["customer_id"] == cu["id"] and o["total"] > 100 and any(l["quantity"] >= 9 for l in c.lines_of(o["id"])) for o in c.orders())], f"{b}")),
+
+    # F7: option names compare ignoring ASCII case only: $s\u212Aip (KELVIN SIGN) was $skip.
+    Case("err-kelvin-skip", "/odata/Orders", raw_query="%24s%E2%84%AAip=5", status=400, stage=S9),
+    Case("err-dotless-i-filter", "/odata/Orders", raw_query="%24f%C4%B1lter=Id%20eq%201", status=400, stage=S9),
+    Case("kelvin-without-dollar-is-a-custom-option", "/odata/Orders", raw_query="s%E2%84%AAip=5&%24select=Id", stage=S9, check=ids_where(lambda o, c: True)),
+    Case("ascii-case-insensitive-option", "/odata/Orders", raw_query="%24SKIP=5&%24ORDERBY=Id&%24Select=Id", stage=S9,
+         check=lambda b, c: expect(ids(b) == sorted(o["id"] for o in c.orders())[5:], f"{ids(b)}")),
 ]
