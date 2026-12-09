@@ -42,7 +42,7 @@ internal sealed class SqlComposer
     private readonly ODataQueryPlan _plan;
     private readonly SqlSource _root;
     private readonly ISqlDialect _d;
-    private readonly IReadOnlyDictionary<ODataNavigation, Expansion> _expansions;
+    private readonly IReadOnlyDictionary<(string Type, string Navigation), Expansion> _expansions;
     private readonly Dictionary<Scope, (string Alias, SqlSource? Source)> _bindings = [];
     private readonly Dictionary<LiteralExpr, SqlParam> _literals = [];
     private readonly Dictionary<PLike, SqlParam> _patterns = [];
@@ -55,7 +55,7 @@ internal sealed class SqlComposer
     private int _lambdaDepth;
     private int _nextNodeId;
 
-    public SqlComposer(ODataQueryPlan plan, SqlSource root, IReadOnlyDictionary<ODataNavigation, Expansion> expansions)
+    public SqlComposer(ODataQueryPlan plan, SqlSource root, IReadOnlyDictionary<(string Type, string Navigation), Expansion> expansions)
     {
         _plan = plan;
         _root = root;
@@ -77,17 +77,17 @@ internal sealed class SqlComposer
         }
 
         _filter = filter;
-        _nodes = BuildNodes(plan.Expand, null);
+        _nodes = BuildNodes(plan.Expand, plan.EntityType, null);
     }
 
-    private ExpandNode[] BuildNodes(ExpandSpec[] specs, ExpandNode? parent)
+    private ExpandNode[] BuildNodes(ExpandSpec[] specs, ODataEntityType declaring, ExpandNode? parent)
     {
         var nodes = new ExpandNode[specs.Length];
         for (var i = 0; i < specs.Length; i++)
         {
-            var node = new ExpandNode(specs[i], ExpansionFor(specs[i].Navigation), parent, ++_nextNodeId);
+            var node = new ExpandNode(specs[i], ExpansionFor(declaring, specs[i].Navigation), parent, ++_nextNodeId);
             _bindings[specs[i].Scope] = (node.Alias, node.Expansion.Child);
-            node.Children = BuildNodes(specs[i].Expand, node);
+            node.Children = BuildNodes(specs[i].Expand, specs[i].Scope.Entity!, node);
             nodes[i] = node;
         }
 
@@ -224,8 +224,8 @@ internal sealed class SqlComposer
         w.Append("(\n").Template(source.Description.Sql, source.Parameters).Append("\n)");
     }
 
-    private Expansion ExpansionFor(ODataNavigation nav) =>
-        _expansions.TryGetValue(nav, out var e) ? e
+    private Expansion ExpansionFor(ODataEntityType declaring, ODataNavigation nav) =>
+        _expansions.TryGetValue((declaring.FullName, nav.Name), out var e) ? e
         : throw new ODataException(501, "NotImplemented", $"Navigation '{nav.Name}' has no child source on this endpoint.", nav.Name);
 
     // ---------------- statements ----------------
@@ -724,7 +724,7 @@ internal sealed class SqlComposer
     private void AppendExists(SqlWriter w, PExists x)
     {
         var a = x.Source;
-        var expansion = ExpansionFor(a.Navigation);
+        var expansion = ExpansionFor(a.Outer.Entity!, a.Navigation);
         CheckSession(expansion.Child);
         var alias = "l" + (++_lambdaDepth).ToString(CultureInfo.InvariantCulture);
         _bindings[a.Lambda] = (alias, expansion.Child);
@@ -895,7 +895,7 @@ internal sealed class SqlComposer
     private SqlSource SourceOf(Scope scope) =>
         scope == _plan.Root ? _root
         : _bindings.TryGetValue(scope, out var b) && b.Source is not null ? b.Source
-        : scope.Navigation is { } nav ? ExpansionFor(nav).Child
+        : scope.Navigation is { } nav ? ExpansionFor(scope.Parent!.Entity!, nav).Child
         : throw new InvalidOperationException("Unbound scope");
 
     /// <summary>

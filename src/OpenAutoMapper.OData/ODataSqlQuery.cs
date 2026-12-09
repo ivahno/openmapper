@@ -22,7 +22,8 @@ public sealed class ODataSqlQuery<T>
 {
     private readonly ODataQuery<T> _query;
     private readonly SqlSource<T> _source;
-    private readonly Dictionary<ODataNavigation, Expansion> _expansions = [];
+    // Keyed by the navigation's declaring type and name, so nothing depends on generated code caching one instance.
+    private readonly Dictionary<(string Type, string Navigation), Expansion> _expansions = [];
 
     internal ODataSqlQuery(ODataQuery<T> query, SqlSource<T> source)
     {
@@ -88,7 +89,7 @@ public sealed class ODataSqlQuery<T>
         var navName = MemberName(navigation);
         var nav = Array.Find(parentType.Navigations, n => n.ClrName == navName)
             ?? throw new InvalidOperationException($"'{navName}' is not a navigation of {parentType.Name}.");
-        if (nav.IsCollection != collection || nav.Target != childType)
+        if (nav.IsCollection != collection || nav.Target.FullName != childType.FullName)
         {
             throw new InvalidOperationException($"'{navName}' of {parentType.Name} navigates to {(nav.IsCollection ? "a collection of " : "")}{nav.Target.Name}.");
         }
@@ -108,7 +109,7 @@ public sealed class ODataSqlQuery<T>
             throw new InvalidOperationException($"The source of '{navName}' must use the same session as the entity set's source (one round trip on one connection).");
         }
 
-        _expansions[nav] = new Expansion(nav, source, pk, ck, collection
+        _expansions[(parentType.FullName, nav.Name)] = new Expansion(nav, source, pk, ck, collection
             ? static (node, layout, nested) => new CollectionBuffer<TChild>(node, layout, nested)
             : static (node, layout, nested) => new SingleBuffer<TChild>(node, layout, nested));
         return this;

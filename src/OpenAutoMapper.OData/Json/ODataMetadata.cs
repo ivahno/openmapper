@@ -16,7 +16,7 @@ internal static class ODataMetadata
         var types = new List<ODataEntityType>();
         void Add(ODataEntityType t)
         {
-            if (types.Contains(t))
+            if (types.Exists(x => x.FullName == t.FullName))
             {
                 return;
             }
@@ -96,7 +96,7 @@ internal static class ODataMetadata
             var bindings = new List<(ODataNavigation Navigation, string Target)>();
             foreach (var n in t.Navigations)
             {
-                var target = sets.FirstOrDefault(s => s.Type == n.Target).Name;
+                var target = sets.FirstOrDefault(s => s.Type.FullName == n.Target.FullName).Name;
                 if (target is not null)
                 {
                     bindings.Add((n, target));

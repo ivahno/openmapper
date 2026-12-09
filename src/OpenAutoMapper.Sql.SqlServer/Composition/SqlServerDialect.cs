@@ -386,18 +386,30 @@ public sealed class SqlServerDialect : ISqlDialect
         ValueKind.String => t.Type is SqlDbType.NVarChar or SqlDbType.NChar
             || (t.Type is SqlDbType.VarChar or SqlDbType.Char && IsAscii(v.Str!)),
         ValueKind.Guid => t.Type == SqlDbType.UniqueIdentifier,
-        ValueKind.DateTimeOffset => t.Type == SqlDbType.DateTimeOffset,
+        // A temporal value fits when the column's scale holds its fraction exactly (else SqlClient would round it).
+        ValueKind.DateTimeOffset => t.Type == SqlDbType.DateTimeOffset && HoldsFraction(v.Time.Ticks, t.Scale),
         ValueKind.DateTime => t.Type switch
         {
-            SqlDbType.DateTime2 => true,
-            SqlDbType.DateTime => v.DateTime >= new DateTime(1753, 1, 1),
-            SqlDbType.SmallDateTime => v.DateTime >= new DateTime(1900, 1, 1) && v.DateTime < new DateTime(2079, 6, 7),
+            SqlDbType.DateTime2 => HoldsFraction(v.DateTime.Ticks, t.Scale),
+            SqlDbType.DateTime => v.DateTime >= new DateTime(1753, 1, 1) && v.DateTime.Ticks % TimeSpan.TicksPerSecond == 0,
+            SqlDbType.SmallDateTime => v.DateTime >= new DateTime(1900, 1, 1) && v.DateTime < new DateTime(2079, 6, 7) && v.DateTime.Ticks % TimeSpan.TicksPerMinute == 0,
             _ => false,
         },
         ValueKind.DateOnly => t.Type == SqlDbType.Date,
-        ValueKind.TimeOnly => t.Type == SqlDbType.Time,
+        ValueKind.TimeOnly => t.Type == SqlDbType.Time && HoldsFraction(v.TimeOnly.Ticks, t.Scale),
         _ => false,
     };
+
+    private static bool HoldsFraction(long ticks, byte scale)
+    {
+        var unit = 1L;
+        for (var i = scale; i < 7; i++)
+        {
+            unit *= 10;
+        }
+
+        return ticks % unit == 0;
+    }
 
     private static bool IsAscii(string s)
     {
