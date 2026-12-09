@@ -92,11 +92,31 @@ public sealed class RuntimeTests
 
         all.Should().BeEquivalentTo(new Kinds.AllKinds
         {
-            Key = _key, Boolean = true, Byte = 200, Int16 = -12, Int32 = 123456, Int64 = 9007199254740993L, Single = 1.5f, Double = 0.1, Decimal = 12.50m,
-            String = "text", Guid = _key, DateTimeOffset = new DateTimeOffset(2026, 12, 8, 10, 30, 0, TimeSpan.FromHours(2)), DateTime = new DateTime(2026, 12, 8, 10, 30, 0),
-            DateOnly = new DateOnly(2026, 12, 8), TimeOnly = new TimeOnly(10, 30, 15, 250),
-            NBoolean = false, NByte = 1, NInt16 = 2, NInt32 = 3, NInt64 = 4, NSingle = float.NaN, NDouble = double.PositiveInfinity, NDecimal = -0.5m,
-            NDateTime = new DateTime(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc), NTimeOnly = new TimeOnly(7, 0),
+            Key = _key,
+            Boolean = true,
+            Byte = 200,
+            Int16 = -12,
+            Int32 = 123456,
+            Int64 = 9007199254740993L,
+            Single = 1.5f,
+            Double = 0.1,
+            Decimal = 12.50m,
+            String = "text",
+            Guid = _key,
+            DateTimeOffset = new DateTimeOffset(2026, 12, 8, 10, 30, 0, TimeSpan.FromHours(2)),
+            DateTime = new DateTime(2026, 12, 8, 10, 30, 0),
+            DateOnly = new DateOnly(2026, 12, 8),
+            TimeOnly = new TimeOnly(10, 30, 15, 250),
+            NBoolean = false,
+            NByte = 1,
+            NInt16 = 2,
+            NInt32 = 3,
+            NInt64 = 4,
+            NSingle = float.NaN,
+            NDouble = double.PositiveInfinity,
+            NDecimal = -0.5m,
+            NDateTime = new DateTime(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc),
+            NTimeOnly = new TimeOnly(7, 0),
         });
     }
 

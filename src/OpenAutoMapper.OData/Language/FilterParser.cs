@@ -320,12 +320,12 @@ internal sealed class FilterParser
                     n = new LiteralExpr(SqlValue.Of(_lx.Guid));
                     break;
                 case Tok.Enum:
-                {
-                    var enumType = FindEnum(_lx.EnumType) ?? throw _lx.Error("UnknownType", $"Enum type '{_lx.EnumType}' is not defined");
-                    var value = enumType.Parse(_lx.Str) ?? throw _lx.Error("InvalidLiteral", $"'{_lx.Str}' is not a member of {enumType.FullName}");
-                    n = new LiteralExpr(SqlValue.Of(value), enumType);
-                    break;
-                }
+                    {
+                        var enumType = FindEnum(_lx.EnumType) ?? throw _lx.Error("UnknownType", $"Enum type '{_lx.EnumType}' is not defined");
+                        var value = enumType.Parse(_lx.Str) ?? throw _lx.Error("InvalidLiteral", $"'{_lx.Str}' is not a member of {enumType.FullName}");
+                        n = new LiteralExpr(SqlValue.Of(value), enumType);
+                        break;
+                    }
 
                 case Tok.Alias:
                     return ParseAlias();

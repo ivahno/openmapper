@@ -711,18 +711,18 @@ internal sealed class SqlComposer
                 AppendValue(w, c.Right, c.Left);
                 break;
             case PLike like:
-            {
-                AppendValue(w, like.Target, null);
-                if (!_patterns.TryGetValue(like, out var pattern))
                 {
-                    var esc = _d.EscapeLike(like.Literal);
-                    var text = like.Kind switch { LikeKind.Contains => "%" + esc + "%", LikeKind.StartsWith => esc + "%", _ => "%" + esc };
-                    _patterns[like] = pattern = new SqlParam(SqlValue.Of(text), StoreTypeOf(like.Target));
-                }
+                    AppendValue(w, like.Target, null);
+                    if (!_patterns.TryGetValue(like, out var pattern))
+                    {
+                        var esc = _d.EscapeLike(like.Literal);
+                        var text = like.Kind switch { LikeKind.Contains => "%" + esc + "%", LikeKind.StartsWith => esc + "%", _ => "%" + esc };
+                        _patterns[like] = pattern = new SqlParam(SqlValue.Of(text), StoreTypeOf(like.Target));
+                    }
 
-                w.Append(like.Negated ? " NOT LIKE " : " LIKE ").Param(pattern).Append(LikeEscape);
-                break;
-            }
+                    w.Append(like.Negated ? " NOT LIKE " : " LIKE ").Param(pattern).Append(LikeEscape);
+                    break;
+                }
 
             case PIn inList:
                 AppendValue(w, inList.Target, null);
@@ -792,18 +792,18 @@ internal sealed class SqlComposer
                 w.Append(')');
                 break;
             case VFunc f:
-            {
-                var args = new Action<SqlWriter>[f.Arguments.Length];
-                for (var i = 0; i < args.Length; i++)
                 {
-                    var arg = f.Arguments[i];
-                    var argPeer = i == 0 ? null : f.Arguments[0];   // indexof/concat literals take the first argument's type
-                    args[i] = x => AppendValue(x, arg, argPeer is not null && argPeer.Kind == arg.Kind ? argPeer : null);
-                }
+                    var args = new Action<SqlWriter>[f.Arguments.Length];
+                    for (var i = 0; i < args.Length; i++)
+                    {
+                        var arg = f.Arguments[i];
+                        var argPeer = i == 0 ? null : f.Arguments[0];   // indexof/concat literals take the first argument's type
+                        args[i] = x => AppendValue(x, arg, argPeer is not null && argPeer.Kind == arg.Kind ? argPeer : null);
+                    }
 
-                _d.AppendFunction(w, f.Function, f.Arguments.Length > 0 ? f.Arguments[0].Kind : ValueKind.DateTimeOffset, args);
-                break;
-            }
+                    _d.AppendFunction(w, f.Function, f.Arguments.Length > 0 ? f.Arguments[0].Kind : ValueKind.DateTimeOffset, args);
+                    break;
+                }
 
             case VArith a:
                 w.Append('(');
