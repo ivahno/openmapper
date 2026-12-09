@@ -2,7 +2,7 @@
 #
 # Publishes tests/OpenAutoMapper.OData.AotProbe with Native AOT (TrimMode=full, IlcTreatWarningsAsErrors) and checks
 # that the OData generator's code is AOT-clean: the publish log has no warning of any kind, and the native binary
-# prints exactly expected-output.txt (JSON written from a fake DbDataReader, view models read back, the member tables).
+# prints exactly expected-output.txt (JSON written from a fake DbDataReader, the member tables).
 #
 # Usage: eng/odata-aot-probe.sh <rid>     e.g. osx-arm64, linux-x64, win-x64
 set -euo pipefail

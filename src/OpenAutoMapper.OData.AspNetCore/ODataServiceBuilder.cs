@@ -119,7 +119,12 @@ public sealed class ODataServiceBuilder<TSession> : IEndpointConventionBuilder
         where T : IODataEntity<T>
     {
         var request = ctx.Request;
-        ODataQuery.CheckLength(request.QueryString.Value?.Length ?? 0, _limits);
+        // MaxQueryLength, checked on the query string as it arrives, before it is parsed.
+        if ((request.QueryString.Value?.Length ?? 0) > _limits.MaxQueryLength)
+        {
+            throw ODataException.BadRequest("LimitExceeded", $"The query string is longer than {_limits.MaxQueryLength.ToString(CultureInfo.InvariantCulture)} characters.");
+        }
+
         var raw = new List<KeyValuePair<string, string>>();
         foreach (var (name, values) in request.Query)
         {
@@ -198,7 +203,7 @@ public sealed class ODataServiceBuilder<TSession> : IEndpointConventionBuilder
     private sealed record EntitySet(string Name, ODataEntityType Type, Func<TSession, ClaimsPrincipal, NavigationSource> Source);
 }
 
-/// <summary>The error handling and response writing every OData endpoint shares, also offered to endpoints of your own.</summary>
+/// <summary>The error handling and response writing every OData endpoint shares.</summary>
 internal static class ODataErrors
 {
     private static readonly Action<ILogger, string, Exception?> _logFailure =

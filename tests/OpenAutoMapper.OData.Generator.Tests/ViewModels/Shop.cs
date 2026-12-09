@@ -58,7 +58,7 @@ public sealed partial class OrderLineDto
     [ForeignKey(nameof(ProductId))]
     public Catalog.ProductDto Item { get; set; } = null!;
 
-    /// <summary>Computed: written from a column, never set by Read.</summary>
+    /// <summary>Computed: written from a column.</summary>
     public string Display => Product + " x" + Quantity;
 }
 

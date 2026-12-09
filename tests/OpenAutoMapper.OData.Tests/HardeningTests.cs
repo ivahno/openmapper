@@ -519,7 +519,6 @@ public class HardeningTests(ITestOutputHelper output)
         var dialect = new CannedDialect(PostgresDialect.Instance, _ => [Orders(1)]);
         var q = Composer.Query<TOrder>("$select=Id").ApplyTo(new Sources(new ClosedSession(new FakeTimeout()), dialect).Orders());
         await Assert.ThrowsAsync<FakeTimeout>(() => q.ExecuteAsync(null, CancellationToken.None));
-        await Assert.ThrowsAsync<FakeTimeout>(() => q.ToListAsync());
         dialect.Executed.Should().BeEmpty();
     }
 }

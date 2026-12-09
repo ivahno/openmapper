@@ -19,8 +19,7 @@ internal sealed record EntityModel(
     EquatableArray<MemberModel> Members,
     EquatableArray<NavigationModel> Navigations,
     EquatableArray<EnumModel> Enums,
-    EquatableArray<int> Key,
-    ReaderModel Reader);
+    EquatableArray<int> Key);
 
 /// <summary>The model of a type, or the errors that stop it from being generated.</summary>
 internal sealed record EntityResult(EntityModel? Entity, EquatableArray<DiagnosticInfo> Diagnostics);
@@ -29,7 +28,7 @@ internal sealed record EntityResult(EntityModel? Entity, EquatableArray<Diagnost
 /// A scalar member. <see cref="Kind"/> is a <c>ValueKind</c> name (for an enum, its underlying integer kind);
 /// <see cref="Enum"/> indexes <see cref="EntityModel.Enums"/>, or is -1.
 /// </summary>
-internal sealed record MemberModel(string ClrName, string Name, string Kind, string TypeName, bool Nullable, int Enum, bool InInitializer);
+internal sealed record MemberModel(string ClrName, string Name, string Kind, string TypeName, bool Nullable, int Enum);
 
 /// <summary>
 /// A navigation. <see cref="ForeignKey"/> is the C# name of the member that holds the key it joins on: on this type for
@@ -41,13 +40,6 @@ internal sealed record MemberModel(string ClrName, string Name, string Kind, str
 internal sealed record NavigationModel(string ClrName, string Name, string TargetTypeName, string TargetEdmName, bool IsCollection, bool Nullable, string ForeignKey, string? Property, string? ReferencedProperty);
 
 internal sealed record EnumModel(string EdmNamespace, string Name, string UnderlyingEdmType, bool IsFlags, EquatableArray<string> Names, EquatableArray<long> Values);
-
-/// <summary>
-/// How <c>Read</c> builds the view model: the constructor's arguments (a member index, or -1 for <c>default!</c>), the
-/// required members that aren't scalar members (set to <c>default!</c>), and whether a defaults instance is kept for
-/// members at ordinal -1 (only when the constructor takes no parameters).
-/// </summary>
-internal sealed record ReaderModel(EquatableArray<int> Arguments, EquatableArray<string> RequiredOthers, EquatableArray<string> RequiredForDefaults, bool UseDefaults);
 
 internal sealed record DiagnosticInfo(string Id, LocationInfo Location, EquatableArray<string> Arguments)
 {

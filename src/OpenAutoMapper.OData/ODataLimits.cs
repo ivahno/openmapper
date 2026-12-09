@@ -1,8 +1,8 @@
 namespace OpenAutoMapper.OData;
 
 /// <summary>
-/// The limits of an OData service (<c>MapODataService(prefix, limits)</c>) or of a query parsed without one
-/// (<c>ODataQuery.Parse(query, limits)</c>); the defaults are ADR 0004 D8's. Exceeding one is a 400 LimitExceeded.
+/// The limits of an OData service (<c>MapODataService(prefix, limits)</c>); the defaults are ADR 0004 D8's. Exceeding
+/// one is a 400 LimitExceeded.
 /// </summary>
 public sealed class ODataLimits
 {

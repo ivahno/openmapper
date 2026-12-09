@@ -6,8 +6,8 @@ using System.Text.Json;
 namespace OpenAutoMapper.OData;
 
 /// <summary>
-/// What the OData generator's code calls for values Utf8JsonWriter and DbDataReader don't write or read the way OData
-/// JSON needs them (OData JSON Format 4.01 §7.1). Not meant to be called directly.
+/// What the OData generator's code calls for values Utf8JsonWriter doesn't write the way OData JSON needs them (OData
+/// JSON Format 4.01 §7.1). Not meant to be called directly.
 /// </summary>
 [EditorBrowsable(EditorBrowsableState.Never)]
 public static class GeneratedCodeSupport
@@ -69,7 +69,7 @@ public static class GeneratedCodeSupport
         writer.WriteString(name, type.Format(ReadEnum(reader, ordinal)));
 
     /// <summary>The number an enum column holds, whatever integer type the database returns it as.</summary>
-    public static long ReadEnum(DbDataReader reader, int ordinal) => Type.GetTypeCode(reader.GetFieldType(ordinal)) switch
+    private static long ReadEnum(DbDataReader reader, int ordinal) => Type.GetTypeCode(reader.GetFieldType(ordinal)) switch
     {
         TypeCode.Byte => reader.GetByte(ordinal),
         TypeCode.Int16 => reader.GetInt16(ordinal),

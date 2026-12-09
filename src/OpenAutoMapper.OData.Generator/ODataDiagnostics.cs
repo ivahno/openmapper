@@ -22,10 +22,7 @@ internal static class ODataDiagnostics
         "Members '{1}' and '{2}' of '{0}' have the same OData name '{3}'; rename one with [JsonPropertyName] or mark it [ODataIgnore]");
 
     public static readonly DiagnosticDescriptor StaticOrAbstract = Error("OMODATA006", "[ODataEntity] on a static or abstract type",
-        "'{0}' is {1}; [ODataEntity] needs a concrete type the generated reader can create");
-
-    public static readonly DiagnosticDescriptor NoConstructor = Error("OMODATA007", "No constructor the generated reader can call",
-        "'{0}' has no parameterless constructor and no constructor whose parameters all match members by name");
+        "'{0}' is {1}; [ODataEntity] needs a concrete type");
 
     public static readonly DiagnosticDescriptor InvalidName = Error("OMODATA008", "OData name is not a valid identifier",
         "The OData name '{1}' of '{0}' is not an OData identifier (a letter or '_', then letters, digits or '_', at most 128 characters)");

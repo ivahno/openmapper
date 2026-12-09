@@ -53,18 +53,4 @@ partial record ProductDto : global::OpenAutoMapper.OData.IODataEntity<global::Ca
         if ((i = o[3]) >= 0) { if (r.IsDBNull(i)) w.WriteNull(__Discontinued); else global::OpenAutoMapper.OData.GeneratedCodeSupport.WriteDate(w, __Discontinued, r.GetFieldValue<global::System.DateOnly>(i)); }
         if ((i = o[4]) >= 0) w.WriteString(__Unit, r.GetString(i));
     }
-
-    /// <summary>Creates the view model from the current row; members at ordinal -1 keep their defaults, navigations stay as initialized.</summary>
-    static global::Catalog.ProductDto global::OpenAutoMapper.OData.IODataEntity<global::Catalog.ProductDto>.Read(global::System.Data.Common.DbDataReader r, global::System.ReadOnlySpan<int> o)
-    {
-        int i;
-        return new global::Catalog.ProductDto(
-            (i = o[0]) >= 0 ? r.GetInt32(i) : default!,
-            (i = o[1]) >= 0 ? r.GetString(i) : default!,
-            (i = o[2]) >= 0 ? r.GetDecimal(i) : default!,
-            (i = o[3]) >= 0 ? (r.IsDBNull(i) ? null : r.GetFieldValue<global::System.DateOnly>(i)) : default!)
-        {
-            Unit = (i = o[4]) >= 0 ? r.GetString(i) : default!,
-        };
-    }
 }

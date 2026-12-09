@@ -354,6 +354,11 @@ internal static class Composer
         });
     }
 
+    /// <summary>A query over <paramref name="source"/> alone: no navigation of the request may be read.</summary>
+    public static ODataSqlQuery<T> ApplyTo<T>(this ODataQuery<T> query, SqlSource<T> source)
+        where T : IODataEntity<T> =>
+        query.ApplyTo(source, target => throw new InvalidOperationException("No source for " + target.FullName));
+
     /// <summary>The composed statements of one request, joined, and the parameters with their values.</summary>
     public static (string Sql, List<(string Placeholder, SqlParam Parameter)> Parameters) Sql<T>(ODataSqlQuery<T> query, int pageSize = 100)
         where T : IODataEntity<T>

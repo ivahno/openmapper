@@ -200,16 +200,6 @@ public class ComposedSqlTests
         ps[2].Parameter.Value.Should().Be(SqlValue.Of(1));
     }
 
-    [Theory]
-    [InlineData("$expand=Customer")]
-    [InlineData("$filter=Lines/any(l: l/Qty gt 1)")]
-    public void Without_an_OData_service_a_navigation_is_not_supported(string query)
-    {
-        // Navigations read the entity set mapped for their target type, which only a service has.
-        var e = Assert.Throws<ODataException>(() => Composer.Sql(Composer.Query<TOrder>(query).ApplyTo(Sources.Postgres.Orders())));
-        (e.Status, e.Code).Should().Be((400, "NotSupported"));
-    }
-
     [Fact]
     public void Navigations_join_on_the_foreign_keys_of_the_view_models()
     {

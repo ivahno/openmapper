@@ -69,20 +69,4 @@ partial record OrderDto : global::OpenAutoMapper.OData.IODataEntity<global::Shop
         if ((i = o[3]) >= 0) global::OpenAutoMapper.OData.GeneratedCodeSupport.WriteEnum(w, __Status, r, i, __odata_enum0);
         if ((i = o[4]) >= 0) { if (r.IsDBNull(i)) w.WriteNull(__Note); else w.WriteString(__Note, r.GetString(i)); }
     }
-
-    private static readonly global::Shop.OrderDto __odata_defaults = new global::Shop.OrderDto();
-
-    /// <summary>Creates the view model from the current row; members at ordinal -1 keep their defaults, navigations stay as initialized.</summary>
-    static global::Shop.OrderDto global::OpenAutoMapper.OData.IODataEntity<global::Shop.OrderDto>.Read(global::System.Data.Common.DbDataReader r, global::System.ReadOnlySpan<int> o)
-    {
-        int i;
-        return new global::Shop.OrderDto
-        {
-            Id = (i = o[0]) >= 0 ? r.GetInt32(i) : __odata_defaults.Id,
-            Number = (i = o[1]) >= 0 ? r.GetString(i) : __odata_defaults.Number,
-            Total = (i = o[2]) >= 0 ? r.GetDecimal(i) : __odata_defaults.Total,
-            Status = (i = o[3]) >= 0 ? (global::Shop.OrderStatus)global::OpenAutoMapper.OData.GeneratedCodeSupport.ReadEnum(r, i) : __odata_defaults.Status,
-            Note = (i = o[4]) >= 0 ? (r.IsDBNull(i) ? null : r.GetString(i)) : __odata_defaults.Note,
-        };
-    }
 }

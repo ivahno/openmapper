@@ -50,7 +50,7 @@ public sealed class SnapshotTests
     public Task Class_with_a_single_navigation_back_a_flags_enum_and_a_computed_member() => Verify(Shop, "OrderLineDto");
 
     [Fact]
-    public Task Positional_record_read_through_its_constructor() => Verify(GeneratorHarness.Usings + """
+    public Task Positional_record() => Verify(GeneratorHarness.Usings + """
 
         namespace Catalog;
 
@@ -132,53 +132,6 @@ public sealed class SnapshotTests
         """, "Dog");
 
     [Fact]
-    public void A_parameterless_constructor_is_preferred_and_a_constructor_only_type_uses_its_constructor()
-    {
-        var run = GeneratorHarness.Run(GeneratorHarness.Usings + """
-
-            [ODataEntity]
-            public partial class Both
-            {
-                public Both() { }
-                public Both(int id, string name) { Id = id; Name = name; }
-                public int Id { get; set; }
-                public string Name { get; set; } = "none";
-            }
-
-            [ODataEntity]
-            public partial class GetterOnly
-            {
-                private GetterOnly() { }
-                public GetterOnly(int id) { Id = id; }
-                public int Id { get; }
-                public string? Note { get; set; }
-            }
-
-            [ODataEntity]
-            public partial class CtorOnly
-            {
-                public CtorOnly(string name, int ID) { Id = ID; Name = name; }
-                public int Id { get; }
-                public string Name { get; }
-                public string? Note { get; set; }
-            }
-            """);
-
-        run.CompilationErrors.Should().BeEmpty();
-        run.GeneratedCodeWarnings.Should().BeEmpty();
-        run.Source("Both").Should().Contain("return new global::Both\n").And.Contain("Name = (i = o[1]) >= 0 ? r.GetString(i) : __odata_defaults.Name,");
-        run.Source("GetterOnly").Should().Contain("return new global::GetterOnly(\n            (i = o[0]) >= 0 ? r.GetInt32(i) : default!)");
-        run.Source("CtorOnly").Should().Contain("""
-                    return new global::CtorOnly(
-                        (i = o[1]) >= 0 ? r.GetString(i) : default!,
-                        (i = o[0]) >= 0 ? r.GetInt32(i) : default!)
-                    {
-                        Note = (i = o[2]) >= 0 ? (r.IsDBNull(i) ? null : r.GetString(i)) : default!,
-                    };
-            """);
-    }
-
-    [Fact]
     public void Keyword_named_members_and_types_are_escaped_in_code_but_not_in_names()
     {
         var run = GeneratorHarness.Run(GeneratorHarness.Usings + """
@@ -199,7 +152,7 @@ public sealed class SnapshotTests
         run.GeneratorDiagnostics.Should().BeEmpty();
         run.CompilationErrors.Should().BeEmpty();
         run.GeneratedCodeWarnings.Should().BeEmpty();
-        run.Source("@event").Should().Contain("@class = (i = o[0]) >= 0 ? r.GetInt32(i) : __odata_defaults.@class,")
+        run.Source("@event").Should().Contain("partial class @event : ")
             .And.Contain("new(0, \"class\", \"class\", ").And.Contain("<EntityType Name=\"event\">");
     }
 

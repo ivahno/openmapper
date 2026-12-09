@@ -9,7 +9,7 @@ namespace OpenAutoMapper.OData;
 /// </summary>
 public interface IODataEntity<TSelf> where TSelf : IODataEntity<TSelf>
 {
-    /// <summary>The member table: names, kinds, key, navigations, CSDL fragment.</summary>
+    /// <summary>The member table: names, kinds, key, navigations.</summary>
     static abstract ODataEntityType EntityType { get; }
 
     /// <summary>
@@ -18,10 +18,4 @@ public interface IODataEntity<TSelf> where TSelf : IODataEntity<TSelf>
     /// member, or -1. Navigations are written by the caller.
     /// </summary>
     static abstract void WriteSelected(Utf8JsonWriter writer, DbDataReader reader, ReadOnlySpan<int> ordinals);
-
-    /// <summary>
-    /// Creates a view model from the current row: members with an ordinal of -1 keep their defaults, and navigations
-    /// stay as initialized.
-    /// </summary>
-    static abstract TSelf Read(DbDataReader reader, ReadOnlySpan<int> ordinals);
 }

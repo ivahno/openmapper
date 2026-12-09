@@ -86,77 +86,6 @@ public sealed class RuntimeTests
     }
 
     [Fact]
-    public void Read_sets_every_member_of_every_kind()
-    {
-        var all = Read<Kinds.AllKinds>(new FakeDataReader(_allKindsRow), All<Kinds.AllKinds>());
-
-        all.Should().BeEquivalentTo(new Kinds.AllKinds
-        {
-            Key = _key,
-            Boolean = true,
-            Byte = 200,
-            Int16 = -12,
-            Int32 = 123456,
-            Int64 = 9007199254740993L,
-            Single = 1.5f,
-            Double = 0.1,
-            Decimal = 12.50m,
-            String = "text",
-            Guid = _key,
-            DateTimeOffset = new DateTimeOffset(2026, 12, 8, 10, 30, 0, TimeSpan.FromHours(2)),
-            DateTime = new DateTime(2026, 12, 8, 10, 30, 0),
-            DateOnly = new DateOnly(2026, 12, 8),
-            TimeOnly = new TimeOnly(10, 30, 15, 250),
-            NBoolean = false,
-            NByte = 1,
-            NInt16 = 2,
-            NInt32 = 3,
-            NInt64 = 4,
-            NSingle = float.NaN,
-            NDouble = double.PositiveInfinity,
-            NDecimal = -0.5m,
-            NDateTime = new DateTime(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc),
-            NTimeOnly = new TimeOnly(7, 0),
-        });
-    }
-
-    [Fact]
-    public void Read_leaves_unselected_members_and_navigations_as_the_type_initializes_them()
-    {
-        var ordinals = Unselected<OrderDto>();
-        ordinals[ODataEntityType.Of<OrderDto>().FindMember("Id")!.Index] = 0;
-        ordinals[ODataEntityType.Of<OrderDto>().FindMember("Status")!.Index] = 1;
-
-        var order = Read<OrderDto>(new FakeDataReader(42, 2), ordinals);
-
-        (order.Id, order.Status, order.Total, order.CustomerCountry).Should().Be((42, OrderStatus.Shipped, 0m, (string?)null));
-        order.Number.Should().BeEmpty();
-        order.Secret.Should().Be("unset");
-        order.Lines.Should().BeEmpty().And.NotBeSameAs(Read<OrderDto>(new FakeDataReader(), Unselected<OrderDto>()).Lines);
-    }
-
-    [Fact]
-    public void Read_builds_a_positional_record_through_its_constructor()
-    {
-        var product = Read<ProductDto>(new FakeDataReader(5, "Pen", 1.25m, 2, "box", 7), All<ProductDto>());
-
-        product.Should().BeEquivalentTo(new ProductDto(5, "Pen", 1.25m, OrderStatus.Shipped) { Unit = "box", SupplierId = 7 });
-        Read<ProductDto>(new FakeDataReader(5, null), [0, -1, -1, 1, -1, -1]).LastStatus.Should().BeNull();
-    }
-
-    [Fact]
-    public void Read_sets_required_members_and_leaves_computed_ones_alone()
-    {
-        var supplier = Read<Supplier>(new FakeDataReader(3, "Acme", null, "k"), All<Supplier>());
-
-        supplier.Should().BeEquivalentTo(new Supplier { Id = 3, Name = "Acme", LowerName = null, Kept = "k", Products = null! });
-
-        var line = Read<OrderLineDto>(new FakeDataReader(1, 2, "Pen", (short)3, 1.5m, (byte)1, 9, "ignored"), All<OrderLineDto>());
-        line.Display.Should().Be("Pen x3");
-        line.Flags.Should().Be(LineOptions.Gift);
-    }
-
-    [Fact]
     public void The_member_table_follows_the_view_model()
     {
         var order = ODataEntityType.Of<OrderDto>();
@@ -215,9 +144,6 @@ public sealed class RuntimeTests
 
     private static int[] Unselected<T>()
         where T : IODataEntity<T> => Enumerable.Repeat(-1, T.EntityType.Members.Length).ToArray();
-
-    private static T Read<T>(FakeDataReader row, int[] ordinals)
-        where T : IODataEntity<T> => T.Read(row, ordinals);
 
     private static string Write<T>(FakeDataReader row, int[] ordinals)
         where T : IODataEntity<T>

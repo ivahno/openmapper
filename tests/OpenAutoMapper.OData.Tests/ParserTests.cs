@@ -36,15 +36,6 @@ public class ParserTests
     }
 
     [Fact]
-    public void Parse_reads_a_query_string_as_Request_Query_does_a_plus_is_a_space()
-    {
-        // It kept '+' as '+', so "$filter=Name+eq+'x'" from a form or a browser was a syntax error.
-        var plan = ODataQuery.Parse<TOrder>("?%24filter=Name+eq+'a+b%2Bc'&$select=Id,+Name").Plan;
-        ((LiteralExpr)((CompareExpr)plan.Filter!).Right).Value!.Value.Str.Should().Be("a b+c");
-        plan.Select.Select(m => m.Name).Should().Equal("Id", "Name");
-    }
-
-    [Fact]
     public void Control_characters_are_rejected_with_their_code_point()
     {
         Error("$filter=Name eq 'a\u0001'").Message.Should().Be("Control character U+0001 is not allowed in a string literal (position 8).");

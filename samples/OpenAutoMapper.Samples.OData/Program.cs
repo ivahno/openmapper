@@ -21,12 +21,10 @@ if (authEnabled)
 }
 
 var app = builder.Build();
-var api = app.MapGroup("");   // the OData service and /rows/Orders
 if (authEnabled)
 {
     app.UseAuthentication();
     app.UseAuthorization();
-    api.RequireAuthorization(Auth.TenantPolicy);
 }
 else
 {
@@ -37,14 +35,13 @@ else
 // makes them absolute (behind a proxy). AllowedHosts (appsettings.json) also turns away requests for other hosts.
 var serviceRoot = builder.Configuration["OData:ServiceRoot"] is { Length: > 0 } root ? new Uri(root) : null;
 #if SQLSERVER
-if (provider == "sqlserver")
-{
-    api.MapSqlServer(serviceRoot);
-}
-else
+IEndpointConventionBuilder odata = provider == "sqlserver" ? app.MapSqlServer(serviceRoot) : app.MapPostgres(serviceRoot);
+#else
+IEndpointConventionBuilder odata = app.MapPostgres(serviceRoot);
 #endif
+if (authEnabled)
 {
-    api.MapPostgres(serviceRoot);
+    odata.RequireAuthorization(Auth.TenantPolicy);   // every endpoint of the service, $metadata included
 }
 
 app.Run();

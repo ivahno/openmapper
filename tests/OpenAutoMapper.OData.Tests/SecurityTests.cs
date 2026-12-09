@@ -136,7 +136,6 @@ public class SecurityTests
         Assert.Throws<ODataException>(() => Composer.Query<TOrder>("$filter=Id in (1,2,3)", limits: limits)).Code.Should().Be("LimitExceeded");
         Assert.Throws<ODataException>(() => Composer.Query<TOrder>("$expand=Lines($expand=Product)", limits: limits)).Code.Should().Be("LimitExceeded");
         Composer.Query<TOrder>("$top=10&$filter=Lines/any(l: l/Qty gt 1)", limits: limits);
-        Assert.Throws<ODataException>(() => ODataQuery.Parse<TOrder>("$filter=Name eq '" + new string('x', 5000) + "'")).Code.Should().Be("LimitExceeded");
     }
 
     private static readonly string[] _seeds =

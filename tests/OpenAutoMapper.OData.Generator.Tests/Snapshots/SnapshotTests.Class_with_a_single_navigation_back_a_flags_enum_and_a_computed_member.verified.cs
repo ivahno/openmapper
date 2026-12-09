@@ -71,19 +71,4 @@ partial class OrderLineDto : global::OpenAutoMapper.OData.IODataEntity<global::S
         if ((i = o[3]) >= 0) global::OpenAutoMapper.OData.GeneratedCodeSupport.WriteEnum(w, __Options, r, i, __odata_enum0);
         if ((i = o[4]) >= 0) w.WriteString(__Display, r.GetString(i));
     }
-
-    private static readonly global::Shop.OrderLineDto __odata_defaults = new global::Shop.OrderLineDto();
-
-    /// <summary>Creates the view model from the current row; members at ordinal -1 keep their defaults, navigations stay as initialized.</summary>
-    static global::Shop.OrderLineDto global::OpenAutoMapper.OData.IODataEntity<global::Shop.OrderLineDto>.Read(global::System.Data.Common.DbDataReader r, global::System.ReadOnlySpan<int> o)
-    {
-        int i;
-        return new global::Shop.OrderLineDto
-        {
-            Id = (i = o[0]) >= 0 ? r.GetInt32(i) : __odata_defaults.Id,
-            OrderId = (i = o[1]) >= 0 ? r.GetInt32(i) : __odata_defaults.OrderId,
-            Product = (i = o[2]) >= 0 ? r.GetString(i) : __odata_defaults.Product,
-            Options = (i = o[3]) >= 0 ? (global::Shop.LineOptions)global::OpenAutoMapper.OData.GeneratedCodeSupport.ReadEnum(r, i) : __odata_defaults.Options,
-        };
-    }
 }

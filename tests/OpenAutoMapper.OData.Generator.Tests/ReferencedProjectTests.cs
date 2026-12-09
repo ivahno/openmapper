@@ -53,10 +53,8 @@ public sealed class ReferencedProjectTests
                 var others = order.FindNavigation("Others")!;
                 return order.FullName + " -> " + customer.Target.FullName + " key " + customer.Target.Members[customer.Target.Key[0]].Name
                     + " on " + customer.ForeignKey + ", others on " + others.ForeignKey
-                    + " " + Write<Lib.CustomerDto>(row) + " " + Read<Lib.CustomerDto>(row).Tier;
+                    + " " + Write<Lib.CustomerDto>(row);
             }
-
-            private static T Read<T>(System.Data.Common.DbDataReader row) where T : IODataEntity<T> => T.Read(row, new[] { 0, 1, -1 });
 
             private static string Write<T>(System.Data.Common.DbDataReader row) where T : IODataEntity<T>
             {
@@ -94,6 +92,6 @@ public sealed class ReferencedProjectTests
         var run = assemblies[1].GetType("App.Probe")!.GetMethod("Run")!;
         var result = (string)run.Invoke(null, [new Testing.FakeDataReader("C-1", 1)])!;
 
-        result.Should().Be("""App.OrderDto -> Lib.CustomerDto key Code on CustomerCode, others on OrderId {"Code":"C-1","Tier":"Gold"} Gold""");
+        result.Should().Be("""App.OrderDto -> Lib.CustomerDto key Code on CustomerCode, others on OrderId {"Code":"C-1","Tier":"Gold"}""");
     }
 }

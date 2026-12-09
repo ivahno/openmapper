@@ -37,37 +37,28 @@ internal sealed class NavigationSource
 /// <summary>
 /// The navigation sources of one request, each built on first use and then reused (so a type read twice binds the same
 /// parameters; the root's type reads the root source): <c>resolve</c> gives the source of the entity set mapped for a
-/// target type, from the request's session and user. Without it (a query run without an OData service) a navigation
-/// can't be read.
+/// target type, from the request's session and user.
 /// </summary>
 internal sealed class NavigationSources
 {
-    private readonly Func<ODataEntityType, NavigationSource>? _resolve;
+    private readonly Func<ODataEntityType, NavigationSource> _resolve;
     private readonly Dictionary<string, NavigationSource> _byType = new(StringComparer.Ordinal);
 
-    public NavigationSources(Func<ODataEntityType, NavigationSource>? resolve, ODataEntityType rootType, Func<NavigationSource> root)
+    public NavigationSources(Func<ODataEntityType, NavigationSource> resolve, ODataEntityType rootType, NavigationSource root)
     {
         _resolve = resolve;
-        if (resolve is not null)
-        {
-            _byType[rootType.FullName] = root();
-        }
+        _byType[rootType.FullName] = root;
     }
 
     public NavigationSource For(ODataNavigation navigation)
     {
         var target = navigation.Target;
-        if (_byType.TryGetValue(target.FullName, out var source))
+        if (!_byType.TryGetValue(target.FullName, out var source))
         {
-            return source;
+            source = _byType[target.FullName] = _resolve(target);
         }
 
-        if (_resolve is null)
-        {
-            throw ODataException.NotSupported($"Navigation '{navigation.Name}' without an OData service (it reads the entity set mapped for {target.Name})", "$filter");
-        }
-
-        return _byType[target.FullName] = _resolve(target);
+        return source;
     }
 }
 

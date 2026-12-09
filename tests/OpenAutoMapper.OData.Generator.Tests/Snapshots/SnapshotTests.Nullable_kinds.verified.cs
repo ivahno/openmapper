@@ -108,31 +108,4 @@ partial class NullableKinds : global::OpenAutoMapper.OData.IODataEntity<global::
         if ((i = o[14]) >= 0) { if (r.IsDBNull(i)) w.WriteNull(__TimeOnly); else global::OpenAutoMapper.OData.GeneratedCodeSupport.WriteTimeOfDay(w, __TimeOnly, r.GetFieldValue<global::System.TimeOnly>(i)); }
         if ((i = o[15]) >= 0) { if (r.IsDBNull(i)) w.WriteNull(__Mode); else global::OpenAutoMapper.OData.GeneratedCodeSupport.WriteEnum(w, __Mode, r, i, __odata_enum0); }
     }
-
-    private static readonly global::Kinds.NullableKinds __odata_defaults = new global::Kinds.NullableKinds();
-
-    /// <summary>Creates the view model from the current row; members at ordinal -1 keep their defaults, navigations stay as initialized.</summary>
-    static global::Kinds.NullableKinds global::OpenAutoMapper.OData.IODataEntity<global::Kinds.NullableKinds>.Read(global::System.Data.Common.DbDataReader r, global::System.ReadOnlySpan<int> o)
-    {
-        int i;
-        return new global::Kinds.NullableKinds
-        {
-            Id = (i = o[0]) >= 0 ? r.GetInt64(i) : __odata_defaults.Id,
-            Boolean = (i = o[1]) >= 0 ? (r.IsDBNull(i) ? null : r.GetBoolean(i)) : __odata_defaults.Boolean,
-            Byte = (i = o[2]) >= 0 ? (r.IsDBNull(i) ? null : r.GetByte(i)) : __odata_defaults.Byte,
-            Int16 = (i = o[3]) >= 0 ? (r.IsDBNull(i) ? null : r.GetInt16(i)) : __odata_defaults.Int16,
-            Int32 = (i = o[4]) >= 0 ? (r.IsDBNull(i) ? null : r.GetInt32(i)) : __odata_defaults.Int32,
-            Int64 = (i = o[5]) >= 0 ? (r.IsDBNull(i) ? null : r.GetInt64(i)) : __odata_defaults.Int64,
-            Single = (i = o[6]) >= 0 ? (r.IsDBNull(i) ? null : r.GetFloat(i)) : __odata_defaults.Single,
-            Double = (i = o[7]) >= 0 ? (r.IsDBNull(i) ? null : r.GetDouble(i)) : __odata_defaults.Double,
-            Decimal = (i = o[8]) >= 0 ? (r.IsDBNull(i) ? null : r.GetDecimal(i)) : __odata_defaults.Decimal,
-            String = (i = o[9]) >= 0 ? (r.IsDBNull(i) ? null : r.GetString(i)) : __odata_defaults.String,
-            Guid = (i = o[10]) >= 0 ? (r.IsDBNull(i) ? null : r.GetGuid(i)) : __odata_defaults.Guid,
-            DateTimeOffset = (i = o[11]) >= 0 ? (r.IsDBNull(i) ? null : r.GetFieldValue<global::System.DateTimeOffset>(i)) : __odata_defaults.DateTimeOffset,
-            DateTime = (i = o[12]) >= 0 ? (r.IsDBNull(i) ? null : r.GetDateTime(i)) : __odata_defaults.DateTime,
-            DateOnly = (i = o[13]) >= 0 ? (r.IsDBNull(i) ? null : r.GetFieldValue<global::System.DateOnly>(i)) : __odata_defaults.DateOnly,
-            TimeOnly = (i = o[14]) >= 0 ? (r.IsDBNull(i) ? null : r.GetFieldValue<global::System.TimeOnly>(i)) : __odata_defaults.TimeOnly,
-            Mode = (i = o[15]) >= 0 ? (r.IsDBNull(i) ? null : (global::Kinds.Mode)global::OpenAutoMapper.OData.GeneratedCodeSupport.ReadEnum(r, i)) : __odata_defaults.Mode,
-        };
-    }
 }

@@ -43,18 +43,4 @@ partial class Dog : global::OpenAutoMapper.OData.IODataEntity<global::Dog>
         if ((i = o[1]) >= 0) w.WriteString(__Name, r.GetString(i));
         if ((i = o[2]) >= 0) w.WriteBoolean(__Barks, r.GetBoolean(i));
     }
-
-    private static readonly global::Dog __odata_defaults = new global::Dog();
-
-    /// <summary>Creates the view model from the current row; members at ordinal -1 keep their defaults, navigations stay as initialized.</summary>
-    static global::Dog global::OpenAutoMapper.OData.IODataEntity<global::Dog>.Read(global::System.Data.Common.DbDataReader r, global::System.ReadOnlySpan<int> o)
-    {
-        int i;
-        return new global::Dog
-        {
-            Id = (i = o[0]) >= 0 ? r.GetInt32(i) : __odata_defaults.Id,
-            Name = (i = o[1]) >= 0 ? r.GetString(i) : __odata_defaults.Name,
-            Barks = (i = o[2]) >= 0 ? r.GetBoolean(i) : __odata_defaults.Barks,
-        };
-    }
 }

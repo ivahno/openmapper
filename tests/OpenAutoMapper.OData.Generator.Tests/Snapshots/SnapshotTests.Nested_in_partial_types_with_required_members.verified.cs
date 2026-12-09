@@ -57,22 +57,6 @@ partial class Api
                 if ((i = o[2]) >= 0) { if (r.IsDBNull(i)) w.WriteNull(__City); else w.WriteString(__City, r.GetString(i)); }
                 if ((i = o[3]) >= 0) { if (r.IsDBNull(i)) w.WriteNull(__SupplierId); else w.WriteString(__SupplierId, r.GetString(i)); }
             }
-
-            private static readonly global::Outer.Api.V1.Supplier __odata_defaults = new global::Outer.Api.V1.Supplier { Code = default!, Name = default!, Partners = default! };
-
-            /// <summary>Creates the view model from the current row; members at ordinal -1 keep their defaults, navigations stay as initialized.</summary>
-            static global::Outer.Api.V1.Supplier global::OpenAutoMapper.OData.IODataEntity<global::Outer.Api.V1.Supplier>.Read(global::System.Data.Common.DbDataReader r, global::System.ReadOnlySpan<int> o)
-            {
-                int i;
-                return new global::Outer.Api.V1.Supplier
-                {
-                    Code = (i = o[0]) >= 0 ? r.GetString(i) : __odata_defaults.Code,
-                    Name = (i = o[1]) >= 0 ? r.GetString(i) : __odata_defaults.Name,
-                    City = (i = o[2]) >= 0 ? (r.IsDBNull(i) ? null : r.GetString(i)) : __odata_defaults.City,
-                    SupplierId = (i = o[3]) >= 0 ? (r.IsDBNull(i) ? null : r.GetString(i)) : __odata_defaults.SupplierId,
-                    Partners = default!,
-                };
-            }
         }
     }
 }

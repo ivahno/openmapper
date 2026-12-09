@@ -7,8 +7,8 @@ using Microsoft.CodeAnalysis.CSharp;
 namespace OpenAutoMapper.OData.Generator;
 
 /// <summary>
-/// Writes the IODataEntity&lt;T&gt; implementation of one view model: the member table, the CSDL fragments, the select-mask
-/// JSON writer (straight-line typed getters) and the reader. The interface is implemented explicitly, so the view model
+/// Writes the IODataEntity&lt;T&gt; implementation of one view model: the member table, the CSDL fragments and the
+/// select-mask JSON writer (straight-line typed getters). The interface is implemented explicitly, so the view model
 /// gains no public member; generated names start with "__" to stay clear of its own members.
 /// </summary>
 internal static class ODataEmitter
@@ -91,8 +91,6 @@ internal static class ODataEmitter
 
         w.Line();
         WriteSelected(w, e, entity);
-        w.Line();
-        Read(w, e, entity);
 
         w.Close();
         foreach (var unused in e.Containers)
@@ -127,70 +125,6 @@ internal static class ODataEmitter
             w.Line(m.Nullable
                 ? "if ((i = o[" + k + "]) >= 0) { if (r.IsDBNull(i)) w.WriteNull(" + name + "); else " + write + "; }"
                 : "if ((i = o[" + k + "]) >= 0) " + write + ";");
-        }
-
-        w.Close();
-    }
-
-    private static void Read(Writer w, EntityModel e, string entity)
-    {
-        var reader = e.Reader;
-        var fallback = reader.UseDefaults ? null : "default!";
-        if (reader.UseDefaults)
-        {
-            // Members at ordinal -1 keep what the type's own initializers give them.
-            var required = reader.RequiredForDefaults.Count == 0 ? "()" : " { " + string.Join(", ", reader.RequiredForDefaults.Select(r => EntityReader.Escape(r) + " = default!")) + " }";
-            w.Line("private static readonly " + e.TypeName + " __odata_defaults = new " + e.TypeName + required + ";");
-            w.Line();
-        }
-
-        string Value(int k)
-        {
-            var m = e.Members[k];
-            var read = m.Enum >= 0 ? "(" + m.TypeName + ")" + Support + ".ReadEnum(r, i)" : Get(m.Kind);
-            if (m.Nullable)
-            {
-                read = "(r.IsDBNull(i) ? null : " + read + ")";
-            }
-
-            return "(i = o[" + k + "]) >= 0 ? " + read + " : " + (fallback ?? "__odata_defaults." + EntityReader.Escape(m.ClrName));
-        }
-
-        var arguments = reader.Arguments.Select(k => k >= 0 ? Value(k) : "default!").ToList();
-        var initializers = Enumerable.Range(0, e.Members.Count).Where(k => e.Members[k].InInitializer).Select(k => EntityReader.Escape(e.Members[k].ClrName) + " = " + Value(k))
-            .Concat(reader.RequiredOthers.Select(r => EntityReader.Escape(r) + " = default!"))
-            .ToList();
-
-        w.Line("/// <summary>Creates the view model from the current row; members at ordinal -1 keep their defaults, navigations stay as initialized.</summary>");
-        w.Open("static " + e.TypeName + " " + entity + ".Read(global::System.Data.Common.DbDataReader r, global::System.ReadOnlySpan<int> o)");
-        if (reader.Arguments.Any(k => k >= 0) || e.Members.Any(m => m.InInitializer))
-        {
-            w.Line("int i;");
-        }
-
-        var create = "return new " + e.TypeName;
-        if (arguments.Count > 0)
-        {
-            w.Line(create + "(");
-            for (var a = 0; a < arguments.Count; a++)
-            {
-                w.Line("    " + arguments[a] + (a < arguments.Count - 1 ? "," : initializers.Count == 0 ? ");" : ")"));
-            }
-        }
-        else
-        {
-            w.Line(create + (initializers.Count == 0 ? "();" : ""));
-        }
-
-        if (initializers.Count > 0)
-        {
-            w.Open("");
-            foreach (var initializer in initializers)
-            {
-                w.Line(initializer + ",");
-            }
-
-            w.Close(";");
         }
 
         w.Close();

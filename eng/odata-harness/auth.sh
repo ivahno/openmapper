@@ -23,10 +23,6 @@ check expired 401 -H "Authorization: Bearer $EXP" "$B/odata/Orders"
 check no-tenant-claim 403 -H "Authorization: Bearer $NOT" "$B/odata/Orders"
 check tenant-1 200 -H "Authorization: Bearer $T1" "$B/odata/Orders"
 check x-tenant-header-alone-ignored 401 -H "X-Tenant: 1" "$B/odata/Orders"
-check rows-no-token 401 "$B/rows/Orders"
-check rows-x-tenant-header-alone-ignored 401 -H "X-Tenant: 1" "$B/rows/Orders"
-check rows-no-tenant-claim 403 -H "Authorization: Bearer $NOT" "$B/rows/Orders"
-check rows-tenant-1 200 -H "Authorization: Bearer $T1" "$B/rows/Orders?%24top=1"
 c1=$(count "$T1"); c2=$(count "$T2"); c1h=$(count "$T1" -H "X-Tenant: 2")
 [ "$c1" = 40 ] && echo "PASS tenant-1-from-claim ($c1 orders)" || { echo "FAIL tenant-1-from-claim: $c1"; fail=1; }
 [ "$c2" = 20 ] && echo "PASS tenant-2-from-claim ($c2 orders)" || { echo "FAIL tenant-2-from-claim: $c2"; fail=1; }

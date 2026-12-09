@@ -67,7 +67,7 @@ TEMPLATES = [
 ]
 ALIAS_TEMPLATES = ["Total gt @x", "Status eq @x", "Id in (@x,1)", "@x", "DueDate le @x", "contains(Note,@x)"]
 ALIAS_VALUES = ["1000", "'Paid'", "'Bogus'", "null", "2026-01-01", "Total gt 5", "@y", "'%_['", "9223372036854775808", "''"]
-PATHS = ["/odata/Orders", "/odata/Orders", "/odata/Orders", "/odata/OrderLines", "/odata/Customers", "/odata/Products", "/rows/Orders"]
+PATHS = ["/odata/Orders", "/odata/Orders", "/odata/Orders", "/odata/OrderLines", "/odata/Customers", "/odata/Products"]
 STRINGS = ["", "'", "''", "%", "_", "[", "]", "[a-z]", "\\", "%_[]^-", "\u00e9t\u00e9", "\u2603", "\U0001F600", "--", "/*", "*/", ";", "x" * 3000,
            "' or 1=1 --", "\u0000x", "\t", "US", "USA", "de", "Gift", "100%_Pure"]
 

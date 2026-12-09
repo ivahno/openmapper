@@ -382,9 +382,9 @@ EOF
 # Consumer 4: OData. Installs only OpenAutoMapper.OData.AspNetCore (it must bring the OData generator through its
 # dependency on OpenAutoMapper.OData), with the mapper and the SQL Server provider in the same compilation: each of the
 # three generators an analyzer exactly once, generated code warning-free at each framework's default C# version. It runs
-# the generated code without a database: the [ODataEntity] member table through ODataQuery.Parse, and the SqlSource<T>
-# the SQL Server generator writes for a base query. It maps a service (MapODataService, MapEntitySet) without a server:
-# it builds the endpoints, which checks that every navigation leads to a mapped entity set, and serves $metadata.
+# the generated code without a database: the SqlSource<T> the SQL Server generator writes for a base query, and a service
+# (MapODataService, MapEntitySet) without a server: it builds the endpoints, which checks that every navigation leads to a
+# mapped entity set, serves $metadata, and answers requests the [ODataEntity] member table refuses with 400s.
 # With "odata-only", the consumer references the hosting package alone (the too-old SDK check below).
 write_odata_consumer() {
   local dir="$1" tfms="$2" mode="${3:-full}"
@@ -508,44 +508,42 @@ public static class Program
 {
     private static int MemberCount<T>() where T : IODataEntity<T> => T.EntityType.Members.Length;
 
-    private static string ErrorOf(string query)
+    // Runs one endpoint's request delegate without a server, as routing would call it.
+    private static async Task<(int Status, string Body)> GetAsync(WebApplication app, IReadOnlyList<RouteEndpoint> endpoints, string route, string query = "")
     {
-        try
-        {
-            ODataQuery.Parse<ItemDto>(query);
-            return "none";
-        }
-        catch (ODataException e)
-        {
-            return $"{e.Status} {e.Code}";
-        }
+        var endpoint = endpoints.Single(e => e.RoutePattern.RawText == route);
+        using var scope = app.Services.CreateScope();
+        var ctx = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
+        ctx.Request.QueryString = new QueryString(query);
+        using var body = new MemoryStream();
+        ctx.Response.Body = body;
+        await endpoint.RequestDelegate!(ctx);
+        return (ctx.Response.StatusCode, Encoding.UTF8.GetString(body.ToArray()));
     }
 
-    // Hosting without a server: the service's endpoints, built as the first request would build them, and $metadata.
-    private static async Task<(int Endpoints, string Csdl)> HostAsync()
+    // Hosting without a server: the service's endpoints, built as the first request would build them (which checks that
+    // every navigation leads to a mapped entity set); $metadata; and requests the member table answers before any
+    // database is asked: a valid one passes validation (and fails only at the database, which this test has none of).
+    private static async Task<(int Endpoints, string Csdl, string Unknown, string Limit, int Valid)> HostAsync()
     {
         var builder = WebApplication.CreateSlimBuilder();
+        builder.Logging.ClearProviders();
         builder.Services.AddScoped(_ => new SqlServerSession(new SqlConnection()));
         await using var app = builder.Build();
         var odata = app.MapODataService<SqlServerSession>("/odata");
         odata.MapEntitySet("Items", (session, user) => ItemData.Items(session, 5m));
         odata.MapEntitySet("Categories", (session, _) => ItemData.Categories(session));
         var endpoints = ((IEndpointRouteBuilder)app).DataSources.SelectMany(d => d.Endpoints).OfType<RouteEndpoint>().ToList();
-        var metadata = endpoints.Single(e => e.RoutePattern.RawText?.EndsWith("$metadata", StringComparison.Ordinal) == true);
-        var ctx = new DefaultHttpContext { RequestServices = app.Services };
-        using var body = new MemoryStream();
-        ctx.Response.Body = body;
-        await metadata.RequestDelegate!(ctx);
-        return (endpoints.Count, Encoding.UTF8.GetString(body.ToArray()));
+        var (_, csdl) = await GetAsync(app, endpoints, "/odata/$metadata");
+        var unknown = await GetAsync(app, endpoints, "/odata/Items", "?$filter=Nope%20eq%201");
+        var limit = await GetAsync(app, endpoints, "/odata/Items", "?$top=101");
+        var valid = await GetAsync(app, endpoints, "/odata/Items",
+            "?$filter=Price%20gt%205%20and%20Kind%20eq%20'Tool'%20and%20AddedAt%20ne%20null&$orderby=Price%20desc&$top=10&$select=Sku,Price&$count=true&$expand=Category");
+        return (endpoints.Count, csdl, $"{unknown.Status} {unknown.Body}", $"{limit.Status} {limit.Body}", valid.Status);
     }
 
     public static async Task<int> Main()
     {
-        // The OData generator's member table: a valid query parses, and mistakes are 400s.
-        ODataQuery.Parse<ItemDto>("$filter=Price gt 5 and Kind eq 'Tool' and AddedAt ne null&$orderby=Price desc&$top=10&$select=Sku,Price&$count=true");
-        var unknown = ErrorOf("$filter=Nope eq 1");
-        var limit = ErrorOf("$top=101");
-
         // The SQL Server generator's SqlSource<T>: the base query's columns bound to the members, and its parameter.
         var source = ItemData.Items(new SqlServerSession(new SqlConnection()), 5m);
         var columns = string.Join(",", source.Description.Columns.Select(c => c.Member + "=" + c.Name));
@@ -554,16 +552,18 @@ public static class Program
         var mapper = new MapperConfiguration(cfg => cfg.AddProfile<SmokeProfile>()).CreateMapper();
         var summary = mapper.Map<ItemSummary>(new ItemDto { Sku = "S-1", Price = 2.5m });
 
-        // The hosting package: two entity sets (3 endpoints each) and the service's 2; the navigation's constraint in CSDL.
-        var (endpoints, csdl) = await HostAsync();
+        // The hosting: two entity sets (3 endpoints each) and the service's 2; the navigation's constraint in CSDL; the
+        // OData generator's member table: mistakes are 400s, a valid query gets past validation.
+        var (endpoints, csdl, unknown, limit, valid) = await HostAsync();
         var constraint = csdl.Contains("<ReferentialConstraint Property=\"CategoryId\" ReferencedProperty=\"Id\"/>", StringComparison.Ordinal)
             && csdl.Contains("<NavigationPropertyBinding Path=\"Category\" Target=\"Categories\"/>", StringComparison.Ordinal);
 
-        if (MemberCount<ItemDto>() != 6 || unknown != "400 UnknownProperty" || limit != "400 LimitExceeded"
+        if (MemberCount<ItemDto>() != 6 || !unknown.StartsWith("400 ", StringComparison.Ordinal) || !unknown.Contains("\"UnknownProperty\"", StringComparison.Ordinal)
+            || !limit.StartsWith("400 ", StringComparison.Ordinal) || !limit.Contains("\"LimitExceeded\"", StringComparison.Ordinal) || valid == 400
             || columns != "Id=id,Sku=sku,Price=price,Kind=kind,AddedAt=added_at,CategoryId=category_id" || source.Parameters.Length != 1
             || summary.Sku != "S-1" || summary.Price != 2.5m || endpoints != 8 || !constraint)
         {
-            Console.Error.WriteLine($"FAIL: {MemberCount<ItemDto>()} members, '{unknown}', '{limit}', columns '{columns}', {source.Parameters.Length} parameter(s), mapped {summary.Sku} {summary.Price}, {endpoints} endpoints, CSDL:\n{csdl}");
+            Console.Error.WriteLine($"FAIL: {MemberCount<ItemDto>()} members, '{unknown}', '{limit}', valid {valid}, columns '{columns}', {source.Parameters.Length} parameter(s), mapped {summary.Sku} {summary.Price}, {endpoints} endpoints, CSDL:\n{csdl}");
             return 1;
         }
 

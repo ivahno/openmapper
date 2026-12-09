@@ -45,14 +45,6 @@ public sealed class HostingTests : IAsyncLifetime
         MapAll(_app.MapODataService<FakeSession>("/ctes"), withCte: true);
         _app.MapODataService<FakeSession>("/tenantless").MapEntitySet("Tenantless", (s, user) =>
             user.FindFirst("tenant") is null ? throw new ODataException(400, "MissingTenant", "No tenant.") : SourcesFor(s, user).Products());
-
-        // An endpoint of one's own, without the OData envelope.
-        _app.MapGetWithODataErrors("/rows", async ctx =>
-        {
-            var query = ODataQuery.Parse<TOrder>(ctx.Request.QueryString.Value);
-            var rows = await query.ApplyTo(SourcesFor(ctx.RequestServices.GetRequiredService<FakeSession>(), ctx.User).Orders()).ToListAsync(ctx.RequestAborted);
-            await ctx.Response.WriteAsync(string.Join(",", rows.Select(r => r.Id)), ctx.RequestAborted);
-        });
         await _app.StartAsync();
         _client = _app.GetTestClient();
     }
@@ -323,9 +315,6 @@ public sealed class HostingTests : IAsyncLifetime
         entry.Level.Should().Be(LogLevel.Warning);
         entry.Exception.Should().BeNull("no stack trace");
         entry.Message.Should().Be("OData request for Orders answered 503 QueryTimeout: Execution Timeout Expired.");
-
-        var rows = Assert.ThrowsAsync<ODataException>(() => ODataQuery.Parse<TOrder>("$select=Id").ApplyTo(new Sources(new FakeSession(), _dialect).Orders()).ToListAsync());
-        (await rows).Status.Should().Be(503);
     }
 
     [Fact]
@@ -358,22 +347,6 @@ public sealed class HostingTests : IAsyncLifetime
         }
 
         token.IsCancellationRequested.Should().BeTrue("the executor passes HttpContext.RequestAborted to the database");
-    }
-
-    [Fact]
-    public async Task Without_HTTP_ToListAsync_materializes_the_page_with_Read()
-    {
-        _results = s => [Page((1, "a"), (2, "b"))];
-        var q = ODataQuery.Parse<TOrder>("?$select=Id,Name&$filter=Name ne 'x'&$top=2");
-        var rows = await q.ApplyTo(new Sources(new FakeSession(), _dialect).Orders()).ToListAsync();
-        rows.Select(r => (r.Id, r.Name, r.Total)).Should().Equal((1, "a", 0m), (2, "b", 0m));
-        _dialect.Executed.Last().Should().ContainSingle().Which.Sql.Should().EndWith("LIMIT $3");
-
-        foreach (var (query, target) in new[] { ("$expand=Lines", "$expand"), ("$count=true", "$count"), ("$apply=aggregate($count as C)", "$apply"), ("$filter=Lines/any()", "$filter") })
-        {
-            var e = await Assert.ThrowsAsync<ODataException>(() => ODataQuery.Parse<TOrder>(query).ApplyTo(new Sources(new FakeSession(), _dialect).Orders()).ToListAsync());
-            (e.Code, e.Target).Should().Be(("NotSupported", target));
-        }
     }
 
     [Fact]
@@ -461,24 +434,6 @@ public sealed class HostingTests : IAsyncLifetime
                 bases.Should().NotBeEmpty().And.OnlyContain(v => v == int.Parse(tenant, CultureInfo.InvariantCulture), statement.Sql);
             }
         }
-    }
-
-    [Fact]
-    public async Task An_endpoint_of_ones_own_gets_the_OData_error_handling()
-    {
-        _results = s => [Page((1, "a"), (2, "b"))];
-        using (var response = await _client.GetAsync(new Uri("/rows?$select=Id,Name&$top=2", UriKind.Relative)))
-        {
-            (await response.Content.ReadAsStringAsync()).Should().Be("1,2");
-        }
-
-        var (status, type, json, _) = await GetAsync("/rows?$expand=Lines");
-        ((int)status, type, json.GetProperty("error").GetProperty("code").GetString()).Should().Be((400, "application/json; odata.metadata=minimal", "NotSupported"));
-
-        _results = s => throw new InvalidOperationException("the database went away");
-        (status, _, json, _) = await GetAsync("/rows");
-        ((int)status, json.GetProperty("error").GetProperty("code").GetString()).Should().Be((500, "ServerError"));
-        _logs.Should().Contain(l => l.Level == LogLevel.Error && l.Message == "OData request for /rows failed." && l.Exception is InvalidOperationException);
     }
 
     private static WebApplication NewApp(List<(LogLevel Level, string Message, Exception? Exception)>? logs = null)

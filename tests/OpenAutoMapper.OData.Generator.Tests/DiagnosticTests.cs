@@ -87,11 +87,13 @@ public sealed class DiagnosticTests
     }
 
     [Fact]
-    public void OMODATA007_no_constructor_the_reader_can_call()
+    public void A_view_model_is_never_constructed_so_its_constructors_do_not_matter()
     {
+        // OMODATA007 (no constructor a generated reader could call) is retired with the reader: OData writes rows as JSON.
         var run = Run("[ODataEntity] public partial class Order { public Order(int id, string tenant) { Id = id; } public int Id { get; } }");
 
-        Single(run, "OMODATA007").GetMessage(CultureInfo.InvariantCulture).Should().Contain("'Order' has no parameterless constructor and no constructor whose parameters all match members");
+        run.GeneratorDiagnostics.Should().BeEmpty();
+        run.CompilationErrors.Should().BeEmpty();
     }
 
     [Fact]

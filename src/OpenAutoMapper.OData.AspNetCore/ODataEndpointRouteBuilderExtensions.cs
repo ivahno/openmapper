@@ -44,17 +44,4 @@ public static class ODataEndpointRouteBuilderExtensions
         group.MapGet("/$metadata", new RequestDelegate(builder.WriteMetadataAsync));
         return builder;
     }
-
-    /// <summary>
-    /// Maps <c>GET {pattern}</c> to a handler of your own (for example one that answers with
-    /// <see cref="ODataSqlQuery{T}.ToListAsync"/>), with the error handling of the OData endpoints: an
-    /// <see cref="ODataException"/> becomes its OData error and status (a 5xx is logged with what the client isn't told),
-    /// nothing is written when the client has gone, and any other failure is logged and answered 500 ServerError.
-    /// </summary>
-    public static IEndpointConventionBuilder MapGetWithODataErrors(this IEndpointRouteBuilder endpoints, string pattern, Func<HttpContext, Task> handler)
-    {
-        ArgumentNullException.ThrowIfNull(endpoints);
-        ArgumentNullException.ThrowIfNull(handler);
-        return endpoints.MapGet(pattern, new RequestDelegate(ctx => ODataErrors.RunAsync(ctx, pattern, () => handler(ctx))));
-    }
 }

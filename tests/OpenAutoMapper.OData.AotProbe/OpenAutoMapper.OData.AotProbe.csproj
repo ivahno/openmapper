@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!-- Native AOT probe for the OData generator's code (ADR 0004 D11): two [ODataEntity] view models, written to JSON
-       from a fake DbDataReader and read back, through the IODataEntity<T> constraint. eng/odata-aot-probe.sh publishes
+       from a fake DbDataReader through the IODataEntity<T> constraint. eng/odata-aot-probe.sh publishes
        it (0 warnings of any kind), runs the native binary and compares its output with expected-output.txt. -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>

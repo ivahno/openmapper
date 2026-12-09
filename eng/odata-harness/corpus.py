@@ -458,8 +458,8 @@ CASES = [
 
 # =====================================================================================================================
 # Beyond the prototype (ADR 0004 D6): every value kind, enums stored as numbers (flags with `has`), arithmetic, string,
-# date and math functions, parameter aliases, single-valued and nested navigations, a hoisted CTE (Products on SQL
-# Server), and ToListAsync. Expected results come from the seed model.
+# date and math functions, parameter aliases, single-valued and nested navigations, and a hoisted CTE (Products on SQL
+# Server). Expected results come from the seed model.
 # =====================================================================================================================
 
 import datetime as _dt  # noqa: E402
@@ -634,14 +634,6 @@ def customers_any(body, ctx):
     expect(ids(body) == exp, f"{ids(body)} != {exp}")
 
 
-def rows_top(body, ctx):
-    exp = [o for o in sorted(ctx.orders(), key=lambda o: (-o["total"], o["id"])) if o["total"] > 1000][:3]
-    expect(isinstance(body, list) and [r["Id"] for r in body] == [o["id"] for o in exp], f"{body}")
-    for r, o in zip(body, exp):
-        expect(dec(r["Total"]) == o["total"], "Total")
-        expect(r["Number"] == "" and r["Status"] == "New" and r["Note"] is None, f"unselected members keep defaults: {r}")
-
-
 S6, S7, S8 = 6, 7, 8
 CASES += [
     # ---------------- stage 6: every value kind, enums stored as numbers ----------------
@@ -754,7 +746,7 @@ CASES += [
     Case("err-alias-to-alias", "/odata/Orders", raw_query="%24filter=Id%20eq%20%40a&%40a=%40b&%40b=1", status=400, stage=S7),
     Case("err-alias-duplicate", "/odata/Orders", raw_query="%24filter=Id%20eq%20%40a&%40a=1&%40a=2", status=400, stage=S7),
 
-    # ---------------- stage 8: navigations (single-valued, nested $expand, a hoisted CTE), ToListAsync ----------------
+    # ---------------- stage 8: navigations (single-valued, nested $expand, a hoisted CTE) ----------------
     Case("expand-single", "/odata/Orders", {"$expand": "Customer", "$top": "8", "$select": "Id"}, stage=S8, check=single_customer),
     Case("expand-single-select", "/odata/Orders", {"$expand": "Customer($select=Name)", "$top": "5", "$select": "Id"}, stage=S8, check=customer_name_only),
     Case("err-expand-single-filter", "/odata/Orders", {"$expand": "Customer($filter=Name eq 'x')"}, status=400, stage=S8),
@@ -774,9 +766,6 @@ CASES += [
     Case("products-count", "/odata/Products/$count", stage=S8, check=lambda b, c: expect(b == len(PRODUCT_ROWS), f"{b}")),
     Case("any-from-customers", "/odata/Customers", {"$filter": "Orders/any(o: o/Total gt 1500)", "$select": "Id"}, stage=S8, check=customers_any),
     Case("err-single-nav-path-in-filter", "/odata/Orders", {"$filter": "Customer/Name eq 'x'"}, status=400, stage=S8),
-    Case("rows-tolist", "/rows/Orders", {"$filter": "Total gt 1000", "$orderby": "Total desc", "$top": "3", "$select": "Id,Total"}, stage=S8, check=rows_top),
-    Case("rows-expand-not-supported", "/rows/Orders", {"$expand": "Lines"}, status=400, stage=S8),
-    Case("rows-count-not-supported", "/rows/Orders", {"$count": "true"}, status=400, stage=S8),
 ]
 
 
@@ -899,11 +888,6 @@ CASES += [
          check=ids_where(lambda o, c: "0%_" in o["customer_name"] or "!" in o["customer_name"])),
     Case("like-escape-backslash", "/odata/Orders", {"$filter": "contains(CustomerName,'\\') or endswith(CustomerName,'[!]')", "$select": "Id"}, stage=S9,
          check=ids_where(lambda o, c: False)),
-
-    # F10: /rows (ToListAsync outside the OData service) answers what the client causes with a JSON error too.
-    Case("rows-data-error", "/rows/Orders", {"$filter": "Total div (Id sub Id) gt 1"}, status=400, stage=S9),
-    Case("rows-substring-beyond-int", "/rows/Orders", {"$filter": "substring(Number, Id add 3000000000) eq 'x'"}, status=400, stage=S9),
-    Case("rows-limit", "/rows/Orders", {"$filter": nested_indexof(4) + " eq 0"}, status=400, stage=S9),
 ]
 
 
@@ -920,7 +904,7 @@ CASES += [
     # each set declared its own child sources.
     Case("expand-back-to-the-parent-type", "/odata/Customers", {"$select": "Id", "$expand": "Orders($select=Id;$orderby=Id;$top=1;$expand=Customer($select=Id))"},
          stage=S10, check=orders_back_to_customer),
-    # ODataQuery.Parse(string) reads '+' as a space, as Request.Query does.
-    Case("rows-plus-is-a-space", "/rows/Orders", raw_query="%24filter=Total+gt+1000&%24select=Id,Total", stage=S10,
-         check=lambda b, c: expect(sorted(r["Id"] for r in b) == sorted(o["id"] for o in c.orders() if o["total"] > 1000), f"{b}")),
+    # A query string's '+' is a space, as browsers encode it (and %2B a plus sign).
+    Case("plus-is-a-space", "/odata/Orders", raw_query="%24filter=Total+gt+1000&%24select=Id,Total", stage=S10,
+         check=lambda b, c: expect(sorted(ids(b)) == sorted(o["id"] for o in c.orders() if o["total"] > 1000), f"{b}")),
 ]

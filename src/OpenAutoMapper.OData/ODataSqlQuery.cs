@@ -12,21 +12,18 @@ using OpenAutoMapper.Sql.Composition;
 namespace OpenAutoMapper.OData;
 
 /// <summary>
-/// An OData request composed around a base query (<see cref="ODataQuery{T}.ApplyTo"/>). An OData service runs it
-/// (count, expanded children and page in one round trip); without one, <see cref="ToListAsync"/> materializes the page.
+/// An OData request composed around a base query (<see cref="ODataQuery{T}.ApplyTo"/>): an OData service runs it (count,
+/// expanded children and page in one round trip).
 /// </summary>
-public sealed class ODataSqlQuery<T>
+internal sealed class ODataSqlQuery<T>
     where T : IODataEntity<T>
 {
     private readonly ODataQuery<T> _query;
     private readonly SqlSource<T> _source;
-    private readonly Func<ODataEntityType, NavigationSource>? _navigations;
+    private readonly Func<ODataEntityType, NavigationSource> _navigations;
 
-    /// <param name="navigations">
-    /// The source of the entity set mapped for a navigation's target type, built for the request (hosting); null
-    /// without an OData service, where a request that names a navigation is refused.
-    /// </param>
-    internal ODataSqlQuery(ODataQuery<T> query, SqlSource<T> source, Func<ODataEntityType, NavigationSource>? navigations)
+    /// <param name="navigations">The source of the entity set mapped for a navigation's target type, built for the request.</param>
+    internal ODataSqlQuery(ODataQuery<T> query, SqlSource<T> source, Func<ODataEntityType, NavigationSource> navigations)
     {
         _query = query;
         _source = source;
@@ -37,73 +34,7 @@ public sealed class ODataSqlQuery<T>
 
     /// <summary>The statements of one round trip (tests and logs).</summary>
     internal ComposedBatch Compose(int take, bool fetchOneMore, CancellationToken cancellationToken = default) =>
-        new SqlComposer(_query.Plan, _source, new NavigationSources(_navigations, T.EntityType, () => NavigationSource.Of(_source))).Compose(take, fetchOneMore, cancellationToken);
-
-    /// <summary>
-    /// Runs the page (at most the page size, or <c>$top</c>) and materializes view models with <c>T.Read</c>: members
-    /// outside <c>$select</c> keep their defaults. <c>$expand</c>, <c>$apply</c>, <c>$count</c> and <c>any</c>/<c>all</c>
-    /// need an OData service (navigations read the entity sets it maps); here they are an <see cref="ODataException"/>
-    /// (400 NotSupported).
-    /// </summary>
-    public async Task<List<T>> ToListAsync(CancellationToken cancellationToken = default)
-    {
-        var plan = _query.Plan;
-        if (plan.Expand.Length > 0)
-        {
-            throw ODataException.NotSupported("$expand with ToListAsync (it fills scalar members only)", "$expand");
-        }
-
-        if (plan.Apply is not null)
-        {
-            throw ODataException.NotSupported("$apply with ToListAsync", "$apply");
-        }
-
-        if (plan.Count || plan.Kind != ODataRequestKind.Collection)
-        {
-            throw ODataException.NotSupported("$count with ToListAsync", "$count");
-        }
-
-        var take = Math.Min(plan.Top ?? int.MaxValue, _query.Request.PageSize);
-        var batch = Compose(take, fetchOneMore: false, cancellationToken);
-        var list = new List<T>();
-        if (batch.Statements.Count == 0)
-        {
-            return list;
-        }
-
-        var connection = _source.Session.Connection;
-        var opened = await EnsureOpenAsync(connection, cancellationToken).ConfigureAwait(false);
-        try
-        {
-            var composed = await _source.Dialect.ExecuteReaderAsync(_source.Session, batch.Statements, batch.BatchScope, cancellationToken).ConfigureAwait(false);
-            await using (composed.ConfigureAwait(false))
-            {
-                var r = composed.Reader;
-                var ordinals = batch.Page.Ordinals;
-                while (await r.ReadAsync(cancellationToken).ConfigureAwait(false))
-                {
-                    list.Add(T.Read(r, ordinals));
-                }
-            }
-        }
-        catch (DbException e) when (_source.Dialect.IsDataError(e))
-        {
-            throw DataError(e);
-        }
-        catch (DbException e) when (!cancellationToken.IsCancellationRequested && _source.Dialect.IsTimeout(e))
-        {
-            throw Timeout(e);
-        }
-        finally
-        {
-            if (opened)
-            {
-                await connection.CloseAsync().ConfigureAwait(false);
-            }
-        }
-
-        return list;
-    }
+        new SqlComposer(_query.Plan, _source, new NavigationSources(_navigations, T.EntityType, NavigationSource.Of(_source))).Compose(take, fetchOneMore, cancellationToken);
 
     private static async Task<bool> EnsureOpenAsync(DbConnection connection, CancellationToken cancellationToken)
     {
