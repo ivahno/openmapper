@@ -401,7 +401,8 @@ internal static class SqlBinder
 
     /// <summary>
     /// A name as loosely as a SQL Server collation might compare it: compatibility forms (fullwidth letters, the Kelvin
-    /// sign) folded, accents dropped, ß as SS, a dotted or dotless i as I, upper case, trailing spaces trimmed. Two names
+    /// sign) folded, accents and format characters (zero-width, soft hyphen) dropped, ß as SS, a dotted or dotless i as
+    /// I, upper case, trailing spaces trimmed. Two names
     /// with the same key may name one object under some collation; only names that are equal ignoring case are renamed.
     /// </summary>
     internal static string LooseKey(string name)
@@ -414,6 +415,7 @@ internal static class SqlBinder
                 case UnicodeCategory.NonSpacingMark:
                 case UnicodeCategory.SpacingCombiningMark:
                 case UnicodeCategory.EnclosingMark:
+                case UnicodeCategory.Format:   // zero-width characters, the soft hyphen: no weight in many collations
                     continue;
             }
 

@@ -83,6 +83,8 @@ public sealed class CteRenameTests
     [InlineData("WITH cafe AS (SELECT ItemId, Sku FROM dbo.Item WHERE WarehouseCode = @t) SELECT ItemId, Sku FROM café", "café", "cafe")]
     // The Kelvin sign is K under compatibility folding.
     [InlineData("WITH Ka AS (SELECT ItemId, Sku FROM dbo.Item WHERE WarehouseCode = @t) SELECT ItemId, Sku FROM Ka", "Ka", "Ka")]
+    // A zero-width space, which many collations give no weight.
+    [InlineData("WITH Item AS (SELECT ItemId, Sku FROM dbo.Item WHERE WarehouseCode = @t) SELECT ItemId, Sku FROM [I\u200Btem]", "I\u200Btem", "Item")]
     // Inside a later CTE, in scope.
     [InlineData("WITH Item AS (SELECT ItemId, Sku FROM dbo.Item WHERE WarehouseCode = @t), b AS (SELECT ItemId, Sku FROM Ｉtem) SELECT ItemId, Sku FROM b", "Ｉtem", "Item")]
     public void A_reference_that_matches_a_CTE_only_loosely_is_OMSQL026(string sql, string reference, string cte)
