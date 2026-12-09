@@ -12,6 +12,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Npgsql;
 using OpenAutoMapper.Sql.Composition;
 using OpenAutoMapper.Sql.Postgres;
 using Xunit;
@@ -179,6 +180,11 @@ public sealed class HostingTests : IAsyncLifetime
         Assert.Throws<ArgumentException>(() => _app.MapODataService<FakeSession>("/x", serviceRoot: new Uri("/odata", UriKind.Relative)));
         Assert.Throws<ArgumentException>(() => _app.MapODataService<FakeSession>("/x", serviceRoot: new Uri("ftp://example.com/odata")));
         Assert.Throws<ArgumentException>(() => _app.MapODataService<FakeSession>("/x", serviceRoot: new Uri("https://example.com/odata?x=1")));
+
+        // K3 I1: user information would be written into @odata.context, @odata.nextLink and the service document.
+        Assert.Throws<ArgumentException>(() => _app.MapODataService<FakeSession>("/x", serviceRoot: new Uri("https://user:pass@example.com/odata")))
+            .Message.Should().StartWith("The service root must be an absolute http or https URL without user information, a query or a fragment.");
+        Assert.Throws<ArgumentException>(() => _app.MapODataService<FakeSession>("/x", serviceRoot: new Uri("https://user@example.com/odata")));
     }
 
     [Fact]
@@ -432,6 +438,34 @@ public sealed class HostingTests : IAsyncLifetime
                 bases.Should().NotBeEmpty().And.OnlyContain(v => v == int.Parse(tenant, CultureInfo.InvariantCulture), statement.Sql);
             }
         }
+    }
+
+    [Fact]
+    public async Task No_connection_in_time_is_a_503_with_Retry_After_logged_as_one_warning_line()
+    {
+        // K3 L1: an exhausted pool was a 500 with the whole stack trace, for every tenant's requests at once.
+        var logs = new List<(LogLevel Level, string Message, Exception? Exception)>();
+        await using var app = NewApp(logs);
+        var exhausted = new NpgsqlException("The connection pool has been exhausted, either raise 'Max Pool Size' (currently 1) or 'Timeout' (currently 2 seconds) in your connection string.", new TimeoutException("The operation has timed out."));
+        var refused = new NpgsqlException("Failed to connect to 127.0.0.1:1", new System.Net.Sockets.SocketException(61));
+        foreach (var (prefix, failure) in new[] { ("/exhausted", exhausted), ("/refused", refused) })
+        {
+            app.MapODataService<FakeSession>(prefix).MapEntitySet("Products", (_, _) => new Sources(new ClosedSession(failure), _dialect).Products());
+        }
+
+        await app.StartAsync();
+        using var client = app.GetTestClient();
+
+        using var busy = await client.GetAsync(new Uri("/exhausted/Products", UriKind.Relative));
+        ((int)busy.StatusCode, busy.Headers.RetryAfter?.Delta).Should().Be((503, TimeSpan.FromSeconds(1)));
+        (await busy.Content.ReadAsStringAsync()).Should().Be("""{"error":{"code":"ServiceUnavailable","message":"The service is busy; try again shortly."}}""");
+        logs.Where(l => l.Level >= LogLevel.Warning).Should().ContainSingle().Which.Should().Be((LogLevel.Warning,
+            "OData request for Products answered 503 ServiceUnavailable: " + exhausted.Message, (Exception?)null));
+
+        // A refused connection is the server's failure, as before.
+        using var down = await client.GetAsync(new Uri("/refused/Products", UriKind.Relative));
+        ((int)down.StatusCode, down.Headers.RetryAfter).Should().Be((500, (System.Net.Http.Headers.RetryConditionHeaderValue?)null));
+        logs.Should().Contain(l => l.Level == LogLevel.Error && l.Exception == refused);
     }
 
     private static WebApplication NewApp(List<(LogLevel Level, string Message, Exception? Exception)>? logs = null)

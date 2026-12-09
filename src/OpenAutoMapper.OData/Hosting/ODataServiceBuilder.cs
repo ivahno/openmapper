@@ -239,6 +239,11 @@ internal static class ODataErrors
                 _logUnserved(Logger(ctx), endpoint, e.Status, e.Code, (e.InnerException?.Message ?? e.Message).ReplaceLineEndings(" "), null);
             }
 
+            if (e.RetryAfterSeconds is { } seconds && !ctx.Response.HasStarted)
+            {
+                ctx.Response.Headers.RetryAfter = seconds.ToString(CultureInfo.InvariantCulture);
+            }
+
             await WriteErrorAsync(ctx, e.Status, e.Code, e.Message, e.Target).ConfigureAwait(false);
         }
         catch (Exception) when (ctx.RequestAborted.IsCancellationRequested)

@@ -237,6 +237,8 @@ internal sealed class CannedDialect(ISqlDialect inner, Func<IReadOnlyList<Compos
 
     public bool IsTimeout(DbException exception) => exception is FakeTimeout;
 
+    public bool IsOpenTimeout(Exception exception, DbConnection connection, TimeSpan waited) => inner.IsOpenTimeout(exception, connection, waited);
+
     private sealed class NoOwner : IAsyncDisposable
     {
         public ValueTask DisposeAsync() => default;

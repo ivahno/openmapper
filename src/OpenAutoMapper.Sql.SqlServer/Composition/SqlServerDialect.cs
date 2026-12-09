@@ -258,6 +258,16 @@ public sealed class SqlServerDialect : ISqlDialect
     /// <summary>SqlClient's command timeout ("Execution Timeout Expired") is error number -2; a cancelled token is not.</summary>
     public bool IsTimeout(DbException exception) => exception is SqlException { Number: -2 };
 
+    /// <summary>
+    /// SqlClient's connect timeout is a SqlException -2 or 258 (WAIT_TIMEOUT). Its pool timeout ("Timeout expired. The
+    /// timeout period elapsed prior to obtaining a connection from the pool") is a plain InvalidOperationException with a
+    /// localized message, so it is told from a configuration error (also an InvalidOperationException, at once) by the
+    /// wait: the pool gives up after the connection's ConnectTimeout.
+    /// </summary>
+    public bool IsOpenTimeout(Exception exception, DbConnection connection, TimeSpan waited) =>
+        exception is SqlException { Number: -2 or 258 }
+        || (exception is InvalidOperationException && connection.ConnectionTimeout > 0 && waited >= TimeSpan.FromSeconds(connection.ConnectionTimeout));
+
     private sealed class Scope : ParameterScope
     {
         private readonly Dictionary<SqlParam, string> _names = new(ReferenceEqualityComparer.Instance);

@@ -35,6 +35,9 @@ public sealed class ODataException : Exception
     /// <summary>The query option (or alias) the error is about, when there is one.</summary>
     public string? Target { get; }
 
+    /// <summary>For a 503 the client may simply repeat: the Retry-After header's seconds.</summary>
+    internal int? RetryAfterSeconds { get; init; }
+
     internal static ODataException BadRequest(string code, string message, string? target = null) => new(400, code, message, target);
 
     internal static ODataException NotSupported(string feature, string? target = null) =>

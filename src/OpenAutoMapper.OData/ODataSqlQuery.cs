@@ -1,5 +1,6 @@
 using System.Data;
 using System.Data.Common;
+using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
@@ -36,15 +37,28 @@ internal sealed class ODataSqlQuery<T>
     internal ComposedBatch Compose(int take, bool fetchOneMore, CancellationToken cancellationToken = default) =>
         new SqlComposer(_query.Plan, _source, new NavigationSources(_navigations, T.EntityType, NavigationSource.Of(_source))).Compose(take, fetchOneMore, cancellationToken);
 
-    private static async Task<bool> EnsureOpenAsync(DbConnection connection, CancellationToken cancellationToken)
+    /// <summary>
+    /// Opens the session's connection unless it is open already (true when this opened it). No connection in time (the
+    /// pool is exhausted, the server doesn't answer) is a 503 with Retry-After: the service is busy, the request is fine;
+    /// other failures (a refused connection, a configuration error) stay the server's (500).
+    /// </summary>
+    private async Task<bool> OpenAsync(DbConnection connection, CancellationToken cancellationToken)
     {
         if (connection.State == ConnectionState.Open)
         {
             return false;
         }
 
-        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
-        return true;
+        var started = Stopwatch.GetTimestamp();
+        try
+        {
+            await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+            return true;
+        }
+        catch (Exception e) when (!cancellationToken.IsCancellationRequested && _source.Dialect.IsOpenTimeout(e, connection, Stopwatch.GetElapsedTime(started)))
+        {
+            throw new ODataException(503, "ServiceUnavailable", "The service is busy; try again shortly.", null, e) { RetryAfterSeconds = 1 };
+        }
     }
 
     private static ODataException DataError(DbException e) =>
@@ -90,10 +104,8 @@ internal sealed class ODataSqlQuery<T>
                 return new ODataResponse(200, ODataJson.ContentType, body);
             }
 
-            // Opening the connection stays outside the classification: a connect or pool timeout is the server's
-            // failure (a 500, logged with its stack), not a query the client should narrow.
             var connection = _source.Session.Connection;
-            var opened = await EnsureOpenAsync(connection, cancellationToken).ConfigureAwait(false);
+            var opened = await OpenAsync(connection, cancellationToken).ConfigureAwait(false);
             try
             {
                 var composed = await _source.Dialect.ExecuteReaderAsync(_source.Session, batch.Statements, batch.BatchScope, cancellationToken).ConfigureAwait(false);

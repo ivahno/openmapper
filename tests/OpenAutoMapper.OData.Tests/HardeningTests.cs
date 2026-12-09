@@ -527,12 +527,29 @@ public class HardeningTests(ITestOutputHelper output)
     }
 
     [Fact]
-    public async Task A_timeout_while_opening_the_connection_stays_a_server_failure()
+    public async Task No_connection_in_time_is_a_503_and_other_open_failures_stay_the_servers()
     {
-        // A connect or pool timeout looks like a command timeout to the driver; it isn't the client's query.
+        // K3 L1 reverses dc50ca4: a pool or connect timeout is the service being busy (503, Retry-After), not a failure.
+        // A command timeout's shape while opening (FakeTimeout) or a refused connection is not that, and stays a 500.
         var dialect = new CannedDialect(PostgresDialect.Instance, _ => [Orders(1)]);
-        var q = Composer.Query<TOrder>("$select=Id").ApplyTo(new Sources(new ClosedSession(new FakeTimeout()), dialect).Orders());
-        await Assert.ThrowsAsync<FakeTimeout>(() => q.ExecuteAsync(null, CancellationToken.None));
+        ODataSqlQuery<TOrder> Query(Exception failure) => Composer.Query<TOrder>("$select=Id").ApplyTo(new Sources(new ClosedSession(failure), dialect).Orders());
+
+        var busy = await Assert.ThrowsAsync<ODataException>(() => Query(new NpgsqlException("The connection pool has been exhausted", new TimeoutException())).ExecuteAsync(null, CancellationToken.None));
+        (busy.Status, busy.Code, busy.RetryAfterSeconds).Should().Be((503, "ServiceUnavailable", (int?)1));
+        await Assert.ThrowsAsync<FakeTimeout>(() => Query(new FakeTimeout()).ExecuteAsync(null, CancellationToken.None));
+        await Assert.ThrowsAsync<NpgsqlException>(() => Query(new NpgsqlException("Failed to connect", new IOException())).ExecuteAsync(null, CancellationToken.None));
         dialect.Executed.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void SqlClient_runs_out_of_pooled_connections_after_its_connect_timeout()
+    {
+        // Checked against SQL Server 2022 with Max Pool Size=1: the pool's InvalidOperationException comes after exactly
+        // Connect Timeout; a configuration error (also an InvalidOperationException) at once. Its message is localized.
+        var d = SqlServerDialect.Instance;
+        using var connection = new Microsoft.Data.SqlClient.SqlConnection("Server=x;Connect Timeout=2");
+        d.IsOpenTimeout(new InvalidOperationException("Timeout expired."), connection, TimeSpan.FromSeconds(2.01)).Should().BeTrue();
+        d.IsOpenTimeout(new InvalidOperationException("The ConnectionString property has not been initialized."), connection, TimeSpan.Zero).Should().BeFalse();
+        d.IsOpenTimeout(new IOException(), connection, TimeSpan.FromSeconds(5)).Should().BeFalse();
     }
 }

@@ -272,6 +272,14 @@ public sealed class PostgresDialect : ISqlDialect
     public bool IsTimeout(DbException exception) =>
         exception is NpgsqlException { InnerException: TimeoutException } or PostgresException { SqlState: "57014" or "55P03" };
 
+    /// <summary>
+    /// Npgsql throws an <see cref="NpgsqlException"/> over a <see cref="TimeoutException"/> both when the pool has no
+    /// free connection within the connection's Timeout ("The connection pool has been exhausted") and when the server
+    /// doesn't answer in time; a refused connection carries a SocketException instead.
+    /// </summary>
+    public bool IsOpenTimeout(Exception exception, DbConnection connection, TimeSpan waited) =>
+        exception is NpgsqlException { InnerException: TimeoutException };
+
     private sealed class Scope : ParameterScope
     {
         private readonly Dictionary<SqlParam, string> _placeholders = new(ReferenceEqualityComparer.Instance);

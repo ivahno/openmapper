@@ -102,6 +102,13 @@ public interface ISqlDialect
     /// or lock timeout). Reported as 503, not as a server failure.
     /// </summary>
     bool IsTimeout(DbException exception);
+
+    /// <summary>
+    /// Whether <paramref name="exception"/>, thrown while opening <paramref name="connection"/> after <paramref name="waited"/>,
+    /// means no connection could be had in time: the pool had none free, or the server didn't answer. The service is
+    /// busy, not failing: reported as 503 with Retry-After. A refused connection or a configuration error is not this.
+    /// </summary>
+    bool IsOpenTimeout(Exception exception, DbConnection connection, TimeSpan waited);
 }
 
 /// <summary>Allocates placeholders for <see cref="SqlParam"/> instances and creates the typed provider parameters.</summary>
