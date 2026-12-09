@@ -14,8 +14,9 @@ namespace OpenAutoMapper.Sql.Postgres;
 /// <summary>
 /// The composition dialect of this provider (ADR 0004 D3): what OData's composer needs to write and run SQL here.
 /// Generated <c>[Sql]</c> methods that return <c>SqlSource&lt;T&gt;</c> pass <see cref="Instance"/>.
-/// "Quoted" identifiers, LIMIT/OFFSET, positional $n parameters per statement (typed <c>NpgsqlParameter&lt;T&gt;</c>,
-/// unnamed), NULLS FIRST/LAST to match OData's null ordering, and an <see cref="NpgsqlBatch"/> for one round trip.
+/// "Quoted" identifiers, LIMIT/OFFSET, LIKE … ESCAPE '!', positional $n parameters per statement (typed
+/// <c>NpgsqlParameter&lt;T&gt;</c>, unnamed), NULLS FIRST/LAST to match OData's null ordering, and an
+/// <see cref="NpgsqlBatch"/> for one round trip.
 /// </summary>
 public sealed class PostgresDialect : ISqlDialect
 {
@@ -29,7 +30,8 @@ public sealed class PostgresDialect : ISqlDialect
 
     public bool PagingNeedsOrderBy => false;
 
-    public string LikeEscapeClause => @" ESCAPE '\'";
+    // '!' rather than '\': with standard_conforming_strings=off, '\' inside a literal escapes the quote that ends it.
+    public string LikeEscapeClause => " ESCAPE '!'";
 
     public void AppendIdentifier(StringBuilder sb, string identifier)
     {
@@ -56,7 +58,7 @@ public sealed class PostgresDialect : ISqlDialect
     public string EscapeLike(string literal)
     {
         ArgumentNullException.ThrowIfNull(literal);
-        return literal.Replace(@"\", @"\\", StringComparison.Ordinal).Replace("%", @"\%", StringComparison.Ordinal).Replace("_", @"\_", StringComparison.Ordinal);
+        return literal.Replace("!", "!!", StringComparison.Ordinal).Replace("%", "!%", StringComparison.Ordinal).Replace("_", "!_", StringComparison.Ordinal);
     }
 
     public void AppendFunction(SqlWriter writer, ScalarFunction scalarFunction, ValueKind argumentKind, ReadOnlySpan<Action<SqlWriter>> arguments)

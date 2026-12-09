@@ -15,7 +15,7 @@ namespace OpenAutoMapper.Sql.SqlServer;
 /// <summary>
 /// The composition dialect of this provider (ADR 0004 D3): what OData's composer needs to write and run SQL here.
 /// Generated <c>[Sql]</c> methods that return <c>SqlSource&lt;T&gt;</c> pass <see cref="Instance"/>.
-/// [Bracketed] identifiers, OFFSET … ROWS FETCH NEXT … ROWS ONLY (needs ORDER BY), LIKE … ESCAPE with '[' escaped too,
+/// [Bracketed] identifiers, OFFSET … ROWS FETCH NEXT … ROWS ONLY (needs ORDER BY), LIKE … ESCAPE '!' with '[' escaped too,
 /// named parameters typed by <see cref="SqlServerParameters.FromStoreType"/> (widened when a value doesn't fit the
 /// column) and shared by all statements of one command (one round trip), COUNT_BIG and casts so aggregates have the
 /// provider-neutral kinds.
@@ -36,7 +36,8 @@ public sealed class SqlServerDialect : ISqlDialect
 
     public bool PagingNeedsOrderBy => true;
 
-    public string LikeEscapeClause => @" ESCAPE '\'";
+    // '!', as PostgreSQL's dialect: an escape character no string literal mode reads differently.
+    public string LikeEscapeClause => " ESCAPE '!'";
 
     public void AppendIdentifier(StringBuilder sb, string identifier)
     {
@@ -70,8 +71,8 @@ public sealed class SqlServerDialect : ISqlDialect
     public string EscapeLike(string literal)
     {
         ArgumentNullException.ThrowIfNull(literal);
-        return literal.Replace(@"\", @"\\", StringComparison.Ordinal).Replace("%", @"\%", StringComparison.Ordinal)
-            .Replace("_", @"\_", StringComparison.Ordinal).Replace("[", @"\[", StringComparison.Ordinal);
+        return literal.Replace("!", "!!", StringComparison.Ordinal).Replace("%", "!%", StringComparison.Ordinal)
+            .Replace("_", "!_", StringComparison.Ordinal).Replace("[", "![", StringComparison.Ordinal);
     }
 
     public void AppendFunction(SqlWriter writer, ScalarFunction scalarFunction, ValueKind argumentKind, ReadOnlySpan<Action<SqlWriter>> arguments)

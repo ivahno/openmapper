@@ -877,4 +877,12 @@ CASES += [
     Case("kelvin-without-dollar-is-a-custom-option", "/odata/Orders", raw_query="s%E2%84%AAip=5&%24select=Id", stage=S9, check=ids_where(lambda o, c: True)),
     Case("ascii-case-insensitive-option", "/odata/Orders", raw_query="%24SKIP=5&%24ORDERBY=Id&%24Select=Id", stage=S9,
          check=lambda b, c: expect(ids(b) == sorted(o["id"] for o in c.orders())[5:], f"{ids(b)}")),
+
+    # F8: LIKE escapes with '!' (ESCAPE '\' broke PostgreSQL with standard_conforming_strings=off): '!' itself, '%', '_',
+    # '[' and a backslash are matched literally.
+    Case("like-escape-bang-and-percent", "/odata/Orders", {"$filter": "contains(CustomerName,'0%_') or contains(CustomerName,'!') or startswith(CustomerName,'!%')",
+                                                           "$select": "Id"}, stage=S9,
+         check=ids_where(lambda o, c: "0%_" in o["customer_name"] or "!" in o["customer_name"])),
+    Case("like-escape-backslash", "/odata/Orders", {"$filter": "contains(CustomerName,'\\') or endswith(CustomerName,'[!]')", "$select": "Id"}, stage=S9,
+         check=ids_where(lambda o, c: False)),
 ]

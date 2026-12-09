@@ -464,4 +464,19 @@ public class HardeningTests(ITestOutputHelper output)
     [InlineData("$OrderBy", "orderby")]
     public void ASCII_option_names_stay_case_insensitive(string name, string canonical) =>
         Language.ODataParser.Canonical(name).Should().Be(canonical);
+
+    // ---------------- F8: the LIKE escape character ----------------
+
+    [Fact]
+    public void LIKE_escapes_with_a_character_no_string_literal_mode_reads_differently()
+    {
+        // PostgreSQL with standard_conforming_strings=off reads ESCAPE '\' as an unterminated literal.
+        var (pg, pgParams) = Composer.Sql(Sources.Postgres.All(Composer.Query<TOrder>("$select=Id&$filter=contains(Name,'5!0%_\\[')")));
+        pg.Should().Contain("q.\"name\" LIKE $2 ESCAPE '!'").And.NotContain("\\");
+        pgParams[1].Parameter.Value.Str.Should().Be("%5!!0!%!_\\[%");
+
+        var (ms, msParams) = Composer.Sql(Sources.SqlServer.All(Composer.Query<TOrder>("$select=Id&$filter=endswith(Name,'5!0%_\\[')")));
+        ms.Should().Contain("q.[name] LIKE @p1 ESCAPE '!'").And.NotContain("\\");
+        msParams[1].Parameter.Value.Str.Should().Be("%5!!0!%!_\\![");
+    }
 }
