@@ -15,6 +15,10 @@ public sealed partial record OrderLineDto
     public long ProductId { get; init; }
     public byte Discount { get; init; }
 
+    // Computed: the base query returns it too (quantity * unit_price AS line_total), as it does every OData member, so
+    // the database filters and sorts on it.
+    public decimal LineTotal => Quantity * UnitPrice;
+
     [ForeignKey(nameof(ProductId))]   // not ProductDetailsId, the name the convention would look for
     public ProductDto? ProductDetails { get; init; }
 }

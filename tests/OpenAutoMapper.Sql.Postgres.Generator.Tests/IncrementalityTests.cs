@@ -56,6 +56,7 @@ public sealed class IncrementalityTests
 
             namespace Shop;
 
+            [OpenAutoMapper.OData.ODataEntity]
             public sealed record ItemDto(long ItemId, string Sku, List<ItemDto> Children);
 
             public static partial class S
@@ -65,7 +66,7 @@ public sealed class IncrementalityTests
             }
             """;
         var description = Usings + "\n" + Describe("Shop.S.Items", sql, [("owner", "text")], ("item_id", "bigint", "not null"), ("sku", "character varying", "not null"));
-        var first = Run(source, description, "class Other { }");
+        var first = Run(source, description, "class Other { }", ODataAttributes);
         first.GeneratorDiagnostics.Should().BeEmpty();
         var edited = Replace(first.Input, 2, "class Other { int _x; }");
 

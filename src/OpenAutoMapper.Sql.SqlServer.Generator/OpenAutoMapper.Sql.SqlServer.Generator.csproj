@@ -26,6 +26,8 @@
   <ItemGroup>
     <Compile Include="../OpenAutoMapper.Sql.Generator.Shared/*.cs" LinkBase="Shared" />
     <Compile Include="../OpenAutoMapper.Sql/SqlColumnNames.cs" Link="Shared/SqlColumnNames.cs" />
+    <!-- The OData member rule (ADR 0004 D8): a SqlSource<T>'s base query returns a column for every OData member of T. -->
+    <Compile Include="../OpenAutoMapper.OData.Generator/ODataMembers.cs" Link="Shared/ODataMembers.cs" />
   </ItemGroup>
 
   <ItemGroup>

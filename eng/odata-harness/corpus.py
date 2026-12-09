@@ -17,7 +17,7 @@ from seed_model import ORDERS, LINES, STATUSES  # noqa: E402
 
 ORDER_MEMBERS = ["Id", "Number", "Total", "Status", "Tags", "CreatedAt", "DueDate", "DeliveryTime", "ShippedAt", "IsGift", "Weight",
                  "Rating", "ExternalId", "Channel", "CustomerId", "CustomerName", "CustomerCountry", "Note"]
-LINE_MEMBERS = ["Id", "OrderId", "Product", "Quantity", "UnitPrice", "ProductId", "Discount"]
+LINE_MEMBERS = ["Id", "OrderId", "Product", "Quantity", "UnitPrice", "ProductId", "Discount", "LineTotal"]
 
 
 class Case:
@@ -543,6 +543,13 @@ def round_half_up(x):
     return Decimal(str(x)).quantize(Decimal(1), rounding=ROUND_HALF_UP)
 
 
+def line_totals(body, ctx):
+    exp = sorted(((l["quantity"] * l["unit_price"], l["id"]) for l in ctx.lines() if l["quantity"] * l["unit_price"] > 300), key=lambda t: (-t[0], t[1]))
+    got = [(dec(r["LineTotal"]), r["Id"]) for r in body["value"]]
+    expect(exp and got == exp, f"{got} != {exp}")
+    expect(all(sorted(r) == ["Id", "LineTotal"] for r in body["value"]), "selected members only")
+
+
 def lines_where(pred):
     def check(body, ctx):
         exp = sorted(l["id"] for l in ctx.lines() if pred(l))
@@ -907,4 +914,10 @@ CASES += [
     # A query string's '+' is a space, as browsers encode it (and %2B a plus sign).
     Case("plus-is-a-space", "/odata/Orders", raw_query="%24filter=Total+gt+1000&%24select=Id,Total", stage=S10,
          check=lambda b, c: expect(sorted(ids(b)) == sorted(o["id"] for o in c.orders() if o["total"] > 1000), f"{b}")),
+    # A computed member (OrderLineDto.LineTotal => Quantity * UnitPrice) is a column of the base query, like every OData
+    # member (ADR 0004 D8): the database filters, sorts and aggregates it.
+    Case("computed-member-filter-orderby", "/odata/OrderLines", {"$filter": "LineTotal gt 300", "$orderby": "LineTotal desc", "$select": "Id,LineTotal"},
+         stage=S10, check=line_totals),
+    Case("computed-member-aggregate", "/odata/OrderLines", {"$apply": "aggregate(LineTotal with sum as S)"}, stage=S10,
+         check=lambda b, c: expect(dec(b["value"][0]["S"]) == sum(l["quantity"] * l["unit_price"] for l in c.lines()), f"{b}")),
 ]

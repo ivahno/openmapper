@@ -38,7 +38,7 @@ internal static class SqlDiagnostics
         "Result column '{1}' of '{0}' has no member on '{2}'");
 
     public static readonly DiagnosticDescriptor MemberWithoutColumn = Error("OMSQL011", "Member without a result column",
-        "Member '{2}.{1}' is not returned by the SQL of '{0}'; select it or mark the member [SqlIgnore]");
+        "Member '{2}.{1}' is not returned by the SQL of '{0}'; select it or mark the member {3}");
 
     public static readonly DiagnosticDescriptor TypeMismatch = Error("OMSQL012", "Column type or nullability doesn't fit the member",
         "'{1}' ({2}) in the SQL of '{0}' doesn't fit '{3}' ({4})");
@@ -68,7 +68,7 @@ internal static class SqlDiagnostics
         "'{1}' used by '{0}' is not a SQL Server type this generator supports");
 
     public static readonly DiagnosticDescriptor NotDescribed = new("OMSQL021", "Query not described",
-        "The SQL of '{0}' {1}, so its result is mapped by name and checked when it runs; run 'oam sql prepare' to check it at build time",
+        "The SQL of '{0}' {1}, so {2}; run 'oam sql prepare' to check it at build time",
         Category, DiagnosticSeverity.Warning, isEnabledByDefault: true);
 
     public static readonly DiagnosticDescriptor AmbiguousProvider = Error("OMSQL022", "Provider is ambiguous",
@@ -83,13 +83,17 @@ internal static class SqlDiagnostics
     public static readonly DiagnosticDescriptor BaseTopLevelClause = Error("OMSQL024", "Base query sorts, pages or redirects its rows",
         "The SQL of '{0}' returns SqlSource<T>, so it can't use {1} at its top level: OData composes the sorting and paging around it; move it into a subquery or drop it");
 
+    // ADR 0004 D8: a SqlSource<T>'s members are T's OData members, so [SqlIgnore] can't leave one out.
+    public static readonly DiagnosticDescriptor SqlIgnoreOnSource = Error("OMSQL025", "[SqlIgnore] on a member of a SqlSource<T> view model",
+        "Member '{2}.{1}' is marked [SqlIgnore], but '{0}' returns SqlSource<T>, whose members are the view model's OData members; mark it [ODataIgnore] to leave it out of OData, or select a column for it and remove [SqlIgnore]");
+
     private static readonly System.Collections.Generic.Dictionary<string, DiagnosticDescriptor> _byId = new[]
     {
         ParseError, InvalidMethod, SqlParameterNotDeclared, MethodParameterUnused, ParameterTypeUnresolved, UnknownObject,
         AmbiguousColumn, SelectStar, UnaliasedExpression, ColumnWithoutMember, MemberWithoutColumn, TypeMismatch,
         NullableResultRequired, MultipleResultSets, UnsupportedParameterType, UnknownStoreType, ConflictingParameterTypes,
         GeneratorFailure, DuplicateResultColumn, NonLiteralSql, NotDescribed, AmbiguousProvider, BaseNotSingleSelect,
-        BaseTopLevelClause,
+        BaseTopLevelClause, SqlIgnoreOnSource,
     }.ToDictionary(d => d.Id);
 
     /// <summary>The descriptor of an id carried through the pipeline as text (equatable models).</summary>

@@ -5,6 +5,7 @@ using System.Threading;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using OpenAutoMapper.OData.Generator;
 
 namespace OpenAutoMapper.Sql.Generators;
 
@@ -167,7 +168,13 @@ internal static class MethodReader
             parameterModels.Add(ReadParameter(parameters[i], rules));
         }
 
-        var (kind, elementType, element, nullableRequired) = ReadReturn(method.ReturnType, rules, Shape);
+        var sqlIgnored = new List<string>();
+        var (kind, elementType, element, nullableRequired) = ReadReturn(method.ReturnType, rules, Shape, sqlIgnored);
+        foreach (var member in sqlIgnored)
+        {
+            errors.Add(DiagnosticInfo.Create(SqlDiagnostics.SqlIgnoreOnSource, location, queryName, member, elementType!));
+        }
+
         if (isReader && kind is ReturnKind.Execute or ReturnKind.Source)
         {
             Shape("a [SqlReader] method returns rows or a scalar: Task<T?>, Task<IReadOnlyList<T>> or Task<scalar>");
@@ -280,17 +287,11 @@ internal static class MethodReader
     private static bool IsSqlSource(ITypeSymbol type) =>
         type is INamedTypeSymbol { Name: "SqlSource", TypeArguments.Length: 1 } named && named.ContainingNamespace?.ToDisplayString() == "OpenAutoMapper.Sql";
 
-    private static (ReturnKind Kind, string? ElementType, ElementModel? Element, bool NullableRequired) ReadReturn(ITypeSymbol returnType, IProviderRules rules, Action<string> shape)
+    private static (ReturnKind Kind, string? ElementType, ElementModel? Element, bool NullableRequired) ReadReturn(ITypeSymbol returnType, IProviderRules rules, Action<string> shape, List<string> sqlIgnored)
     {
         if (IsSqlSource(returnType))
         {
-            var row = ReadElement(((INamedTypeSymbol)returnType).TypeArguments[0], rules, shape, skipNavigations: true);
-            if (row is { IsRow: false })
-            {
-                shape("SqlSource<T> takes a class or record T, whose members its result columns fill");
-                return (ReturnKind.None, null, null, false);
-            }
-
+            var row = SourceRow(((INamedTypeSymbol)returnType).TypeArguments[0], rules, shape, sqlIgnored);
             return row is null ? (ReturnKind.None, null, null, false) : (ReturnKind.Source, row.TypeName, row, false);
         }
 
@@ -331,11 +332,40 @@ internal static class MethodReader
     }
 
     /// <summary>
-    /// A scalar or a row type with its bindable members. With <paramref name="skipNavigations"/> (a SqlSource), a member
-    /// whose type the provider can't read and is a class, or a collection of one, is a navigation (ADR 0004 D8): it binds
-    /// to no column, so it is left out.
+    /// The view model of a SqlSource&lt;T&gt; (ADR 0004 D8): its OData members (<see cref="ODataMembers"/>, the rule the OData
+    /// generator applies), each of which a result column must fill; navigations bind to no column. OData never constructs
+    /// T (it writes each row as JSON), so its constructors and setters don't matter. A member marked [SqlIgnore] but not
+    /// [ODataIgnore] is still an OData member, so it goes into <paramref name="sqlIgnored"/> (OMSQL025).
     /// </summary>
-    private static ElementModel? ReadElement(ITypeSymbol type, IProviderRules rules, Action<string> shape, bool skipNavigations = false)
+    private static ElementModel? SourceRow(ITypeSymbol type, IProviderRules rules, Action<string> shape, List<string> sqlIgnored)
+    {
+        if (type is not INamedTypeSymbol { TypeKind: TypeKind.Class } row || Classify(type, rules.UnsignedIntegers).Kind != ClrKind.Unsupported)
+        {
+            shape("SqlSource<T> takes a class or record T, whose members its result columns fill");
+            return null;
+        }
+
+        var members = new List<MemberModel>();
+        foreach (var property in ODataMembers.PublicProperties(row))
+        {
+            if (ODataMembers.IsIgnored(property) || ODataMembers.Navigation(property.Type) is not null)
+            {
+                continue;
+            }
+
+            if (ODataMembers.Has(property, SqlNames.SqlIgnoreAttribute))
+            {
+                sqlIgnored.Add(property.Name);
+            }
+
+            members.Add(Member(property.Name, property.Type, rules));
+        }
+
+        return new ElementModel(row.WithNullableAnnotation(NullableAnnotation.NotAnnotated).ToDisplayString(SqlNames.TypeFormat), true, false, EquatableArray<MemberModel>.From(members), ClrKind.Unsupported, false);
+    }
+
+    /// <summary>A scalar or a row type with its bindable members.</summary>
+    private static ElementModel? ReadElement(ITypeSymbol type, IProviderRules rules, Action<string> shape)
     {
         var (kind, typeName, nullable, _, _) = Classify(type, rules.UnsignedIntegers);
         if (kind != ClrKind.Unsupported)
@@ -366,11 +396,7 @@ internal static class MethodReader
                         continue;
                     }
 
-                    var member = Member(property.Name, property.Type, rules);
-                    if (!(skipNavigations && IsNavigation(member, property.Type, rules)))
-                    {
-                        members.Add(member);
-                    }
+                    members.Add(Member(property.Name, property.Type, rules));
                 }
             }
 
@@ -390,11 +416,7 @@ internal static class MethodReader
         foreach (var parameter in constructor.Parameters)
         {
             var ignored = parameter.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == SqlNames.SqlIgnoreAttribute);
-            var member = Member(parameter.Name, parameter.Type, rules, ignored, parameter.HasExplicitDefaultValue);
-            if (!(skipNavigations && IsNavigation(member, parameter.Type, rules)))
-            {
-                members.Add(member);
-            }
+            members.Add(Member(parameter.Name, parameter.Type, rules, ignored, parameter.HasExplicitDefaultValue));
         }
 
         return new ElementModel(row.WithNullableAnnotation(NullableAnnotation.NotAnnotated).ToDisplayString(SqlNames.TypeFormat), true, true, EquatableArray<MemberModel>.From(members), ClrKind.Unsupported, false);
@@ -410,20 +432,6 @@ internal static class MethodReader
         }
 
         return new MemberModel(name, kind, typeName, nullable, known, isIgnored, hasDefaultValue, elementKind);
-    }
-
-    // A member the provider can't read whose type (or element type) is a class it can't read either: OrderLineDto,
-    // List<OrderLineDto>. A struct, or a collection of something readable (string[] on SQL Server), stays an error.
-    private static bool IsNavigation(MemberModel member, ITypeSymbol type, IProviderRules rules)
-    {
-        if (member.Kind != ClrKind.Unsupported)
-        {
-            return false;
-        }
-
-        var target = CollectionElement(type) ?? type;
-        return target is INamedTypeSymbol { TypeKind: TypeKind.Class, SpecialType: SpecialType.None }
-            && Classify(target, rules.UnsignedIntegers).Kind == ClrKind.Unsupported;
     }
 
     /// <summary>Kind, non-nullable type name, nullability, whether nullability is known, enum underlying type.</summary>

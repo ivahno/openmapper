@@ -145,7 +145,7 @@ internal static class PostgresEmitter
 
         if (described is null)
         {
-            report(SqlDiagnostics.NotDescribed, new[] { method.QueryName, descriptions.Count == 0 ? "has no description" : "changed since it was described" });
+            report(SqlDiagnostics.NotDescribed, new[] { method.QueryName, descriptions.Count == 0 ? "has no description" : "changed since it was described", "its result is mapped by name and checked when it runs" });
         }
 
         return Render(method, method.Sql, commandSql, parameterCode, registryParameters, columns, registryColumns, readerCode, mode, key);
@@ -361,7 +361,7 @@ internal static class PostgresEmitter
 
         if (described is null)
         {
-            report(SqlDiagnostics.NotDescribed, new[] { method.QueryName, noDescriptions ? "has no description" : "changed since it was described" });
+            report(SqlDiagnostics.NotDescribed, new[] { method.QueryName, noDescriptions ? "has no description" : "changed since it was described", "the method throws InvalidOperationException and its entity set answers 500 until it is described" });
             return RenderSource(method, Provider(key), method.Sql, registryParameters, registryColumns, Dialect, null, null, sourceColumns, Array.Empty<(string, string)>(),
                 $"The SQL of {method.QueryName} has no current description (OMSQL021), so the columns OData composes over are not known; run 'oam sql prepare' and build again.");
         }
@@ -465,7 +465,7 @@ internal static class PostgresEmitter
             {
                 if (!described.Columns.Any(c => SqlColumnNames.Match(c.Name, member.Name)))
                 {
-                    report(SqlDiagnostics.MemberWithoutColumn, new[] { method.QueryName, member.Name, element.TypeName });
+                    report(SqlDiagnostics.MemberWithoutColumn, new[] { method.QueryName, member.Name, element.TypeName, IgnoreAttributeFor(method) });
                 }
             }
         }
@@ -484,6 +484,11 @@ internal static class PostgresEmitter
                 columns.Add(member.Name);
                 registry.Add(new RegistryColumn(member.Name, "", Target(member.Kind, member.IsNullable), ""));
             }
+        }
+
+        if (method.ReturnKind == ReturnKind.Source)
+        {
+            return null;   // OData writes a source's rows as JSON; T is never constructed (ADR 0004 D8).
         }
 
         string Ordinal(int ordinal) => byName ? $"__o[{ordinal}]" : ordinal.ToString(CultureInfo.InvariantCulture);

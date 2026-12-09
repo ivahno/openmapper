@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using OpenAutoMapper.OData;
 
 namespace OpenAutoMapper.Sql.Postgres.IntegrationTests.Data;
 
@@ -20,6 +21,7 @@ public sealed record ItemView
     public List<NoteView> Notes { get; init; } = [];
 }
 
+[ODataEntity]
 public sealed record NoteView(long ItemId, string Body);
 
 /// <summary>Base queries OData composes around (ADR 0004 D3): described by oam sql prepare, never run by themselves.</summary>

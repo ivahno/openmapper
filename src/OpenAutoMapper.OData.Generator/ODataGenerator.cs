@@ -15,7 +15,7 @@ public sealed class ODataGenerator : IIncrementalGenerator
     public void Initialize(IncrementalGeneratorInitializationContext context)
     {
         var entities = context.SyntaxProvider.ForAttributeWithMetadataName(
-                EntityReader.EntityAttribute,
+                ODataMembers.EntityAttribute,
                 static (node, _) => node is ClassDeclarationSyntax or RecordDeclarationSyntax,
                 static (ctx, ct) => EntityReader.Read(ctx, ct))
             .WithTrackingName("ODataEntities");

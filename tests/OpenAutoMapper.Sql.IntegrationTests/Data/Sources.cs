@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using OpenAutoMapper.OData;
 using OpenAutoMapper.Sql.SqlServer;
 
 namespace OpenAutoMapper.Sql.IntegrationTests.Data;
@@ -19,6 +20,7 @@ public sealed record ItemView
     public List<ShipmentView> Shipments { get; init; } = [];
 }
 
+[ODataEntity]
 public sealed record ShipmentView(string ShipmentNo, int ItemId, int Quantity);
 
 public enum QuantityLevel

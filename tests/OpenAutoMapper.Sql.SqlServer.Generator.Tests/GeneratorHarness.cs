@@ -52,6 +52,18 @@ internal static class GeneratorHarness
         using OpenAutoMapper.Sql;
         """;
 
+    /// <summary>
+    /// OData's two attributes, which the SQL generators match by metadata name (ADR 0004 D8: a SqlSource&lt;T&gt;'s columns
+    /// are T's OData members); these tests don't reference OpenAutoMapper.OData.
+    /// </summary>
+    public const string ODataAttributes = """
+        namespace OpenAutoMapper.OData
+        {
+            [System.AttributeUsage(System.AttributeTargets.Class)] public sealed class ODataEntityAttribute : System.Attribute { }
+            [System.AttributeUsage(System.AttributeTargets.Property)] public sealed class ODataIgnoreAttribute : System.Attribute { }
+        }
+        """;
+
     private static readonly Lazy<List<MetadataReference>> _references = new(() =>
         ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!)
             .Split(Path.PathSeparator)

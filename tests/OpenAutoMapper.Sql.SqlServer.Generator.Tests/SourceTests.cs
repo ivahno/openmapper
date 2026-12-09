@@ -16,6 +16,7 @@ public sealed class SourceTests
     private const string Model = """
         public enum Grade : byte { Low, High }
 
+        [OpenAutoMapper.OData.ODataEntity]
         public sealed class ShipmentDto
         {
             public string ShipmentNo { get; init; } = "";
@@ -28,7 +29,7 @@ public sealed class SourceTests
             public string? Name { get; init; }
             public Grade Grade { get; init; }
 
-            // A navigation (ADR 0004 D8): filled from a child source, bound to no column.
+            // A navigation (ADR 0004 D8): an [ODataEntity] type, filled from its entity set, bound to no column.
             public List<ShipmentDto> Shipments { get; init; } = new();
         }
 
@@ -56,9 +57,9 @@ public sealed class SourceTests
 
         using OpenAutoMapper.Sql.SqlServer;
 
-        namespace Shop;
-
-        """ + Model + "\npublic static partial class ItemData\n{\n" + body + "\n}\n";
+        namespace Shop
+        {
+        """ + Model + "\npublic static partial class ItemData\n{\n" + body + "\n}\n}\n" + GeneratorHarness.ODataAttributes;
 
     private static GeneratorRun Run(string body) => GeneratorHarness.Run(GeneratorHarness.Metadata, Source(body));
 
@@ -165,6 +166,55 @@ public sealed class SourceTests
         var run = Run("public sealed record IdSkuDto(int ItemId, string Sku);\n" + body);
 
         run.GeneratorDiagnostics.Should().ContainSingle(d => d.Id == "OMSQL002").Which.GetMessage(CultureInfo.InvariantCulture).Should().Contain(reason);
+        run.CompilationErrors.Should().BeEmpty();
+    }
+
+    // ADR 0004 D8, one member rule: a SqlSource<T>'s members are T's OData members (public readable properties, own and
+    // inherited, without [ODataIgnore] or [JsonIgnore], navigations aside), not its setters or constructor parameters.
+    [Fact]
+    public void A_computed_member_without_a_column_is_OMSQL011_suggesting_ODataIgnore()
+    {
+        // It built, and every request answered 501: the OData member had no column.
+        var run = Run("""
+                public sealed record LabelDto(int ItemId, string Sku) { public string Label => Sku + "!"; }
+                [Sql("SELECT i.ItemId, i.Sku FROM dbo.Item AS i")]
+                public static partial SqlSource<LabelDto> Labels(SqlServerSession session);
+            """);
+
+        run.GeneratorDiagnostics.Should().ContainSingle().Which.GetMessage(CultureInfo.InvariantCulture).Should().Be(
+            "Member 'global::Shop.ItemData.LabelDto.Label' is not returned by the SQL of 'Shop.ItemData.Labels'; select it or mark the member [ODataIgnore]");
+    }
+
+    [Fact]
+    public void A_computed_member_reads_the_column_the_base_query_computes()
+    {
+        var run = Run("""
+                public sealed record LabelDto(int ItemId, string Sku)
+                {
+                    public string? Label => Sku + "!";
+                    [System.Text.Json.Serialization.JsonIgnore] public string Cache { get; init; } = "";
+                    [OpenAutoMapper.OData.ODataIgnore] public string Secret { get; init; } = "";
+                }
+                [Sql("SELECT i.ItemId, i.Sku, i.Sku + N' (' + i.WarehouseCode + N')' AS Label FROM dbo.Item AS i")]
+                public static partial SqlSource<LabelDto> Labels(SqlServerSession session);
+            """);
+
+        Clean(run);
+        run.GeneratedSources.Single(s => s.Contains("Labels", StringComparison.Ordinal)).Should().Contain("SqlSourceColumn(@\"Label\", @\"Label\", ");
+    }
+
+    [Fact]
+    public void SqlIgnore_on_an_OData_member_is_OMSQL025()
+    {
+        // [SqlIgnore] built clean and the member then had no column: every request answered 501.
+        var run = Run("""
+                public sealed record LabelDto(int ItemId, string Sku) { [SqlIgnore] public string Label { get; init; } = ""; }
+                [Sql("SELECT i.ItemId, i.Sku FROM dbo.Item AS i")]
+                public static partial SqlSource<LabelDto> Labels(SqlServerSession session);
+            """);
+
+        run.GeneratorDiagnostics.Should().ContainSingle().Which.GetMessage(CultureInfo.InvariantCulture).Should().Be(
+            "Member 'global::Shop.ItemData.LabelDto.Label' is marked [SqlIgnore], but 'Shop.ItemData.Labels' returns SqlSource<T>, whose members are the view model's OData members; mark it [ODataIgnore] to leave it out of OData, or select a column for it and remove [SqlIgnore]");
         run.CompilationErrors.Should().BeEmpty();
     }
 

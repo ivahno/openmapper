@@ -16,12 +16,14 @@ public sealed class SourceTests
     private const string Model = """
         public enum OrderStatus : short { New, Paid }
 
+        [OpenAutoMapper.OData.ODataEntity]
         public sealed class OrderLineDto
         {
             public int Id { get; init; }
             public int OrderId { get; init; }
         }
 
+        [OpenAutoMapper.OData.ODataEntity]
         public sealed class CustomerDto
         {
             public string Name { get; init; } = "";
@@ -35,11 +37,12 @@ public sealed class SourceTests
             public OrderStatus Status { get; init; }
             public string? CustomerName { get; init; }
 
-            // Navigations (ADR 0004 D8): filled from child sources, bound to no column.
+            // Navigations (ADR 0004 D8): [ODataEntity] types, filled from their entity sets, bound to no column.
             public List<OrderLineDto> Lines { get; init; } = new();
             public CustomerDto? Customer { get; init; }
 
-            [SqlIgnore]
+            // Not an OData member, so no column.
+            [OpenAutoMapper.OData.ODataIgnore]
             public string Note { get; init; } = "";
         }
         """;
@@ -60,7 +63,7 @@ public sealed class SourceTests
     private static readonly string _ordersDescription = Describe("Shop.OrderData.Orders", OrdersSql, [("tenantId", "integer"), ("status", "smallint"), ("excluded", "bigint[]")],
         ("id", "integer", "not null"), ("number", "character varying", "not null"), ("total", "numeric", "not null"), ("status", "smallint", "not null"), ("customer_name", "text", ""));
 
-    private static string Source(string body) => Usings + "\nnamespace Shop;\n" + Model + "\npublic static partial class OrderData\n{\n" + body + "\n}\n";
+    private static string Source(string body) => Usings + "\nnamespace Shop\n{\n" + Model + "\npublic static partial class OrderData\n{\n" + body + "\n}\n}\n" + ODataAttributes;
 
     private static GeneratorRun RunDescribed(string body, params string[] descriptions) =>
         Run(Source(body), Usings + "\n" + string.Join("\n", descriptions));
@@ -177,6 +180,116 @@ public sealed class SourceTests
             """;
 
         RunDescribed(body, Describe("Shop.OrderData.Ids", sql, [], ("id", "integer", "not null"))).Ids().Should().Equal("OMSQL011");
+    }
+
+    // ADR 0004 D8, one member rule: a SqlSource<T>'s members are T's OData members (public readable properties, own and
+    // inherited, without [ODataIgnore] or [JsonIgnore], navigations aside), not its setters or constructor parameters.
+    private const string PeopleSql = "select p.id, p.first, p.last from shop.people p";
+
+    private static readonly string _peopleDescription = Describe("Shop.OrderData.People", PeopleSql, [],
+        ("id", "integer", "not null"), ("first", "text", "not null"), ("last", "text", "not null"));
+
+    private static string People(string type, string sql = PeopleSql) => $$"""
+            {{type}}
+            [Sql("{{sql}}")]
+            public static partial SqlSource<PersonDto> People(PostgresSession session);
+        """;
+
+    [Fact]
+    public void A_computed_member_without_a_column_is_OMSQL011_suggesting_ODataIgnore()
+    {
+        // It built, and every request answered 501: the OData member had no column.
+        var run = RunDescribed(People("public sealed record PersonDto(int Id, string First, string Last) { public string Display => First + \" \" + Last; }"), _peopleDescription);
+
+        run.GeneratorDiagnostics.Should().ContainSingle().Which.GetMessage(CultureInfo.InvariantCulture).Should().Be(
+            "Member 'global::Shop.OrderData.PersonDto.Display' is not returned by the SQL of 'Shop.OrderData.People'; select it or mark the member [ODataIgnore]");
+    }
+
+    [Fact]
+    public void A_computed_member_reads_the_column_the_base_query_computes()
+    {
+        const string sql = "select p.id, p.first, p.last, p.first || ' ' || p.last as display from shop.people p";
+        var description = Describe("Shop.OrderData.People", sql, [], ("id", "integer", "not null"), ("first", "text", "not null"), ("last", "text", "not null"), ("display", "text", ""));
+
+        var run = RunDescribed(People("public sealed record PersonDto(int Id, string First, string Last) { public string? Display => First + \" \" + Last; }", sql), description);
+
+        run.GeneratorDiagnostics.Should().BeEmpty();
+        run.CompilationErrors.Should().BeEmpty();
+        run.GeneratedSources.Single().Should().Contain("SqlSourceColumn(@\"Display\", @\"display\", @\"text\", true)");
+    }
+
+    [Fact]
+    public void Ignored_members_navigations_and_unreadable_properties_need_no_column()
+    {
+        var type = """
+            public class PersonBase
+            {
+                public int Id { get; init; }
+                public virtual string First { get; init; } = "";
+                public string Retired { get; init; } = "";
+            }
+
+            public sealed class PersonDto : PersonBase
+            {
+                public override string First { get; init; } = "";
+                public string Last { get; init; } = "";
+                [OpenAutoMapper.OData.ODataIgnore] public new string Retired { get; init; } = "";
+                [OpenAutoMapper.OData.ODataIgnore] public string Secret { get; init; } = "";
+                [System.Text.Json.Serialization.JsonIgnore] public string Cache { get; init; } = "";
+                public List<OrderLineDto> Lines { get; init; } = new();
+                public CustomerDto[] Customers { get; init; } = [];
+                public string WriteOnly { set { } }
+                public static int Count { get; set; }
+                internal string Internal { get; set; } = "";
+                public string PrivateGetter { private get; set; } = "";
+            }
+            """;
+
+        var run = RunDescribed(People(type), _peopleDescription);
+
+        run.GeneratorDiagnostics.Should().BeEmpty();
+        run.CompilationErrors.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void A_conditional_JsonIgnore_or_a_non_entity_class_keeps_the_member()
+    {
+        var type = """
+            public sealed class Address { public string City { get; init; } = ""; }
+            public sealed class PersonDto
+            {
+                public int Id { get; init; }
+                public string First { get; init; } = "";
+                public string Last { get; init; } = "";
+                [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] public string? Nick { get; init; }
+                public List<Address> Addresses { get; init; } = new();
+            }
+            """;
+
+        var run = RunDescribed(People(type), _peopleDescription);
+
+        run.GeneratorDiagnostics.Where(d => d.Id == "OMSQL011").Select(d => d.GetMessage(CultureInfo.InvariantCulture)).Should().BeEquivalentTo(
+            "Member 'global::Shop.OrderData.PersonDto.Nick' is not returned by the SQL of 'Shop.OrderData.People'; select it or mark the member [ODataIgnore]",
+            "Member 'global::Shop.OrderData.PersonDto.Addresses' is not returned by the SQL of 'Shop.OrderData.People'; select it or mark the member [ODataIgnore]");
+    }
+
+    [Fact]
+    public void SqlIgnore_on_an_OData_member_is_OMSQL025()
+    {
+        // [SqlIgnore] built clean and the member then had no column: every request answered 501.
+        var run = RunDescribed(People("public sealed record PersonDto(int Id, string First, string Last) { [SqlIgnore] public string Display { get; init; } = \"\"; }"), _peopleDescription);
+
+        run.GeneratorDiagnostics.Should().ContainSingle().Which.GetMessage(CultureInfo.InvariantCulture).Should().Be(
+            "Member 'global::Shop.OrderData.PersonDto.Display' is marked [SqlIgnore], but 'Shop.OrderData.People' returns SqlSource<T>, whose members are the view model's OData members; mark it [ODataIgnore] to leave it out of OData, or select a column for it and remove [SqlIgnore]");
+        run.CompilationErrors.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void An_undescribed_source_says_its_entity_set_answers_500()
+    {
+        Run(Source(People("public sealed record PersonDto(int Id, string First, string Last);"))).GeneratorDiagnostics.Should().ContainSingle().Which
+            .GetMessage(CultureInfo.InvariantCulture).Should().Be(
+                "The SQL of 'Shop.OrderData.People' has no description, so the method throws InvalidOperationException and its entity set answers 500 until it is described; run 'oam sql prepare' to check it at build time");
     }
 
     [Theory]

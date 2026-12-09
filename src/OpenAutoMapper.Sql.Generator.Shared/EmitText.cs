@@ -141,6 +141,12 @@ internal static class EmitText
         return sb.ToString();
     }
 
+    /// <summary>
+    /// What leaves a member without a column out (OMSQL011): [SqlIgnore], or for a SqlSource&lt;T&gt; [ODataIgnore], because
+    /// its members are the view model's OData members (ADR 0004 D8).
+    /// </summary>
+    public static string IgnoreAttributeFor(MethodModel method) => method.ReturnKind == ReturnKind.Source ? "[ODataIgnore]" : "[SqlIgnore]";
+
     /// <summary>A text line ending in '\n' on every OS, so generated code (and its snapshots) is the same everywhere.</summary>
     public static void Line(StringBuilder sb, string text) => sb.Append(text).Append('\n');
 

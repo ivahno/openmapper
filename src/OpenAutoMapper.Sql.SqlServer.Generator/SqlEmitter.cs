@@ -377,7 +377,7 @@ internal static class SqlEmitter
                     || ambiguous.Contains(member.Name);
                 if (!covered)
                 {
-                    report(SqlDiagnostics.MemberWithoutColumn, new[] { method.QueryName, member.Name, element.TypeName });
+                    report(SqlDiagnostics.MemberWithoutColumn, new[] { method.QueryName, member.Name, element.TypeName, IgnoreAttributeFor(method) });
                 }
             }
         }
@@ -398,6 +398,11 @@ internal static class SqlEmitter
                 columns.Add(member.Name);
                 registry.Add(new RegistryColumn(member.Name, "", Target(member.Kind, member.IsNullable), ""));
             }
+        }
+
+        if (method.ReturnKind == ReturnKind.Source)
+        {
+            return null;   // OData writes a source's rows as JSON; T is never constructed (ADR 0004 D8).
         }
 
         string OrdinalExpr(int ordinal) => usesOrdinals ? $"__o[{ordinal}]" : ordinal.ToString(System.Globalization.CultureInfo.InvariantCulture);

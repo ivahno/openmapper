@@ -17,6 +17,6 @@ public static partial class OrderData
         """)]
     public static partial SqlSource<OrderDto> Orders(PostgresSession session, int tenantId);
 
-    [Sql("SELECT l.id, l.order_id, l.product, l.quantity, l.unit_price, l.product_id, l.discount FROM order_lines l WHERE l.tenant_id = @tenantId")]
+    [Sql("SELECT l.id, l.order_id, l.product, l.quantity, l.unit_price, l.product_id, l.discount, l.quantity * l.unit_price AS line_total FROM order_lines l WHERE l.tenant_id = @tenantId")]
     public static partial SqlSource<OrderLineDto> Lines(PostgresSession session, int tenantId);
 }

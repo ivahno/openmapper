@@ -12,21 +12,9 @@ namespace OpenAutoMapper.OData.Generator;
 /// <summary>Reads an [ODataEntity] type into an <see cref="EntityModel"/> (ADR 0004 D2, D8, D9), or its errors.</summary>
 internal static class EntityReader
 {
-    public const string EntityAttribute = "OpenAutoMapper.OData.ODataEntityAttribute";
-    private const string IgnoreAttribute = "OpenAutoMapper.OData.ODataIgnoreAttribute";
     private const string KeyAttribute = "System.ComponentModel.DataAnnotations.KeyAttribute";
     private const string ForeignKeyAttribute = "System.ComponentModel.DataAnnotations.Schema.ForeignKeyAttribute";
-    private const string JsonIgnoreAttribute = "System.Text.Json.Serialization.JsonIgnoreAttribute";
     private const string JsonPropertyNameAttribute = "System.Text.Json.Serialization.JsonPropertyNameAttribute";
-
-    private static readonly HashSet<string> _collectionTypes = new(StringComparer.Ordinal)
-    {
-        "System.Collections.Generic.List<T>",
-        "System.Collections.Generic.IReadOnlyList<T>",
-        "System.Collections.Generic.IList<T>",
-        "System.Collections.Generic.ICollection<T>",
-        "System.Collections.Generic.IEnumerable<T>",
-    };
 
     public static EntityResult Read(GeneratorAttributeSyntaxContext context, CancellationToken cancellationToken)
     {
@@ -62,7 +50,7 @@ internal static class EntityReader
             return new EntityResult(null, EquatableArray<DiagnosticInfo>.From(errors));
         }
 
-        var properties = PublicProperties(type);
+        var properties = ODataMembers.PublicProperties(type);
         var members = new List<MemberModel>();
         var memberSymbols = new List<IPropertySymbol>();
         var navigations = new List<(IPropertySymbol Property, string Name, INamedTypeSymbol Target, bool IsCollection)>();
@@ -71,7 +59,7 @@ internal static class EntityReader
         foreach (var property in properties)
         {
             var location = property.Locations.FirstOrDefault(l => l.IsInSource) ?? typeLocation;
-            if (Has(property, IgnoreAttribute) || IsJsonIgnored(property))
+            if (ODataMembers.IsIgnored(property))
             {
                 continue;
             }
@@ -83,7 +71,7 @@ internal static class EntityReader
             }
 
             var nullable = property.NullableAnnotation != NullableAnnotation.NotAnnotated;
-            if (Navigation(property.Type) is { } navigation)
+            if (ODataMembers.Navigation(property.Type) is { } navigation)
             {
                 navigations.Add((property, name, navigation.Target, navigation.IsCollection));
                 continue;
@@ -256,9 +244,9 @@ internal static class EntityReader
     {
         var scalars = new List<ScalarInfo>();
         var keyed = new List<int>();
-        foreach (var property in PublicProperties(type))
+        foreach (var property in ODataMembers.PublicProperties(type))
         {
-            if (Has(property, IgnoreAttribute) || IsJsonIgnored(property) || Navigation(property.Type) is not null)
+            if (ODataMembers.IsIgnored(property) || ODataMembers.Navigation(property.Type) is not null)
             {
                 continue;
             }
@@ -294,57 +282,6 @@ internal static class EntityReader
     private sealed record ScalarInfo(string ClrName, string Name, string? KeyKind, string TypeName, bool Nullable);
 
     private sealed record KeyedMembers(List<ScalarInfo> Members, List<int> Key);
-
-    /// <summary>Public instance properties with a public getter, base types first, each in declaration order.</summary>
-    private static List<IPropertySymbol> PublicProperties(INamedTypeSymbol type)
-    {
-        var chain = new List<INamedTypeSymbol>();
-        for (var t = type; t is not null && t.SpecialType != SpecialType.System_Object; t = t.BaseType)
-        {
-            chain.Insert(0, t);
-        }
-
-        var properties = new List<IPropertySymbol>();
-        foreach (var property in chain.SelectMany(t => t.GetMembers().OfType<IPropertySymbol>()))
-        {
-            if (property.IsStatic || property.IsIndexer || property.DeclaredAccessibility != Accessibility.Public || property.GetMethod?.DeclaredAccessibility != Accessibility.Public)
-            {
-                continue;
-            }
-
-            // An override or a hiding member keeps the position of the one it replaces.
-            var existing = properties.FindIndex(p => p.Name == property.Name);
-            if (existing >= 0)
-            {
-                properties[existing] = property;
-            }
-            else
-            {
-                properties.Add(property);
-            }
-        }
-
-        return properties;
-    }
-
-    /// <summary>The target of a navigation: an [ODataEntity] type, or a supported collection of one.</summary>
-    private static (INamedTypeSymbol Target, bool IsCollection)? Navigation(ITypeSymbol type)
-    {
-        if (IsEntity(type))
-        {
-            return ((INamedTypeSymbol)type, false);
-        }
-
-        var element = type switch
-        {
-            IArrayTypeSymbol { Rank: 1 } array => array.ElementType,
-            INamedTypeSymbol { IsGenericType: true, TypeArguments.Length: 1 } generic when _collectionTypes.Contains(generic.ConstructedFrom.ToDisplayString()) => generic.TypeArguments[0],
-            _ => null,
-        };
-        return element is not null && IsEntity(element) ? ((INamedTypeSymbol)element, true) : null;
-    }
-
-    private static bool IsEntity(ITypeSymbol type) => type is INamedTypeSymbol named && Has(named, EntityAttribute);
 
     /// <summary>The ValueKind name of a supported scalar type, or null.</summary>
     private static string? Kind(ITypeSymbol type) => type.SpecialType switch
@@ -401,13 +338,6 @@ internal static class EntityReader
     /// <summary>A name as C# code writes it: a keyword gets '@'.</summary>
     public static string Escape(string name) => SyntaxFacts.GetKeywordKind(name) == SyntaxKind.None ? name : "@" + name;
 
-    private static bool IsJsonIgnored(IPropertySymbol property)
-    {
-        // [JsonIgnore] ignores always unless its Condition says otherwise (JsonIgnoreCondition.Always is 1).
-        var attribute = property.GetAttributes().FirstOrDefault(a => Is(a, JsonIgnoreAttribute));
-        return attribute is not null && attribute.NamedArguments.FirstOrDefault(a => a.Key == "Condition").Value.Value is null or 1;
-    }
-
     /// <summary>OData's SimpleIdentifier (CSDL 4.01 §15.2): a letter or '_', then letters, digits or '_'; at most 128.</summary>
     private static bool IsIdentifier(string name)
     {
@@ -432,7 +362,7 @@ internal static class EntityReader
         return true;
     }
 
-    private static bool Has(ISymbol symbol, string attribute) => symbol.GetAttributes().Any(a => Is(a, attribute));
+    private static bool Has(ISymbol symbol, string attribute) => ODataMembers.Has(symbol, attribute);
 
     private static bool Is(AttributeData attribute, string name) => attribute.AttributeClass?.ToDisplayString() == name;
 }
