@@ -806,4 +806,19 @@ CASES += [
           "$expand": "Lines($filter=indexof(substring(Product,indexof(Product,'d')),'d') eq 0;$select=Id)"}, stage=S9, collation=True),
     Case("err-indexof-nested-too-deep", "/odata/Orders", {"$filter": nested_indexof(4) + " eq 0"}, status=400, stage=S9),
     Case("err-indexof-bomb-10", "/odata/Orders", {"$filter": nested_indexof(10) + " eq 1", "$select": "Id"}, status=400, stage=S9),
+
+    # F2: one node budget (MaxNodeCount 100) and one any/all count (MaxAnyAllCount 10) per request; $apply has at most 10 steps.
+    Case("err-apply-filter-chain-over-budget", "/odata/Orders", {"$apply": "/".join([f"filter(Id in ({','.join(str(i) for i in range(1, 61))}))"] * 2), "$count": "true"},
+         status=400, stage=S9),
+    Case("err-filter-and-expand-filter-over-budget", "/odata/Orders",
+         {"$filter": f"Id in ({','.join(str(i) for i in range(1, 61))})", "$expand": f"Lines($filter=Id in ({','.join(str(i) for i in range(1, 61))}))"}, status=400, stage=S9),
+    Case("err-alias-in-two-options-over-budget", "/odata/Orders",
+         raw_query="%24apply=filter(%40c)&%24filter=%40c&%40c=Id%20in%20(" + "%2C".join(str(i) for i in range(1, 61)) + ")", status=400, stage=S9),
+    Case("filter-and-expand-filter-within-budget", "/odata/Orders",
+         {"$filter": f"Id in ({','.join(str(i) for i in range(1, 31))})", "$select": "Id", "$expand": f"Lines($filter=Quantity in ({','.join(str(i) for i in range(1, 31))});$select=Id)"},
+         stage=S9, check=ids_where(lambda o, c: o["id"] <= 30)),
+    Case("err-any-count-over-budget", "/odata/Orders", {"$filter": " or ".join(["Lines/any()"] * 11)}, status=400, stage=S9),
+    Case("any-count-within-budget", "/odata/Orders", {"$filter": " or ".join(["Lines/any()"] * 10), "$select": "Id"}, stage=S9,
+         check=ids_where(lambda o, c: bool(c.lines_of(o["id"])))),
+    Case("err-apply-too-many-steps", "/odata/Orders", {"$apply": "/".join(["filter(Id gt 1)"] * 11)}, status=400, stage=S9),
 ]

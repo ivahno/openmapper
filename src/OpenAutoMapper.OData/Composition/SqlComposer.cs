@@ -39,6 +39,9 @@ internal sealed class SqlComposer
     private const string RowNumber = "oa_rn";
     private const string RowCount = "oa_cnt";
 
+    /// <summary>Parameters per round trip, on both providers: SQL Server refuses a command with more than 2,100.</summary>
+    internal const int MaxParameters = 2000;
+
     private readonly ODataQueryPlan _plan;
     private readonly SqlSource _root;
     private readonly ISqlDialect _d;
@@ -55,6 +58,7 @@ internal sealed class SqlComposer
     private int _lambdaDepth;
     private int _nextNodeId;
     private int _composedLength;
+    private readonly List<ParameterScope> _scopes = [];
     private CancellationToken _cancellationToken;
 
     public SqlComposer(ODataQueryPlan plan, SqlSource root, IReadOnlyDictionary<(string Type, string Navigation), Expansion> expansions)
@@ -104,6 +108,7 @@ internal sealed class SqlComposer
     {
         _cancellationToken = cancellationToken;
         _composedLength = 0;
+        _scopes.Clear();
         var batchScope = _d.CreateBatchScope();
         var statements = new List<ComposedStatement>();
         var wantCount = _plan.Count || _plan.Kind == ODataRequestKind.Count;
@@ -197,6 +202,19 @@ internal sealed class SqlComposer
     {
         _composedLength += sql.Length;
         CheckLength(null);
+
+        // SQL Server's statements share the batch's scope; PostgreSQL's each have their own (and repeat the base's).
+        if (!_scopes.Exists(x => ReferenceEquals(x, scope)))
+        {
+            _scopes.Add(scope);
+        }
+
+        if (_scopes.Sum(x => x.Parameters.Count) > MaxParameters)
+        {
+            throw ODataException.BadRequest("LimitExceeded",
+                $"The request needs more than {MaxParameters.ToString(CultureInfo.InvariantCulture)} parameters (one per literal, per statement on PostgreSQL); use fewer values.");
+        }
+
         return new ComposedStatement(sql, scope);
     }
 

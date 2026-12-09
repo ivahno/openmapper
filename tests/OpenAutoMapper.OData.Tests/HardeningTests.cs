@@ -162,4 +162,82 @@ public class HardeningTests(ITestOutputHelper output)
         Composer.Sql(Sources.SqlServer.All(Composer.Query<TOrder>(IndexOfBomb(3))));
         Composer.Query<TOrder>("$filter=length(tolower(toupper(trim(substring(concat(concat(Name,Note),Name),1,2))))) eq 1");
     }
+
+    // ---------------- F2: one expression budget per request ----------------
+
+    private static string InList(int items, int from = 1) => "Id in (" + string.Join(",", Enumerable.Range(from, items)) + ")";
+
+    public static TheoryData<string> SplitAcrossOptions => new()
+    {
+        // 19 chained filter(Id in (…97…)) steps passed at 210f450 with 1,881 nodes and 1,845 parameters (SQL Server: 8623).
+        "$apply=filter(" + InList(60) + ")/filter(" + InList(60) + ")",
+        "$filter=" + InList(60) + "&$expand=Lines($filter=" + InList(60) + ")",
+        "$filter=" + InList(60) + "&$expand=Customer($expand=Orders($filter=" + InList(60) + "))",
+        "$apply=filter(@c)&$filter=@c&@c=" + InList(60),
+        "$select=Id&$expand=Lines($filter=@c),Customer($expand=Orders($filter=@c))&@c=" + InList(60),
+    };
+
+    [Theory]
+    [MemberData(nameof(SplitAcrossOptions))]
+    public void The_node_budget_covers_the_whole_request(string query)
+    {
+        var e = Assert.Throws<ODataException>(() => Composer.Query<TOrder>(query));
+        (e.Status, e.Code).Should().Be((400, "LimitExceeded"));
+        e.Message.Should().StartWith("The request's expressions have more than 100 nodes in all (MaxNodeCount covers $filter, $apply, $expand and parameter aliases together)");
+    }
+
+    [Fact]
+    public void A_request_within_the_budget_may_spread_it_over_its_options()
+    {
+        // 32 nodes each (Id, in, 30 items).
+        Composer.Sql(Sources.SqlServer.All(Composer.Query<TOrder>("$filter=" + InList(30) + "&$expand=Lines($filter=" + InList(30) + ")")));
+        Composer.Query<TOrder>("$apply=filter(" + InList(30) + ")/filter(" + InList(30) + ")/filter(" + InList(30) + ")");
+    }
+
+    [Fact]
+    public void Any_and_all_are_counted_over_the_whole_request()
+    {
+        var eleven = string.Join(" or ", Enumerable.Repeat("Lines/any()", 11));
+        var e = Assert.Throws<ODataException>(() => Composer.Query<TOrder>("$filter=" + eleven));
+        (e.Status, e.Code).Should().Be((400, "LimitExceeded"));
+        e.Message.Should().StartWith("The request has more than 10 any/all operators in all (MaxAnyAllCount)");
+
+        var six = string.Join(" or ", Enumerable.Repeat("Lines/any()", 6));
+        var five = string.Join(" or ", Enumerable.Repeat("Lines/all(l: l/Qty gt 1)", 5));
+        Assert.Throws<ODataException>(() => Composer.Query<TOrder>("$filter=" + six + "&$expand=Customer($expand=Orders($filter=" + five + "))")).Code.Should().Be("LimitExceeded");
+        Assert.Throws<ODataException>(() => Composer.Query<TOrder>("$apply=filter(" + six + ")/filter(" + five + ")")).Code.Should().Be("LimitExceeded");
+        Composer.Query<TOrder>("$filter=" + string.Join(" or ", Enumerable.Repeat("Lines/any()", 10)));
+
+        // Nesting is still bounded per expression by MaxAnyAllDepth.
+        Assert.Throws<ODataException>(() => Composer.Query<TCustomer>("$filter=Orders/any(o: o/Lines/any(l: l/Qty gt 1))", limits: new ODataLimits { MaxAnyAllDepth = 1 }))
+            .Message.Should().StartWith("any/all nesting is limited to 1");
+    }
+
+    [Fact]
+    public void Apply_transformations_are_limited()
+    {
+        var steps = string.Join("/", Enumerable.Repeat("filter(Id gt 1)", 11));
+        var e = Assert.Throws<ODataException>(() => Composer.Query<TOrder>("$apply=" + steps));
+        (e.Status, e.Code, e.Target).Should().Be((400, "LimitExceeded", "$apply"));
+        e.Message.Should().StartWith("$apply allows at most 10 transformations (MaxApplyTransformations)");
+        Composer.Query<TOrder>("$apply=" + string.Join("/", Enumerable.Repeat("filter(Id gt 1)", 9)) + "/groupby((Status))");
+    }
+
+    [Fact]
+    public void A_round_trip_carries_at_most_2000_parameters()
+    {
+        // SQL Server refuses more than 2,100 parameters per command; the cap is the same on both providers.
+        var generous = new ODataLimits { MaxNodeCount = 100_000, MaxInItems = 10_000, MaxQueryLength = 1_000_000 };
+        foreach (var src in new[] { Sources.SqlServer, Sources.Postgres })
+        {
+            var e = Assert.Throws<ODataException>(() => Composer.Sql(src.All(Composer.Query<TOrder>("$select=Id&$filter=" + InList(2_000), limits: generous))));
+            (e.Status, e.Code).Should().Be((400, "LimitExceeded"));
+            e.Message.Should().Be("The request needs more than 2000 parameters (one per literal, per statement on PostgreSQL); use fewer values.");
+            Composer.Sql(src.All(Composer.Query<TOrder>("$select=Id&$filter=" + InList(1_990), limits: generous)));
+        }
+
+        // PostgreSQL numbers parameters per statement: the count and the page each carry the list.
+        Assert.Throws<ODataException>(() => Composer.Sql(Sources.Postgres.All(Composer.Query<TOrder>("$count=true&$select=Id&$filter=" + InList(1_100), limits: generous))));
+        Composer.Sql(Sources.SqlServer.All(Composer.Query<TOrder>("$count=true&$select=Id&$filter=" + InList(1_100), limits: generous)));
+    }
 }

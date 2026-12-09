@@ -112,7 +112,7 @@ public class SecurityTests
     public void Expression_size_and_nesting_are_bounded()
     {
         var wide = "$filter=" + string.Join(" or ", Enumerable.Range(0, 60).Select(i => "Id eq " + i));
-        Assert.Throws<ODataException>(() => Composer.Query<TOrder>(wide)).Message.Should().StartWith("The expression has more than 100 nodes");
+        Assert.Throws<ODataException>(() => Composer.Query<TOrder>(wide)).Message.Should().StartWith("The request's expressions have more than 100 nodes in all");
         var inList = "$filter=Id in (" + string.Join(",", Enumerable.Range(0, 101)) + ")";
         Assert.Throws<ODataException>(() => Composer.Query<TOrder>(inList)).Code.Should().Be("LimitExceeded");
         var nested = "$filter=Lines/any(a: a/Product/any())";

@@ -63,12 +63,22 @@ public sealed class ODataLimits
     /// <summary>The largest <c>$top</c> accepted, also inside <c>$expand</c>.</summary>
     public int MaxTop { get; init; } = 100;
 
-    /// <summary>Operators, operands and calls per expression.</summary>
+    /// <summary>
+    /// Operators, operands and calls per request: $filter, every $apply step, every $expand option at every level and
+    /// every expansion of a parameter alias count together.
+    /// </summary>
     public int MaxNodeCount { get; init; } = 100;
 
     public int MaxExpansionDepth { get; init; } = 2;
 
+    /// <summary>How deep any/all may nest within one expression.</summary>
     public int MaxAnyAllDepth { get; init; } = 2;
+
+    /// <summary>any/all operators per request, over all its expressions (each is a correlated subquery).</summary>
+    public int MaxAnyAllCount { get; init; } = 10;
+
+    /// <summary>Transformations in <c>$apply</c> (<c>filter(…)/filter(…)/groupby(…)</c> is 3).</summary>
+    public int MaxApplyTransformations { get; init; } = 10;
 
     public int MaxInItems { get; init; } = 100;
 

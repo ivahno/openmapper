@@ -4,9 +4,23 @@ using OpenAutoMapper.Sql.Composition;
 namespace OpenAutoMapper.OData.Language;
 
 /// <summary>
+/// One request's expression budget (ADR 0004 D8): nodes (<see cref="ODataLimits.MaxNodeCount"/>) and any/all operators
+/// (<see cref="ODataLimits.MaxAnyAllCount"/>) are counted over $filter, every $apply step, every $expand option at every
+/// level and every expansion of a parameter alias together, so spreading an expression over options asks no more.
+/// </summary>
+internal sealed class ExpressionBudget(ODataLimits limits)
+{
+    public ODataLimits Limits { get; } = limits;
+
+    public int Nodes { get; set; }
+
+    public int AnyAll { get; set; }
+}
+
+/// <summary>
 /// Recursive descent over OData's precedence: or &lt; and &lt; not &lt; comparison (eq ne gt ge lt le in has) &lt;
-/// additive (add sub) &lt; multiplicative (mul div mod) &lt; unary minus &lt; primary. Every node is counted against
-/// <see cref="ODataLimits.MaxNodeCount"/> and nesting is bounded, so no input can exhaust the stack.
+/// additive (add sub) &lt; multiplicative (mul div mod) &lt; unary minus &lt; primary. Every node is counted against the
+/// request's <see cref="ExpressionBudget"/> and nesting is bounded, so no input can exhaust the stack.
 /// </summary>
 internal sealed class FilterParser
 {
@@ -19,20 +33,21 @@ internal sealed class FilterParser
     ];
 
     private readonly Scope _scope;
+    private readonly ExpressionBudget _budget;
     private readonly ODataLimits _limits;
     private readonly IReadOnlyDictionary<string, string> _aliases;
     private readonly List<Scope> _lambdas = [];
     private Lexer _lx;
-    private int _nodes;
     private int _depth;
     private int _callDepth;
     private bool _inAlias;
 
-    public FilterParser(Lexer lexer, Scope scope, ODataLimits limits, IReadOnlyDictionary<string, string> aliases)
+    public FilterParser(Lexer lexer, Scope scope, ExpressionBudget budget, IReadOnlyDictionary<string, string> aliases)
     {
         _lx = lexer;
         _scope = scope;
-        _limits = limits;
+        _budget = budget;
+        _limits = budget.Limits;
         _aliases = aliases;
     }
 
@@ -40,9 +55,9 @@ internal sealed class FilterParser
 
     private void Count()
     {
-        if (++_nodes > _limits.MaxNodeCount)
+        if (++_budget.Nodes > _limits.MaxNodeCount)
         {
-            throw _lx.Error("LimitExceeded", $"The expression has more than {_limits.MaxNodeCount.ToString(CultureInfo.InvariantCulture)} nodes");
+            throw _lx.Error("LimitExceeded", $"The request's expressions have more than {_limits.MaxNodeCount.ToString(CultureInfo.InvariantCulture)} nodes in all (MaxNodeCount covers $filter, $apply, $expand and parameter aliases together)");
         }
     }
 
@@ -481,6 +496,11 @@ internal sealed class FilterParser
         if (_lambdas.Count + 1 > _limits.MaxAnyAllDepth)
         {
             throw _lx.Error("LimitExceeded", $"any/all nesting is limited to {_limits.MaxAnyAllDepth.ToString(CultureInfo.InvariantCulture)}");
+        }
+
+        if (++_budget.AnyAll > _limits.MaxAnyAllCount)
+        {
+            throw _lx.Error("LimitExceeded", $"The request has more than {_limits.MaxAnyAllCount.ToString(CultureInfo.InvariantCulture)} any/all operators in all (MaxAnyAllCount)");
         }
 
         _lx.Expect(Tok.LParen, "'('");
