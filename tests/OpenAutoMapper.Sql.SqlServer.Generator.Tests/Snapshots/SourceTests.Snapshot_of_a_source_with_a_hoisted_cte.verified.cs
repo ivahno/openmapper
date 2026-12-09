@@ -18,7 +18,6 @@ namespace Shop
                 new global::OpenAutoMapper.Sql.Composition.SqlSourceColumn(@"Sku", @"Sku", @"", true),
                 new global::OpenAutoMapper.Sql.Composition.SqlSourceColumn(@"Total", @"Total", @"", true),
             },
-            2,
             new global::OpenAutoMapper.Sql.Composition.SqlTemplate(new string[] { @"stock AS (SELECT s.ItemId, SUM(s.Quantity) AS Total FROM dbo.Shipment AS s WHERE s.Quantity > ", @" GROUP BY s.ItemId),
      named AS (SELECT i.ItemId, i.Sku FROM dbo.Item AS i WHERE i.WarehouseCode = ", @")" }, new int[] { 0, 1 }));
 

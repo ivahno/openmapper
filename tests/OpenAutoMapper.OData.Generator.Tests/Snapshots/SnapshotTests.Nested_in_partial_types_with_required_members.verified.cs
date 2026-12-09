@@ -23,25 +23,20 @@ partial class Api
                 new int[] { 0 },
                 new global::OpenAutoMapper.OData.ODataNavigation[]
                 {
-                    new("Partners", "Partners", true, "SupplierId", static () => global::OpenAutoMapper.OData.ODataEntityType.Of<global::Outer.Api.V1.Supplier>()),
+                    new("Partners", true, "SupplierId", static () => global::OpenAutoMapper.OData.ODataEntityType.Of<global::Outer.Api.V1.Supplier>()),
                 });
 
             /// <summary>The member table, key and navigations of Supplier (ADR 0004 D2).</summary>
             static global::OpenAutoMapper.OData.ODataEntityType global::OpenAutoMapper.OData.IODataEntity<global::Outer.Api.V1.Supplier>.EntityType => __odata_type;
 
-            private static readonly global::System.Text.Json.JsonEncodedText __Code = global::System.Text.Json.JsonEncodedText.Encode("Code");
-            private static readonly global::System.Text.Json.JsonEncodedText __Name = global::System.Text.Json.JsonEncodedText.Encode("Name");
-            private static readonly global::System.Text.Json.JsonEncodedText __City = global::System.Text.Json.JsonEncodedText.Encode("City");
-            private static readonly global::System.Text.Json.JsonEncodedText __SupplierId = global::System.Text.Json.JsonEncodedText.Encode("SupplierId");
-
             /// <summary>Writes the members whose ordinal is not -1, in declaration order.</summary>
             static void global::OpenAutoMapper.OData.IODataEntity<global::Outer.Api.V1.Supplier>.WriteSelected(global::System.Text.Json.Utf8JsonWriter w, global::System.Data.Common.DbDataReader r, global::System.ReadOnlySpan<int> o)
             {
                 int i;
-                if ((i = o[0]) >= 0) w.WriteString(__Code, r.GetString(i));
-                if ((i = o[1]) >= 0) w.WriteString(__Name, r.GetString(i));
-                if ((i = o[2]) >= 0) { if (r.IsDBNull(i)) w.WriteNull(__City); else w.WriteString(__City, r.GetString(i)); }
-                if ((i = o[3]) >= 0) { if (r.IsDBNull(i)) w.WriteNull(__SupplierId); else w.WriteString(__SupplierId, r.GetString(i)); }
+                if ((i = o[0]) >= 0) w.WriteString(__odata_members[0].JsonName, r.GetString(i));
+                if ((i = o[1]) >= 0) w.WriteString(__odata_members[1].JsonName, r.GetString(i));
+                if ((i = o[2]) >= 0) { if (r.IsDBNull(i)) w.WriteNull(__odata_members[2].JsonName); else w.WriteString(__odata_members[2].JsonName, r.GetString(i)); }
+                if ((i = o[3]) >= 0) { if (r.IsDBNull(i)) w.WriteNull(__odata_members[3].JsonName); else w.WriteString(__odata_members[3].JsonName, r.GetString(i)); }
             }
         }
     }

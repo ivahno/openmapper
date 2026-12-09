@@ -37,7 +37,7 @@ public sealed class EnumJsonTests
             : Table.Of(["id", "bits"], [typeof(int), typeof(int)], [1, 3])]);
         var source = new SqlSource<TBitsRow>(new FakeSession(), dialect, new SqlSourceDescription(
             "Test.Data.Bits", new SqlTemplate(["SELECT b.id, b.bits FROM bits b"], []),
-            [new SqlSourceColumn("Id", "id", "integer", false), new SqlSourceColumn("Bits", "bits", "integer", false)], 0), []);
+            [new SqlSourceColumn("Id", "id", "integer", false), new SqlSourceColumn("Bits", "bits", "integer", false)]), []);
 
         using var response = await Composer.Query<TBitsRow>(query).ApplyTo(source).ExecuteAsync(null, default);
 

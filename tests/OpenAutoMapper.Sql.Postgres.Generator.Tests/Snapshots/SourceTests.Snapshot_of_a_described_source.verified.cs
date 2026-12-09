@@ -22,8 +22,7 @@ where o.tenant_id = ", @" and o.status <> ", @" and o.id <> all(", @")" }, new i
                 new global::OpenAutoMapper.Sql.Composition.SqlSourceColumn(@"Total", @"total", @"numeric", false),
                 new global::OpenAutoMapper.Sql.Composition.SqlSourceColumn(@"Status", @"status", @"smallint", false),
                 new global::OpenAutoMapper.Sql.Composition.SqlSourceColumn(@"CustomerName", @"customer_name", @"text", true),
-            },
-            3);
+            });
 
         [global::System.CodeDom.Compiler.GeneratedCode("OpenAutoMapper.Sql.Postgres.Generator", "1.2.0")]
         public static partial global::OpenAutoMapper.Sql.SqlSource<global::Shop.OrderDto> Orders(global::OpenAutoMapper.Sql.Postgres.PostgresSession session, int tenantId, global::Shop.OrderStatus status, long[] excluded)

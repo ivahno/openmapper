@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Data;
 using System.Data.Common;
 using System.Globalization;
@@ -20,6 +21,7 @@ namespace OpenAutoMapper.Sql.SqlServer;
 /// column) and shared by all statements of one command (one round trip), COUNT_BIG and casts so aggregates have the
 /// provider-neutral kinds.
 /// </summary>
+[EditorBrowsable(EditorBrowsableState.Never)]
 public sealed class SqlServerDialect : ISqlDialect
 {
     // Errors SQL Server raises for the data a composed expression meets: 8134 divide by zero; 8115, 220, 232 arithmetic

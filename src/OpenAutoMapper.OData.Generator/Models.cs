@@ -38,7 +38,7 @@ internal sealed record MemberModel(string ClrName, string Name, string Kind, str
 /// A navigation. <see cref="ForeignKey"/> is the C# name of the member that holds the key it joins on: on this type for
 /// a single-valued navigation (it holds the target's key), on the target for a collection (it holds this type's key).
 /// </summary>
-internal sealed record NavigationModel(string ClrName, string Name, string TargetTypeName, bool IsCollection, string ForeignKey);
+internal sealed record NavigationModel(string Name, string TargetTypeName, bool IsCollection, string ForeignKey);
 
 /// <summary>An enum type a member uses; <see cref="TypeName"/> is its fully qualified C# name.</summary>
 internal sealed record EnumModel(string TypeName, string EdmNamespace, string Name, bool IsFlags, EquatableArray<string> Names, EquatableArray<long> Values);

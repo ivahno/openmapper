@@ -150,7 +150,7 @@ internal static class EntityReader
                     continue;
                 }
 
-                navigationModels.Add(new NavigationModel(n.Property.Name, n.Name, n.Target.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat), n.IsCollection, foreignKey));
+                navigationModels.Add(new NavigationModel(n.Name, n.Target.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat), n.IsCollection, foreignKey));
             }
         }
 

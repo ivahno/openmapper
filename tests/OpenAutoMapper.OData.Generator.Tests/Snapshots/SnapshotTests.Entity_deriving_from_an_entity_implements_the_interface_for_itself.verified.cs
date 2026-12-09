@@ -19,16 +19,12 @@ partial class Dog : global::OpenAutoMapper.OData.IODataEntity<global::Dog>
     /// <summary>The member table, key and navigations of Dog (ADR 0004 D2).</summary>
     static global::OpenAutoMapper.OData.ODataEntityType global::OpenAutoMapper.OData.IODataEntity<global::Dog>.EntityType => __odata_type;
 
-    private static readonly global::System.Text.Json.JsonEncodedText __Id = global::System.Text.Json.JsonEncodedText.Encode("Id");
-    private static readonly global::System.Text.Json.JsonEncodedText __Name = global::System.Text.Json.JsonEncodedText.Encode("Name");
-    private static readonly global::System.Text.Json.JsonEncodedText __Barks = global::System.Text.Json.JsonEncodedText.Encode("Barks");
-
     /// <summary>Writes the members whose ordinal is not -1, in declaration order.</summary>
     static void global::OpenAutoMapper.OData.IODataEntity<global::Dog>.WriteSelected(global::System.Text.Json.Utf8JsonWriter w, global::System.Data.Common.DbDataReader r, global::System.ReadOnlySpan<int> o)
     {
         int i;
-        if ((i = o[0]) >= 0) w.WriteNumber(__Id, r.GetInt32(i));
-        if ((i = o[1]) >= 0) w.WriteString(__Name, r.GetString(i));
-        if ((i = o[2]) >= 0) w.WriteBoolean(__Barks, r.GetBoolean(i));
+        if ((i = o[0]) >= 0) w.WriteNumber(__odata_members[0].JsonName, r.GetInt32(i));
+        if ((i = o[1]) >= 0) w.WriteString(__odata_members[1].JsonName, r.GetString(i));
+        if ((i = o[2]) >= 0) w.WriteBoolean(__odata_members[2].JsonName, r.GetBoolean(i));
     }
 }

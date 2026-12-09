@@ -65,7 +65,7 @@ public sealed class IdentityTests
 
     private static SqlSource<T> Source<T>(ISqlSession session) =>
         new(session, PostgresDialect.Instance, new SqlSourceDescription("Test.Data." + typeof(T).Name, new SqlTemplate(["SELECT x.id FROM x"], []),
-            [new SqlSourceColumn("Id", "id", "integer", false), new SqlSourceColumn("ItemId", "item_id", "integer", false)], 0), []);
+            [new SqlSourceColumn("Id", "id", "integer", false), new SqlSourceColumn("ItemId", "item_id", "integer", false)]), []);
 
     private static WebApplication NewApp(List<(LogLevel Level, string Message, Exception? Exception)>? logs = null)
     {
@@ -101,7 +101,7 @@ public sealed class IdentityTests
     {
         public static ODataEntityType EntityType { get; } = new("Test", "Holder",
             [new ODataMember(0, "Id", "Id", ValueKind.Int32, false), new ODataMember(1, "ItemId", "ItemId", ValueKind.Int32, false)], [0],
-            [new ODataNavigation("Item", "Item", false, "ItemId", static () => ODataEntityType.Of<PubItem>())]);
+            [new ODataNavigation("Item", false, "ItemId", static () => ODataEntityType.Of<PubItem>())]);
 
         public static void WriteSelected(Utf8JsonWriter writer, DbDataReader reader, ReadOnlySpan<int> ordinals)
         {

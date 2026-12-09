@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Data.Common;
 using System.Text;
 using System.Threading;
@@ -14,6 +15,7 @@ namespace OpenAutoMapper.Sql.Composition;
 // parameters. Not meant for application code.
 
 /// <summary>Canonical functions the composer can ask a dialect to write (OData 4.01 Part 2 §5.1.1.7–§5.1.1.11).</summary>
+[EditorBrowsable(EditorBrowsableState.Never)]
 public enum ScalarFunction
 {
     ToLower,
@@ -37,6 +39,7 @@ public enum ScalarFunction
     Ceiling,
 }
 
+[EditorBrowsable(EditorBrowsableState.Never)]
 public enum AggregateKind
 {
     Sum,
@@ -47,6 +50,7 @@ public enum AggregateKind
     Count,
 }
 
+[EditorBrowsable(EditorBrowsableState.Never)]
 public interface ISqlDialect
 {
     /// <summary>Quotes an identifier taken from generated metadata (never from client input).</summary>
@@ -80,7 +84,7 @@ public interface ISqlDialect
 
     /// <summary>
     /// Appends an aggregate call; <paramref name="argument"/> is null for <c>$count</c>. The result has the kind
-    /// <see cref="Aggregates.ResultKind"/> gives (casts where the database differs), so both providers agree.
+    /// the OData query plan gives (casts where the database differs), so both providers agree.
     /// </summary>
     void AppendAggregate(SqlWriter writer, AggregateKind aggregate, ValueKind source, Action<SqlWriter>? argument);
 
@@ -107,6 +111,7 @@ public interface ISqlDialect
 }
 
 /// <summary>Allocates placeholders for <see cref="SqlParam"/> instances and creates the typed provider parameters.</summary>
+[EditorBrowsable(EditorBrowsableState.Never)]
 public abstract class ParameterScope
 {
     /// <summary>The placeholder for <paramref name="parameter"/>, registering it on first use.</summary>
@@ -118,9 +123,11 @@ public abstract class ParameterScope
     public abstract IEnumerable<(string Placeholder, SqlParam Parameter)> Describe();
 }
 
+[EditorBrowsable(EditorBrowsableState.Never)]
 public sealed record ComposedStatement(string Sql, ParameterScope Scope);
 
 /// <summary>A reader together with the command or batch that owns it.</summary>
+[EditorBrowsable(EditorBrowsableState.Never)]
 public sealed class ComposedReader : IAsyncDisposable
 {
     private readonly IAsyncDisposable _owner;
@@ -141,6 +148,7 @@ public sealed class ComposedReader : IAsyncDisposable
 }
 
 /// <summary>SQL text plus a parameter scope: identifiers only from metadata, client values only as parameters.</summary>
+[EditorBrowsable(EditorBrowsableState.Never)]
 public sealed class SqlWriter
 {
     public SqlWriter(ISqlDialect dialect, ParameterScope scope)
@@ -219,16 +227,4 @@ public sealed class SqlWriter
     }
 
     public override string ToString() => Sb.ToString();
-}
-
-/// <summary>The provider-neutral result kinds of aggregates (OData Data Aggregation: average of integers is Edm.Double).</summary>
-public static class Aggregates
-{
-    public static ValueKind ResultKind(AggregateKind aggregate, ValueKind source) => aggregate switch
-    {
-        AggregateKind.Count or AggregateKind.CountDistinct => ValueKind.Int64,
-        AggregateKind.Sum => ValueKinds.IsIntegral(source) ? ValueKind.Int64 : source,
-        AggregateKind.Average => ValueKinds.IsIntegral(source) ? ValueKind.Double : source,
-        _ => source,
-    };
 }

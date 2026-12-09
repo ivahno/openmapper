@@ -20,6 +20,10 @@
                       PrivateAssets="all" />
   </ItemGroup>
   <ItemGroup>
+    <!-- PostgresParameters.FromStoreType: the dialect's typed parameters, tested with the OData composer. -->
+    <InternalsVisibleTo Include="OpenAutoMapper.OData.Tests" />
+  </ItemGroup>
+  <ItemGroup>
     <!-- The describer reads SQL as the generator does (statements, outer joins). -->
     <Compile Include="../OpenAutoMapper.Sql.Postgres.Generator/PgSqlText.cs" Link="PgSqlText.cs" />
     <Compile Include="../OpenAutoMapper.Sql.Postgres.Generator/PgTypeNames.cs" Link="PgTypeNames.cs" />

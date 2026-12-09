@@ -39,42 +39,25 @@ partial class NullableKinds : global::OpenAutoMapper.OData.IODataEntity<global::
     /// <summary>The member table, key and navigations of NullableKinds (ADR 0004 D2).</summary>
     static global::OpenAutoMapper.OData.ODataEntityType global::OpenAutoMapper.OData.IODataEntity<global::Kinds.NullableKinds>.EntityType => __odata_type;
 
-    private static readonly global::System.Text.Json.JsonEncodedText __Id = global::System.Text.Json.JsonEncodedText.Encode("Id");
-    private static readonly global::System.Text.Json.JsonEncodedText __Boolean = global::System.Text.Json.JsonEncodedText.Encode("Boolean");
-    private static readonly global::System.Text.Json.JsonEncodedText __Byte = global::System.Text.Json.JsonEncodedText.Encode("Byte");
-    private static readonly global::System.Text.Json.JsonEncodedText __Int16 = global::System.Text.Json.JsonEncodedText.Encode("Int16");
-    private static readonly global::System.Text.Json.JsonEncodedText __Int32 = global::System.Text.Json.JsonEncodedText.Encode("Int32");
-    private static readonly global::System.Text.Json.JsonEncodedText __Int64 = global::System.Text.Json.JsonEncodedText.Encode("Int64");
-    private static readonly global::System.Text.Json.JsonEncodedText __Single = global::System.Text.Json.JsonEncodedText.Encode("Single");
-    private static readonly global::System.Text.Json.JsonEncodedText __Double = global::System.Text.Json.JsonEncodedText.Encode("Double");
-    private static readonly global::System.Text.Json.JsonEncodedText __Decimal = global::System.Text.Json.JsonEncodedText.Encode("Decimal");
-    private static readonly global::System.Text.Json.JsonEncodedText __String = global::System.Text.Json.JsonEncodedText.Encode("String");
-    private static readonly global::System.Text.Json.JsonEncodedText __Guid = global::System.Text.Json.JsonEncodedText.Encode("Guid");
-    private static readonly global::System.Text.Json.JsonEncodedText __DateTimeOffset = global::System.Text.Json.JsonEncodedText.Encode("DateTimeOffset");
-    private static readonly global::System.Text.Json.JsonEncodedText __DateTime = global::System.Text.Json.JsonEncodedText.Encode("DateTime");
-    private static readonly global::System.Text.Json.JsonEncodedText __DateOnly = global::System.Text.Json.JsonEncodedText.Encode("DateOnly");
-    private static readonly global::System.Text.Json.JsonEncodedText __TimeOnly = global::System.Text.Json.JsonEncodedText.Encode("TimeOnly");
-    private static readonly global::System.Text.Json.JsonEncodedText __Mode = global::System.Text.Json.JsonEncodedText.Encode("Mode");
-
     /// <summary>Writes the members whose ordinal is not -1, in declaration order.</summary>
     static void global::OpenAutoMapper.OData.IODataEntity<global::Kinds.NullableKinds>.WriteSelected(global::System.Text.Json.Utf8JsonWriter w, global::System.Data.Common.DbDataReader r, global::System.ReadOnlySpan<int> o)
     {
         int i;
-        if ((i = o[0]) >= 0) w.WriteNumber(__Id, r.GetInt64(i));
-        if ((i = o[1]) >= 0) { if (r.IsDBNull(i)) w.WriteNull(__Boolean); else w.WriteBoolean(__Boolean, r.GetBoolean(i)); }
-        if ((i = o[2]) >= 0) { if (r.IsDBNull(i)) w.WriteNull(__Byte); else w.WriteNumber(__Byte, r.GetByte(i)); }
-        if ((i = o[3]) >= 0) { if (r.IsDBNull(i)) w.WriteNull(__Int16); else w.WriteNumber(__Int16, r.GetInt16(i)); }
-        if ((i = o[4]) >= 0) { if (r.IsDBNull(i)) w.WriteNull(__Int32); else w.WriteNumber(__Int32, r.GetInt32(i)); }
-        if ((i = o[5]) >= 0) { if (r.IsDBNull(i)) w.WriteNull(__Int64); else w.WriteNumber(__Int64, r.GetInt64(i)); }
-        if ((i = o[6]) >= 0) { if (r.IsDBNull(i)) w.WriteNull(__Single); else global::OpenAutoMapper.OData.GeneratedCodeSupport.WriteNumber(w, __Single, r.GetFloat(i)); }
-        if ((i = o[7]) >= 0) { if (r.IsDBNull(i)) w.WriteNull(__Double); else global::OpenAutoMapper.OData.GeneratedCodeSupport.WriteNumber(w, __Double, r.GetDouble(i)); }
-        if ((i = o[8]) >= 0) { if (r.IsDBNull(i)) w.WriteNull(__Decimal); else w.WriteNumber(__Decimal, r.GetDecimal(i)); }
-        if ((i = o[9]) >= 0) { if (r.IsDBNull(i)) w.WriteNull(__String); else w.WriteString(__String, r.GetString(i)); }
-        if ((i = o[10]) >= 0) { if (r.IsDBNull(i)) w.WriteNull(__Guid); else w.WriteString(__Guid, r.GetGuid(i)); }
-        if ((i = o[11]) >= 0) { if (r.IsDBNull(i)) w.WriteNull(__DateTimeOffset); else w.WriteString(__DateTimeOffset, r.GetFieldValue<global::System.DateTimeOffset>(i)); }
-        if ((i = o[12]) >= 0) { if (r.IsDBNull(i)) w.WriteNull(__DateTime); else global::OpenAutoMapper.OData.GeneratedCodeSupport.WriteDateTime(w, __DateTime, r.GetDateTime(i)); }
-        if ((i = o[13]) >= 0) { if (r.IsDBNull(i)) w.WriteNull(__DateOnly); else global::OpenAutoMapper.OData.GeneratedCodeSupport.WriteDate(w, __DateOnly, r.GetFieldValue<global::System.DateOnly>(i)); }
-        if ((i = o[14]) >= 0) { if (r.IsDBNull(i)) w.WriteNull(__TimeOnly); else global::OpenAutoMapper.OData.GeneratedCodeSupport.WriteTimeOfDay(w, __TimeOnly, r.GetFieldValue<global::System.TimeOnly>(i)); }
-        if ((i = o[15]) >= 0) { if (r.IsDBNull(i)) w.WriteNull(__Mode); else global::OpenAutoMapper.OData.GeneratedCodeSupport.WriteEnum(w, __Mode, r, i, __odata_enum0); }
+        if ((i = o[0]) >= 0) w.WriteNumber(__odata_members[0].JsonName, r.GetInt64(i));
+        if ((i = o[1]) >= 0) { if (r.IsDBNull(i)) w.WriteNull(__odata_members[1].JsonName); else w.WriteBoolean(__odata_members[1].JsonName, r.GetBoolean(i)); }
+        if ((i = o[2]) >= 0) { if (r.IsDBNull(i)) w.WriteNull(__odata_members[2].JsonName); else w.WriteNumber(__odata_members[2].JsonName, r.GetByte(i)); }
+        if ((i = o[3]) >= 0) { if (r.IsDBNull(i)) w.WriteNull(__odata_members[3].JsonName); else w.WriteNumber(__odata_members[3].JsonName, r.GetInt16(i)); }
+        if ((i = o[4]) >= 0) { if (r.IsDBNull(i)) w.WriteNull(__odata_members[4].JsonName); else w.WriteNumber(__odata_members[4].JsonName, r.GetInt32(i)); }
+        if ((i = o[5]) >= 0) { if (r.IsDBNull(i)) w.WriteNull(__odata_members[5].JsonName); else w.WriteNumber(__odata_members[5].JsonName, r.GetInt64(i)); }
+        if ((i = o[6]) >= 0) { if (r.IsDBNull(i)) w.WriteNull(__odata_members[6].JsonName); else global::OpenAutoMapper.OData.GeneratedCodeSupport.WriteNumber(w, __odata_members[6].JsonName, r.GetFloat(i)); }
+        if ((i = o[7]) >= 0) { if (r.IsDBNull(i)) w.WriteNull(__odata_members[7].JsonName); else global::OpenAutoMapper.OData.GeneratedCodeSupport.WriteNumber(w, __odata_members[7].JsonName, r.GetDouble(i)); }
+        if ((i = o[8]) >= 0) { if (r.IsDBNull(i)) w.WriteNull(__odata_members[8].JsonName); else w.WriteNumber(__odata_members[8].JsonName, r.GetDecimal(i)); }
+        if ((i = o[9]) >= 0) { if (r.IsDBNull(i)) w.WriteNull(__odata_members[9].JsonName); else w.WriteString(__odata_members[9].JsonName, r.GetString(i)); }
+        if ((i = o[10]) >= 0) { if (r.IsDBNull(i)) w.WriteNull(__odata_members[10].JsonName); else w.WriteString(__odata_members[10].JsonName, r.GetGuid(i)); }
+        if ((i = o[11]) >= 0) { if (r.IsDBNull(i)) w.WriteNull(__odata_members[11].JsonName); else w.WriteString(__odata_members[11].JsonName, r.GetFieldValue<global::System.DateTimeOffset>(i)); }
+        if ((i = o[12]) >= 0) { if (r.IsDBNull(i)) w.WriteNull(__odata_members[12].JsonName); else global::OpenAutoMapper.OData.GeneratedCodeSupport.WriteDateTime(w, __odata_members[12].JsonName, r.GetDateTime(i)); }
+        if ((i = o[13]) >= 0) { if (r.IsDBNull(i)) w.WriteNull(__odata_members[13].JsonName); else global::OpenAutoMapper.OData.GeneratedCodeSupport.WriteDate(w, __odata_members[13].JsonName, r.GetFieldValue<global::System.DateOnly>(i)); }
+        if ((i = o[14]) >= 0) { if (r.IsDBNull(i)) w.WriteNull(__odata_members[14].JsonName); else global::OpenAutoMapper.OData.GeneratedCodeSupport.WriteTimeOfDay(w, __odata_members[14].JsonName, r.GetFieldValue<global::System.TimeOnly>(i)); }
+        if ((i = o[15]) >= 0) { if (r.IsDBNull(i)) w.WriteNull(__odata_members[15].JsonName); else global::OpenAutoMapper.OData.GeneratedCodeSupport.WriteEnum(w, __odata_members[15].JsonName, r, i, __odata_enum0); }
     }
 }

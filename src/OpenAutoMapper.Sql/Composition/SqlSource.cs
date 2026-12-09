@@ -2,12 +2,14 @@
 
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Data.Common;
 using System.Globalization;
 
 namespace OpenAutoMapper.Sql.Composition;
 
 /// <summary>The untyped view of <see cref="SqlSource{T}"/> the composer works with.</summary>
+[EditorBrowsable(EditorBrowsableState.Never)]
 public abstract class SqlSource
 {
     protected SqlSource(ISqlSession session, ISqlDialect dialect, SqlSourceDescription description, SqlParam[] parameters)
@@ -16,10 +18,6 @@ public abstract class SqlSource
         Dialect = dialect ?? throw new ArgumentNullException(nameof(dialect));
         Description = description ?? throw new ArgumentNullException(nameof(description));
         Parameters = parameters ?? throw new ArgumentNullException(nameof(parameters));
-        if (parameters.Length != description.ParameterCount)
-        {
-            throw new ArgumentException($"{description.Name} takes {description.ParameterCount} parameter(s), got {parameters.Length}.", nameof(parameters));
-        }
     }
 
     public ISqlSession Session { get; }
@@ -37,16 +35,16 @@ public abstract class SqlSource
 /// its parameters (so composition never rewrites SQL text), an optional hoisted <c>WITH</c> prefix (SQL Server can't
 /// nest a CTE in a derived table), and each result column bound to the member of the view model it fills.
 /// </summary>
+[EditorBrowsable(EditorBrowsableState.Never)]
 public sealed class SqlSourceDescription
 {
     private readonly Dictionary<string, SqlSourceColumn> _byMember;
 
-    public SqlSourceDescription(string name, SqlTemplate sql, SqlSourceColumn[] columns, int parameterCount, SqlTemplate? with = null)
+    public SqlSourceDescription(string name, SqlTemplate sql, SqlSourceColumn[] columns, SqlTemplate? with = null)
     {
         Name = name ?? throw new ArgumentNullException(nameof(name));
         Sql = sql ?? throw new ArgumentNullException(nameof(sql));
         Columns = columns ?? throw new ArgumentNullException(nameof(columns));
-        ParameterCount = parameterCount;
         With = with;
         _byMember = new Dictionary<string, SqlSourceColumn>(columns.Length, StringComparer.Ordinal);
         foreach (var column in columns)
@@ -67,8 +65,6 @@ public sealed class SqlSourceDescription
     /// <summary>Result columns in SELECT order, each bound to a member of the view model.</summary>
     public SqlSourceColumn[] Columns { get; }
 
-    public int ParameterCount { get; }
-
     /// <summary>The column bound to a C# member name, or null (a navigation or ignored member).</summary>
     public SqlSourceColumn? FindColumn(string member) => _byMember.TryGetValue(member, out var column) ? column : null;
 }
@@ -78,6 +74,7 @@ public sealed class SqlSourceDescription
 /// as the database names it ("integer", "nvarchar(100)"; empty when unknown) and whether it can be null (true when
 /// unknown).
 /// </summary>
+[EditorBrowsable(EditorBrowsableState.Never)]
 public sealed record SqlSourceColumn(string Member, string Name, string StoreType, bool Nullable);
 
 /// <summary>
@@ -85,6 +82,7 @@ public sealed record SqlSourceColumn(string Member, string Name, string StoreTyp
 /// A slot is rendered as the dialect's placeholder for the parameter, so the same base can appear several times in
 /// one statement (a parent page and a child source) with each parameter numbered or named where it lands.
 /// </summary>
+[EditorBrowsable(EditorBrowsableState.Never)]
 public sealed class SqlTemplate
 {
     public SqlTemplate(string[] segments, int[] slots)
@@ -106,6 +104,7 @@ public sealed class SqlTemplate
 /// <summary>The value kinds the composer and the OData model work with; each maps to one typed provider parameter.</summary>
 /// <remarks>The members are named after the CLR types they stand for, on purpose.</remarks>
 #pragma warning disable CA1720 // Identifier contains type name: these are the type names.
+[EditorBrowsable(EditorBrowsableState.Never)]
 public enum ValueKind
 {
     Boolean,
@@ -126,6 +125,7 @@ public enum ValueKind
 #pragma warning restore CA1720
 
 /// <summary>Questions about <see cref="ValueKind"/> that the composer, the dialects and the OData model share.</summary>
+[EditorBrowsable(EditorBrowsableState.Never)]
 public static class ValueKinds
 {
     /// <summary>Byte, Int16, Int32 or Int64.</summary>
@@ -133,6 +133,7 @@ public static class ValueKinds
 }
 
 /// <summary>A typed value without boxing. <see cref="I64"/> holds integers and booleans, and also carries DateOnly (day number) and TimeOnly (ticks).</summary>
+[EditorBrowsable(EditorBrowsableState.Never)]
 public readonly record struct SqlValue(ValueKind Kind, long I64 = 0, decimal Dec = 0, double Dbl = 0, string? Str = null, DateTimeOffset Time = default, Guid Uuid = default)
 {
     public static SqlValue Of(bool v) => new(ValueKind.Boolean, I64: v ? 1 : 0);
@@ -197,6 +198,7 @@ public readonly record struct SqlValue(ValueKind Kind, long I64 = 0, decimal Dec
 /// typed provider parameter exactly as the <c>[Sql]</c> method would; the dialect only names it.</item>
 /// </list>
 /// </summary>
+[EditorBrowsable(EditorBrowsableState.Never)]
 public sealed class SqlParam
 {
     private readonly Func<DbParameter>? _create;

@@ -531,6 +531,18 @@ internal static class ODataParser
 
     // ---------------- $apply ----------------
 
+    /// <summary>
+    /// The type an aggregate yields (each dialect casts where its database differs, so both providers agree): counts are
+    /// Int64, a sum of integers Int64, an average of integers Double, and otherwise the member's own type.
+    /// </summary>
+    private static ValueKind AggregateResultKind(AggregateKind aggregate, ValueKind source) => aggregate switch
+    {
+        AggregateKind.Count or AggregateKind.CountDistinct => ValueKind.Int64,
+        AggregateKind.Sum => ValueKinds.IsIntegral(source) ? ValueKind.Int64 : source,
+        AggregateKind.Average => ValueKinds.IsIntegral(source) ? ValueKind.Double : source,
+        _ => source,
+    };
+
     private static (ApplySpec?, Expr?) ParseApply(string text, Scope root, ExpressionBudget budget, IReadOnlyDictionary<string, string> aliases)
     {
         var limits = budget.Limits;
@@ -642,7 +654,7 @@ internal static class ODataParser
                 throw ODataException.BadRequest("InvalidApply", $"Alias '{alias}' collides with another output property.", "$apply");
             }
 
-            var resultKind = Aggregates.ResultKind(kind, source?.Kind ?? ValueKind.Int64);
+            var resultKind = AggregateResultKind(kind, source?.Kind ?? ValueKind.Int64);
             var nullable = kind is not (AggregateKind.Count or AggregateKind.CountDistinct);
             var enumType = kind is AggregateKind.Min or AggregateKind.Max ? source!.Enum : null;
             var output = new ODataMember(outMembers.Count, alias, alias, resultKind, nullable, enumType);

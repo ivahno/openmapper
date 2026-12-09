@@ -175,7 +175,7 @@ public sealed class SnapshotTests
 
         run.GeneratorDiagnostics.Should().BeEmpty();
         run.CompilationErrors.Should().BeEmpty();
-        run.Source("Order").Should().Contain("new(\"Lines\", \"Lines\", true, \"OrderId\", static () => global::OpenAutoMapper.OData.ODataEntityType.Of<global::Shop.Line>())");
+        run.Source("Order").Should().Contain("new(\"Lines\", true, \"OrderId\", static () => global::OpenAutoMapper.OData.ODataEntityType.Of<global::Shop.Line>())");
     }
 
     [Fact]
@@ -198,7 +198,7 @@ public sealed class SnapshotTests
         run.GeneratedCodeWarnings.Should().BeEmpty();
         var source = run.Source("Legacy");
         source.Should().Contain("new(1, \"Name\", \"Name\", global::OpenAutoMapper.Sql.Composition.ValueKind.String, true)")
-            .And.Contain("if (r.IsDBNull(i)) w.WriteNull(__Name);");
+            .And.Contain("if (r.IsDBNull(i)) w.WriteNull(__odata_members[1].JsonName);");
         Json.ODataMetadata.ComposeCsdl([("Legacies", GeneratorHarness.EntityTypeOf(GeneratorHarness.Load(run.Emit())[0].GetType("Legacy")!))])
             .Should().Contain("<NavigationProperty Name=\"Parent\" Type=\"Default.Legacy\" Nullable=\"true\">")
             .And.Contain("<ReferentialConstraint Property=\"ParentId\" ReferencedProperty=\"Id\"/>");

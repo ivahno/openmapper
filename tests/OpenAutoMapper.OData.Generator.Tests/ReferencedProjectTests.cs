@@ -83,7 +83,7 @@ public sealed class ReferencedProjectTests
         app.GeneratorDiagnostics.Should().BeEmpty();
         app.CompilationErrors.Should().BeEmpty();
         var source = app.Source("OrderDto");
-        source.Should().Contain("new(\"Customer\", \"Customer\", false, \"CustomerCode\", static () => global::OpenAutoMapper.OData.ODataEntityType.Of<global::Lib.CustomerDto>())");
+        source.Should().Contain("new(\"Customer\", false, \"CustomerCode\", static () => global::OpenAutoMapper.OData.ODataEntityType.Of<global::Lib.CustomerDto>())");
 
         var assemblies = GeneratorHarness.Load(libraryImage, app.Emit());
         var csdl = Json.ODataMetadata.ComposeCsdl([

@@ -1,5 +1,6 @@
 #nullable enable
 
+using System.ComponentModel;
 using OpenAutoMapper.Sql.Composition;
 
 namespace OpenAutoMapper.Sql;
@@ -11,6 +12,7 @@ namespace OpenAutoMapper.Sql;
 /// </summary>
 public sealed class SqlSource<T> : SqlSource
 {
+    [EditorBrowsable(EditorBrowsableState.Never)]
     public SqlSource(ISqlSession session, ISqlDialect dialect, SqlSourceDescription description, SqlParam[] parameters)
         : base(session, dialect, description, parameters)
     {

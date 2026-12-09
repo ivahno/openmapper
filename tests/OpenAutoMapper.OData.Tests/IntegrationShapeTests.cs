@@ -27,7 +27,6 @@ public class IntegrationShapeTests
             "Test.Data.Repeated",
             new SqlTemplate(["SELECT p.id, p.name FROM recent p WHERE p.a = ", " OR p.b = ", " OR p.c = ", "\n-- trailing comment\n"], [0, 1, 0]),
             [new SqlSourceColumn("Id", "id", "", true), new SqlSourceColumn("Name", "name", "", true)],
-            parameterCount: 3,
             with: new SqlTemplate(["recent AS (SELECT * FROM products WHERE since > ", ")"], [2]));
         return new SqlSource<TProduct>(new FakeSession(), dialect, description, [P("a", 1), P("b", 2), P("c", 3)]);
     }

@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Globalization;
 using System.Text.Json;
 using OpenAutoMapper.Sql.Composition;
@@ -5,6 +6,7 @@ using OpenAutoMapper.Sql.Composition;
 namespace OpenAutoMapper.OData;
 
 /// <summary>An entity type as the OData generator describes it. Created only by generated code.</summary>
+[EditorBrowsable(EditorBrowsableState.Never)]
 public sealed class ODataEntityType
 {
     public ODataEntityType(string ns, string name, ODataMember[] members, int[] key, ODataNavigation[] navigations)
@@ -71,7 +73,8 @@ public sealed class ODataEntityType
     }
 }
 
-/// <summary>A scalar member of an entity type.</summary>
+/// <summary>A scalar member of an entity type. Created only by generated code.</summary>
+[EditorBrowsable(EditorBrowsableState.Never)]
 public sealed class ODataMember
 {
     public ODataMember(int index, string name, string clrName, ValueKind kind, bool nullable, ODataEnumType? enumType = null)
@@ -108,18 +111,18 @@ public sealed class ODataMember
 
 /// <summary>
 /// A navigation member: absent from the payload unless expanded. Its rows come from the entity set mapped for its target
-/// type, joined on the target's key and <see cref="ForeignKey"/>.
+/// type, joined on the target's key and <see cref="ForeignKey"/>. Created only by generated code.
 /// </summary>
+[EditorBrowsable(EditorBrowsableState.Never)]
 public sealed class ODataNavigation
 {
     private readonly Func<ODataEntityType> _target;
     private ODataMember? _parentKey;
     private ODataMember? _childKey;
 
-    public ODataNavigation(string name, string clrName, bool isCollection, string foreignKey, Func<ODataEntityType> target)
+    public ODataNavigation(string name, bool isCollection, string foreignKey, Func<ODataEntityType> target)
     {
         Name = name;
-        ClrName = clrName;
         IsCollection = isCollection;
         ForeignKey = foreignKey;
         _target = target;
@@ -128,9 +131,6 @@ public sealed class ODataNavigation
     }
 
     public string Name { get; }
-
-    /// <summary>The C# member name.</summary>
-    public string ClrName { get; }
 
     public bool IsCollection { get; }
 
@@ -157,7 +157,8 @@ public sealed class ODataNavigation
     public JsonEncodedText CountJsonName { get; }
 }
 
-/// <summary>An enum type: member names and their values, in declaration order. Stored as its numbers.</summary>
+/// <summary>An enum type: member names and their values, in declaration order. Stored as its numbers. Created only by generated code.</summary>
+[EditorBrowsable(EditorBrowsableState.Never)]
 public sealed class ODataEnumType
 {
     public ODataEnumType(string ns, string name, string[] names, long[] values, bool isFlags)
@@ -184,14 +185,14 @@ public sealed class ODataEnumType
     public bool IsFlags { get; }
 
     /// <summary>The value of a member name (exact match), or null.</summary>
-    public long? ValueOf(string name)
+    internal long? ValueOf(string name)
     {
         var i = Array.IndexOf(Names, name);
         return i < 0 ? null : Values[i];
     }
 
     /// <summary>The name of a value, or null when it isn't a member.</summary>
-    public string? NameOf(long value)
+    internal string? NameOf(long value)
     {
         var i = Array.IndexOf(Values, value);
         return i < 0 ? null : Names[i];
@@ -261,7 +262,7 @@ public sealed class ODataEnumType
     }
 }
 
-public static class EdmTypes
+internal static class EdmTypes
 {
     public static string Of(ValueKind kind) => kind switch
     {

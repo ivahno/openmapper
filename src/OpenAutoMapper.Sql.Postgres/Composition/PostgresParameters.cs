@@ -11,14 +11,14 @@ namespace OpenAutoMapper.Sql.Postgres;
 /// <see cref="NpgsqlParameter{T}"/> from a value and, when known, the store type of the column it is compared with.
 /// Generated <c>[Sql]</c> methods create their parameters directly.
 /// </summary>
-public static class PostgresParameters
+internal static class PostgresParameters
 {
     /// <summary>
     /// A parameter for <paramref name="value"/>. <paramref name="storeType"/> ("integer", "character varying(20)",
     /// "timestamp with time zone") sets the PostgreSQL type when the value fits it; otherwise the type follows the value
     /// (an Edm.Int64 literal compared with an integer column stays bigint).
     /// </summary>
-    public static NpgsqlParameter FromStoreType(string? storeType, SqlValue value)
+    internal static NpgsqlParameter FromStoreType(string? storeType, SqlValue value)
     {
         var type = TypeOf(storeType);
         NpgsqlParameter p = value.Kind switch

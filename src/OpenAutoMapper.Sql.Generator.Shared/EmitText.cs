@@ -330,8 +330,7 @@ internal static class EmitText
                 Line(sb, $"{indent}        new {Composition}.SqlSourceColumn({Literal(column.Member)}, {Literal(column.Name)}, {Literal(column.StoreType)}, {(column.Nullable ? "true" : "false")}),");
             }
 
-            Line(sb, $"{indent}    }},");
-            Line(sb, with is null ? $"{indent}    {parameters.Count});" : $"{indent}    {parameters.Count},");
+            Line(sb, with is null ? $"{indent}    }});" : $"{indent}    }},");
             if (with is not null)
             {
                 Line(sb, $"{indent}    {Template(with)});");

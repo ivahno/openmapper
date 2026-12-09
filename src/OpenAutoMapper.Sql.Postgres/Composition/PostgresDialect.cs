@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Data.Common;
 using System.Globalization;
 using System.Linq;
@@ -18,6 +19,7 @@ namespace OpenAutoMapper.Sql.Postgres;
 /// <c>NpgsqlParameter&lt;T&gt;</c>, unnamed), NULLS FIRST/LAST to match OData's null ordering, and an
 /// <see cref="NpgsqlBatch"/> for one round trip.
 /// </summary>
+[EditorBrowsable(EditorBrowsableState.Never)]
 public sealed class PostgresDialect : ISqlDialect
 {
     private PostgresDialect()

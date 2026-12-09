@@ -63,7 +63,7 @@ internal static class ODataEmitter
         var navigations = e.Navigations.Count == 0
             ? "global::System.Array.Empty<" + OData + "ODataNavigation>()"
             : "new " + OData + "ODataNavigation[]\n    {\n" + string.Join("\n", e.Navigations.Select(n =>
-                "        new(" + Literal(n.Name) + ", " + Literal(n.ClrName) + ", " + Bool(n.IsCollection) + ", " + Literal(n.ForeignKey)
+                "        new(" + Literal(n.Name) + ", " + Bool(n.IsCollection) + ", " + Literal(n.ForeignKey)
                 + ", static () => " + OData + "ODataEntityType.Of<" + n.TargetTypeName + ">()),")) + "\n    }";
         w.Line("private static readonly " + OData + "ODataEntityType __odata_type = new(");
         w.Line("    " + Literal(e.EdmNamespace) + ", " + Literal(e.Name) + ", __odata_members,");
@@ -74,12 +74,6 @@ internal static class ODataEmitter
         w.Line("static " + OData + "ODataEntityType " + entity + ".EntityType => __odata_type;");
         w.Line();
 
-        foreach (var m in e.Members)
-        {
-            w.Line("private static readonly global::System.Text.Json.JsonEncodedText __" + m.ClrName + " = global::System.Text.Json.JsonEncodedText.Encode(" + Literal(m.Name) + ");");
-        }
-
-        w.Line();
         WriteSelected(w, e, entity);
 
         w.Close();
@@ -99,7 +93,7 @@ internal static class ODataEmitter
         for (var k = 0; k < e.Members.Count; k++)
         {
             var m = e.Members[k];
-            var name = "__" + m.ClrName;
+            var name = "__odata_members[" + k + "].JsonName";
             var write = m.Enum >= 0
                 ? Support + ".WriteEnum(w, " + name + ", r, i, __odata_enum" + m.Enum + ")"
                 : m.Kind switch

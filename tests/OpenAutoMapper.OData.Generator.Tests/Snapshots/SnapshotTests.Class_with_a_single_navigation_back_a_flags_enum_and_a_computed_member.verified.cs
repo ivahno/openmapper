@@ -25,26 +25,20 @@ partial class OrderLineDto : global::OpenAutoMapper.OData.IODataEntity<global::S
         new int[] { 0 },
         new global::OpenAutoMapper.OData.ODataNavigation[]
         {
-            new("Order", "Order", false, "OrderId", static () => global::OpenAutoMapper.OData.ODataEntityType.Of<global::Shop.OrderDto>()),
+            new("Order", false, "OrderId", static () => global::OpenAutoMapper.OData.ODataEntityType.Of<global::Shop.OrderDto>()),
         });
 
     /// <summary>The member table, key and navigations of OrderLineDto (ADR 0004 D2).</summary>
     static global::OpenAutoMapper.OData.ODataEntityType global::OpenAutoMapper.OData.IODataEntity<global::Shop.OrderLineDto>.EntityType => __odata_type;
 
-    private static readonly global::System.Text.Json.JsonEncodedText __Id = global::System.Text.Json.JsonEncodedText.Encode("Id");
-    private static readonly global::System.Text.Json.JsonEncodedText __OrderId = global::System.Text.Json.JsonEncodedText.Encode("OrderId");
-    private static readonly global::System.Text.Json.JsonEncodedText __Product = global::System.Text.Json.JsonEncodedText.Encode("Product");
-    private static readonly global::System.Text.Json.JsonEncodedText __Options = global::System.Text.Json.JsonEncodedText.Encode("Options");
-    private static readonly global::System.Text.Json.JsonEncodedText __Display = global::System.Text.Json.JsonEncodedText.Encode("Display");
-
     /// <summary>Writes the members whose ordinal is not -1, in declaration order.</summary>
     static void global::OpenAutoMapper.OData.IODataEntity<global::Shop.OrderLineDto>.WriteSelected(global::System.Text.Json.Utf8JsonWriter w, global::System.Data.Common.DbDataReader r, global::System.ReadOnlySpan<int> o)
     {
         int i;
-        if ((i = o[0]) >= 0) w.WriteNumber(__Id, r.GetInt32(i));
-        if ((i = o[1]) >= 0) w.WriteNumber(__OrderId, r.GetInt32(i));
-        if ((i = o[2]) >= 0) w.WriteString(__Product, r.GetString(i));
-        if ((i = o[3]) >= 0) global::OpenAutoMapper.OData.GeneratedCodeSupport.WriteEnum(w, __Options, r, i, __odata_enum0);
-        if ((i = o[4]) >= 0) w.WriteString(__Display, r.GetString(i));
+        if ((i = o[0]) >= 0) w.WriteNumber(__odata_members[0].JsonName, r.GetInt32(i));
+        if ((i = o[1]) >= 0) w.WriteNumber(__odata_members[1].JsonName, r.GetInt32(i));
+        if ((i = o[2]) >= 0) w.WriteString(__odata_members[2].JsonName, r.GetString(i));
+        if ((i = o[3]) >= 0) global::OpenAutoMapper.OData.GeneratedCodeSupport.WriteEnum(w, __odata_members[3].JsonName, r, i, __odata_enum0);
+        if ((i = o[4]) >= 0) w.WriteString(__odata_members[4].JsonName, r.GetString(i));
     }
 }

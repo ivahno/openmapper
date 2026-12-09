@@ -1,3 +1,5 @@
+using System.Diagnostics.CodeAnalysis;
+
 namespace OpenAutoMapper.OData;
 
 /// <summary>
@@ -7,31 +9,15 @@ namespace OpenAutoMapper.OData;
 /// a query that ran past its timeout. Client input never yields a 500 (ADR 0004 D8). For 501 and 503 the
 /// <see cref="Exception.InnerException"/> carries what the client isn't told; hosting logs it.
 /// </summary>
+[SuppressMessage("Design", "CA1032:Implement standard exception constructors", Justification = "An OData error always has its HTTP status and OData error code: without them it could only be answered as a 500.")]
 public sealed class ODataException : Exception
 {
-    public ODataException()
-        : this(400, "BadRequest", "The request is not valid.")
-    {
-    }
-
-    public ODataException(string message)
-        : this(400, "BadRequest", message)
-    {
-    }
-
-    public ODataException(string message, Exception innerException)
-        : base(message, innerException)
-    {
-        Status = 400;
-        Code = "BadRequest";
-    }
-
-    public ODataException(int status, string code, string message, string? target = null)
-        : this(status, code, message, target, null)
-    {
-    }
-
-    public ODataException(int status, string code, string message, string? target, Exception? innerException)
+    /// <param name="status">The HTTP status: 400 for a client mistake, 404 for an unknown key, 501 or 503.</param>
+    /// <param name="code">The OData error code, e.g. "MissingTenant".</param>
+    /// <param name="message">What the client is told.</param>
+    /// <param name="target">The query option (or alias) the error is about, if any.</param>
+    /// <param name="innerException">What the client isn't told; the service logs it for a 5xx.</param>
+    public ODataException(int status, string code, string message, string? target = null, Exception? innerException = null)
         : base(message, innerException)
     {
         Status = status;

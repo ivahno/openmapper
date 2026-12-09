@@ -69,7 +69,7 @@ internal sealed class Sources(ISqlSession session, ISqlDialect dialect, int tena
         var sql = withCte
             ? new SqlTemplate([select + " FROM recent o"], [])
             : new SqlTemplate([select + " FROM " + Table("orders") + " o WHERE o.tenant_id = ", ""], [0]);
-        var description = new SqlSourceDescription("Test.Data.Orders", sql, columns, 1, with);
+        var description = new SqlSourceDescription("Test.Data.Orders", sql, columns, with);
         return new SqlSource<TOrder>(Session, Dialect, description, [Tenant()]);
     }
 
@@ -84,18 +84,18 @@ internal sealed class Sources(ISqlSession session, ISqlDialect dialect, int tena
         ];
         SqlTemplate? with = withCte ? new SqlTemplate(["lines_cte AS (SELECT * FROM " + Table("lines") + ")"], []) : null;
         var sql = new SqlTemplate([withCte ? "SELECT l.id, l.order_id, l.qty, l.product_id FROM lines_cte l WHERE l.tenant_id = " : "SELECT l.id, l.order_id, l.qty, l.product_id FROM " + Table("lines") + " l WHERE l.tenant_id = ", ""], [0]);
-        return new SqlSource<TLine>(Session, Dialect, new SqlSourceDescription("Test.Data.Lines", sql, columns, 1, with), [Tenant()]);
+        return new SqlSource<TLine>(Session, Dialect, new SqlSourceDescription("Test.Data.Lines", sql, columns, with), [Tenant()]);
     }
 
     public SqlSource<TProduct> Products() =>
         new(Session, Dialect, new SqlSourceDescription("Test.Data.Products",
             new SqlTemplate(["SELECT p.id, p.name FROM " + Table("products") + " p"], []),
-            [new("Id", "id", "bigint", false), new("Name", "name", IsPostgres ? "character varying" : "nvarchar(100)", false)], 0), []);
+            [new("Id", "id", "bigint", false), new("Name", "name", IsPostgres ? "character varying" : "nvarchar(100)", false)]), []);
 
     public SqlSource<TCustomer> Customers() =>
         new(Session, Dialect, new SqlSourceDescription("Test.Data.Customers",
             new SqlTemplate(["SELECT c.id, c.name FROM " + Table("customers") + " c WHERE c.tenant_id = ", ""], [0]),
-            [new("Id", "id", IsPostgres ? "integer" : "int", false), new("Name", "name", IsPostgres ? "character varying" : "nvarchar(100)", false)], 1), [Tenant()]);
+            [new("Id", "id", IsPostgres ? "integer" : "int", false), new("Name", "name", IsPostgres ? "character varying" : "nvarchar(100)", false)]), [Tenant()]);
 
     /// <summary>Orders as a service composes them: each navigation reads the source of its target type.</summary>
     public ODataSqlQuery<TOrder> All(ODataQuery<TOrder> q, SqlSource<TOrder>? orders = null) => q.ApplyTo(orders ?? Orders(), Navigation);
