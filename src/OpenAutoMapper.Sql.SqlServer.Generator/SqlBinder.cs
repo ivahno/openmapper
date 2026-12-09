@@ -279,7 +279,8 @@ internal static class SqlBinder
     /// <summary>
     /// The batch as a SqlSource's base (ADR 0004 D3): OData wraps it as a derived table, so it must be one SELECT, and its
     /// top level must neither sort, page nor redirect rows. A WITH is hoisted: its CTE list goes before the composed
-    /// SELECT (SQL Server can't nest a CTE in a derived table). Offsets cut the SQL text where ScriptDom found each part.
+    /// SELECT (SQL Server can't nest a CTE in a derived table). Offsets cut the SQL text where ScriptDom found each part,
+    /// so the text it leaves outside them must be whitespace, comments and ';' (<see cref="TextOutside"/>).
     /// </summary>
     private static BaseQuery ReadBase(string sql, List<TSqlStatement> topLevel)
     {
@@ -376,7 +377,13 @@ internal static class SqlBinder
             }
         }
 
-        return new BaseQuery(null, EquatableArray<string>.From(clauses), withStart, withEnd, query.StartOffset, query.StartOffset + query.FragmentLength,
+        // A top-level clause is OMSQL024 already (OPTION, too, lies outside the query).
+        var (selectStart, selectEnd) = (query.StartOffset, query.StartOffset + query.FragmentLength);
+        var outside = clauses.Count == 0 ? TextOutside(sql, select, withStart, withEnd, selectStart, selectEnd) : null;
+        var problem = outside is null
+            ? null
+            : $"the SQL Server parser leaves '{outside}' outside its query, so the query OData composes would lose it; give the table in front of it an alias (FROM dbo.t FOR SYSTEM_TIME ALL AS t), or move it into a CTE or a derived table";
+        return new BaseQuery(problem, EquatableArray<string>.From(clauses), withStart, withEnd, selectStart, selectEnd,
             EquatableArray<VariableSpan>.From(variables.Spans), EquatableArray<CteName>.From(cteNames.OrderBy(n => n.Start)),
             EquatableArray<string>.From(unqualified.OrderBy(u => u.Start).Select(u => u.Name).Distinct(StringComparer.Ordinal)),
             EquatableArray<NamedText>.From(hashNames.OrderBy(h => h.Start).Select(h => h.Name).Distinct()), EquatableArray<NamedText>.From(sameName));
@@ -384,6 +391,50 @@ internal static class SqlBinder
         static CteName Name(Identifier identifier, int cte, string name, bool keepAsAlias) =>
             new(identifier.StartOffset, identifier.FragmentLength, cte, name,
                 identifier.QuoteType switch { QuoteType.SquareBracket => '[', QuoteType.DoubleQuote => '"', _ => '\0' }, keepAsAlias);
+    }
+
+    /// <summary>
+    /// The text that ScriptDom leaves outside the parts of a base that are cut out of it (its WITH list and its query),
+    /// from the first token that is not whitespace, a comment, ';' or the WITH keyword in front of the list, to the last
+    /// such token after it; null if there is none. An extent may end early: before a trailing FOR SYSTEM_TIME clause of
+    /// an unaliased table, or before the last ')' of FOR SYSTEM_TIME CONTAINED IN (…) (security review round 5), and the
+    /// composed query would lose what the cut leaves out (a wider result, or Msg 102).
+    /// </summary>
+    private static string? TextOutside(string sql, SelectStatement select, int withStart, int withEnd, int selectStart, int selectEnd)
+    {
+        var tokens = select.ScriptTokenStream;
+        var withKeyword = withStart >= 0;
+        int first = -1, last = -1;
+        for (var i = 0; i < tokens.Count; i++)
+        {
+            var token = tokens[i];
+            if (token.Offset >= selectStart && token.Offset < selectEnd || token.Offset >= withStart && token.Offset < withEnd)
+            {
+                if (first >= 0)
+                {
+                    break;
+                }
+
+                continue;
+            }
+
+            if (token.TokenType is TSqlTokenType.WhiteSpace or TSqlTokenType.SingleLineComment or TSqlTokenType.MultilineComment
+                or TSqlTokenType.Semicolon or TSqlTokenType.EndOfFile)
+            {
+                continue;
+            }
+
+            if (token.TokenType == TSqlTokenType.With && withKeyword && token.Offset < withStart)
+            {
+                withKeyword = false;
+                continue;
+            }
+
+            first = first < 0 ? i : first;
+            last = i;
+        }
+
+        return first < 0 ? null : sql.Substring(tokens[first].Offset, tokens[last].Offset + (tokens[last].Text ?? "").Length - tokens[first].Offset);
     }
 
     /// <summary>A temporary object's name: SQL Server ignores the server, database and schema in front of it.</summary>

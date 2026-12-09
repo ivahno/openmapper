@@ -183,6 +183,9 @@ The rules (details in [SQL Mapping](sql.md#base-queries-for-odata-sqlsourcet)):
   named `#x`: a CTE whose name starts with `#`, and a table name whose last part does, are OMSQL026 too. Two CTEs whose
   names differ only in case are OMSQL028, and a CTE name over 117 characters is OMSQL027. PostgreSQL nests the `WITH`
   as written.
+- On SQL Server, the base is cut where the T-SQL parser ends its query, which is before a trailing `FOR SYSTEM_TIME` of
+  a table without an alias; anything after the query other than whitespace, comments and `;` is OMSQL023. Give that
+  table an alias (`FROM dbo.orders FOR SYSTEM_TIME ALL AS o`).
 
 ### 3. Let the build check the SQL
 

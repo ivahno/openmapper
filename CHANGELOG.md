@@ -42,7 +42,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and the result no longer depends on the build host's globalization data. SQL Server ignores the server, database and
   schema in front of a name that starts with `#`, so a qualified `tempdb..#x` referred to a CTE named `#x` and, not
   renamed, read a temporary table in the composed query (a global one perhaps another session's): in such a base a
-  CTE whose name starts with `#`, and a table name whose last part does, qualified or not, are now OMSQL026 too.
+  CTE whose name starts with `#`, and a table name whose last part does, qualified or not, are now OMSQL026 too. A
+  trailing `FOR SYSTEM_TIME` clause of a table without an alias, which the T-SQL parser leaves outside the query and
+  the composed query lost, is now OMSQL023, as is any other text after the query but whitespace, comments and `;`.
 
 ### Changed
 

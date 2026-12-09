@@ -154,7 +154,10 @@ provider's session (`SqlServerSession` or `PostgresSession`, not `ISqlSession`, 
 build time), then the SQL's parameters, and no `CancellationToken`. OData wraps the query as a derived table
 (`SELECT … FROM (<base>) AS q WHERE … ORDER BY …`), so the build checks more than for other methods:
 
-- the SQL is a single `SELECT` (OMSQL023);
+- the SQL is a single `SELECT` (OMSQL023). On SQL Server that includes all of its text: the base is cut where the T-SQL
+  parser ends the query, and the parser ends it before a trailing `FOR SYSTEM_TIME` of a table without an alias
+  (`FROM dbo.orders FOR SYSTEM_TIME ALL`), so anything but whitespace, comments and `;` after the query is OMSQL023.
+  Give that table an alias (`FOR SYSTEM_TIME ALL AS o`), or move it into a CTE or a derived table;
 - its top level has no `ORDER BY`, `TOP`, `OFFSET`/`FETCH`, `INTO`, `FOR` or `OPTION` (PostgreSQL: `ORDER BY`,
   `LIMIT`, `OFFSET`, `FETCH`, `INTO`) (OMSQL024); inside a subquery or a CTE they are fine;
 - every column has a unique name (OMSQL009, OMSQL019) and is listed: no `*` (OMSQL008).

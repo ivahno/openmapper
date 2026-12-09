@@ -304,7 +304,11 @@ The Npgsql 42601 result, OMSQL022 and the numbers come from the author's logs.
     found '#' the only one, under every collation tried). Such a reference was neither renamed nor refused, and the
     composed query read a temporary table instead of the CTE, a global ##x perhaps another session's (the sample:
     180 lines for tenant 2's 60). In a base with a WITH, a CTE whose name starts with '#' and a table reference whose
-    last part does, qualified or not, are now error OMSQL026 (a message of their own).
+    last part does, qualified or not, are now error OMSQL026 (a message of their own). Also round 5: ScriptDom ends a
+    query before a trailing FOR SYSTEM_TIME of an unaliased table (and before the last ')' of CONTAINED IN (…)), and
+    the base is cut at that extent, so the composed query silently lost the clause. Any token the cut leaves out other
+    than whitespace, a comment, ';' or the WITH keyword is now error OMSQL023. PostgreSQL is not affected: its base is
+    cut at its own lexer's statement boundary.
   - **Composition at runtime.** OData composes `SELECT <selected> FROM (<base>) AS q WHERE … ORDER BY … <paging>`.
     Every identifier comes from generated constants, and every client value is a typed parameter numbered after the
     base's own. `$count` runs in the same batch. `$apply` becomes `GROUP BY` with server-generated aliases.

@@ -133,6 +133,63 @@ public sealed class SourceTests
         run.CompilationErrors.Should().BeEmpty();
     }
 
+    // Security review round 5, A: ScriptDom ends the query before a trailing FOR SYSTEM_TIME clause of an unaliased table
+    // (before the last ')' of CONTAINED IN (…)), and the base is cut there, so the composed query lost the clause: wider
+    // results ('EXCEPT … FOR SYSTEM_TIME ALL': [] written, [1] composed), or Msg 102. Whatever the parser leaves after the
+    // query (or after the WITH list) other than whitespace, comments and ';' is now OMSQL023.
+    [Theory]
+    [InlineData("SELECT ItemId, Sku FROM dbo.Item FOR SYSTEM_TIME ALL", "'FOR SYSTEM_TIME ALL'")]
+    [InlineData("SELECT ItemId, Sku FROM dbo.Item FOR SYSTEM_TIME ALL;", "'FOR SYSTEM_TIME ALL'")]
+    [InlineData("SELECT ItemId, Sku FROM dbo.Item FOR SYSTEM_TIME ALL -- all versions", "'FOR SYSTEM_TIME ALL'")]
+    [InlineData("SELECT ItemId, Sku FROM dbo.Item FOR SYSTEM_TIME ALL\\n;\\n/* done */", "'FOR SYSTEM_TIME ALL'")]
+    [InlineData("SELECT ItemId, Sku FROM dbo.Item FOR SYSTEM_TIME CONTAINED IN ('2000-01-01', '2100-01-01')", "')'")]
+    [InlineData("SELECT ItemId, Sku FROM dbo.Item WHERE WarehouseCode = 'A' EXCEPT SELECT ItemId, Sku FROM dbo.Item FOR SYSTEM_TIME ALL", "'FOR SYSTEM_TIME ALL'")]
+    [InlineData("WITH mine AS (SELECT ItemId, Sku FROM dbo.Item WHERE WarehouseCode = 'A') SELECT ItemId, Sku FROM mine EXCEPT SELECT ItemId, Sku FROM dbo.Item FOR SYSTEM_TIME ALL", "'FOR SYSTEM_TIME ALL'")]
+    [InlineData("SELECT i.ItemId, i.Sku FROM dbo.Item i JOIN dbo.Item j ON j.ItemId = i.ItemId AND j.WarehouseCode = 'A' CROSS JOIN dbo.Shipment FOR SYSTEM_TIME ALL", "'FOR SYSTEM_TIME ALL'")]
+    [InlineData("SELECT i.ItemId, i.Sku FROM dbo.Item i, dbo.Shipment FOR SYSTEM_TIME ALL", "'FOR SYSTEM_TIME ALL'")]
+    [InlineData("WITH Item AS (SELECT ItemId, Sku FROM dbo.Item WHERE WarehouseCode = 'A') SELECT ItemId, Sku FROM Item FOR SYSTEM_TIME ALL", "'FOR SYSTEM_TIME ALL'")]
+    public void OMSQL023_text_the_parser_leaves_after_the_query_is_refused(string sql, string text)
+    {
+        var run = Run(IdSku(sql));
+
+        var error = run.GeneratorDiagnostics.Should().ContainSingle().Which;
+        error.Id.Should().Be("OMSQL023");
+        error.GetMessage(CultureInfo.InvariantCulture).Should().Be(
+            "The SQL of 'Shop.ItemData.M' returns SqlSource<T>, so it must be a single SELECT statement that OData can wrap: the SQL Server parser leaves "
+            + text + " outside its query, so the query OData composes would lose it; give the table in front of it an alias (FROM dbo.t FOR SYSTEM_TIME ALL AS t), or move it into a CTE or a derived table");
+        run.GeneratedSources.Single().Should().Contain("throw new global::System.InvalidOperationException").And.NotContain("SqlSourceDescription");
+        run.CompilationErrors.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void A_top_level_clause_is_reported_as_such_before_the_text_after_it()
+    {
+        // OPTION is outside ScriptDom's query too: OMSQL024 names it, and nothing else.
+        var run = Run(IdSku("SELECT ItemId, Sku FROM dbo.Item FOR SYSTEM_TIME ALL OPTION (RECOMPILE)"));
+
+        run.GeneratorDiagnostics.Should().ContainSingle().Which.Id.Should().Be("OMSQL024");
+    }
+
+    [Theory]
+    // An alias, a CTE or a derived table keeps the clause inside the query, and the base keeps it.
+    [InlineData("SELECT ItemId, Sku FROM dbo.Item FOR SYSTEM_TIME ALL AS h", "FROM dbo.Item FOR SYSTEM_TIME ALL AS h\"")]
+    [InlineData("SELECT ItemId, Sku FROM dbo.Item FOR SYSTEM_TIME CONTAINED IN ('2000-01-01', '2100-01-01') AS h", "CONTAINED IN ('2000-01-01', '2100-01-01') AS h\"")]
+    [InlineData("SELECT ItemId, Sku FROM dbo.Item WHERE WarehouseCode = 'A' EXCEPT SELECT ItemId, Sku FROM dbo.Item FOR SYSTEM_TIME ALL AS h", "FOR SYSTEM_TIME ALL AS h\"")]
+    [InlineData("SELECT ItemId, Sku FROM dbo.Item FOR SYSTEM_TIME ALL WHERE ItemId > 0", "FOR SYSTEM_TIME ALL WHERE ItemId > 0\"")]
+    [InlineData("SELECT h.ItemId, h.Sku FROM (SELECT ItemId, Sku FROM dbo.Item FOR SYSTEM_TIME CONTAINED IN ('2000-01-01', '2100-01-01')) AS h", "'2100-01-01')) AS h\"")]
+    [InlineData("WITH h AS (SELECT ItemId, Sku FROM dbo.Item FOR SYSTEM_TIME CONTAINED IN ('2000-01-01', '2100-01-01')) SELECT ItemId, Sku FROM h", "'2100-01-01'))\"")]
+    // A trailing ';', comments and whitespace are not part of the base, and nothing else follows it.
+    [InlineData("SELECT ItemId, Sku FROM dbo.Item;", "@\"SELECT ItemId, Sku FROM dbo.Item\"")]
+    [InlineData("SELECT ItemId, Sku FROM dbo.Item ; -- done\\n/* really */ ;", "@\"SELECT ItemId, Sku FROM dbo.Item\"")]
+    [InlineData("WITH a AS (SELECT ItemId, Sku FROM dbo.Item) /* between */ -- the query\\n SELECT ItemId, Sku FROM a; -- end", "AS a\"")]
+    public void A_base_keeps_everything_but_trailing_whitespace_comments_and_semicolons(string sql, string kept)
+    {
+        var run = Run(IdSku(sql));
+
+        Clean(run);
+        run.GeneratedSources.Single().Should().Contain(kept);
+    }
+
     [Theory]
     [InlineData("SELECT i.ItemId, i.Sku FROM (SELECT TOP 5 ItemId, Sku FROM dbo.Item ORDER BY ItemId) AS i")]
     [InlineData("WITH top5 AS (SELECT TOP 5 ItemId, Sku FROM dbo.Item ORDER BY ItemId) SELECT t.ItemId, t.Sku FROM top5 AS t")]
