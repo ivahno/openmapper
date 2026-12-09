@@ -1,11 +1,11 @@
 # ADR 0004 — OData over view models: one query front end, a native SQL path and an IQueryable path
 
-- **Status:** Proposed (2026-12-08; not implemented; pending maintainer review). The gates in "Not yet proven" run
-  before any product code.
+- **Status:** Proposed (2026-12-08; pending maintainer review). The native path is implemented on
+  `feat/1.3.0-odata` (see "Implementation results"); the IQueryable path (D4) is not.
 - **Date:** 2026-12-08
-- **Scope:** new packages `OpenAutoMapper.OData`, `OpenAutoMapper.OData.Sql`, `OpenAutoMapper.OData.AspNetCore` and
-  `OpenAutoMapper.OData.EntityFrameworkCore`; additions to `OpenAutoMapper.Sql`, `.Sql.SqlServer`, `.Sql.Postgres`
-  and the mapper's projection generator
+- **Scope:** new packages `OpenAutoMapper.OData` and `OpenAutoMapper.OData.AspNetCore`, later
+  `OpenAutoMapper.OData.EntityFrameworkCore` (D10 as amended); additions to `OpenAutoMapper.Sql`, `.Sql.SqlServer`,
+  `.Sql.Postgres` and the mapper's projection generator
 - **Amends:** ADR 0001 (a `[Sql]` method may return a composable source, which OData wraps in SQL composed at
   runtime), ADR 0002 (the runtime SQL translation each provider owns gains a composition dialect)
 
@@ -216,11 +216,14 @@ The Npgsql 42601 result, OMSQL022 and the numbers come from the author's logs.
   (ADR 0001 F1), so it isn't warning-free.
 - **G3:** a base query with its own parameters (composed numbering after them). *Proven (P4)* on both providers.
 - **G4:** the real SQL generators (ScriptDom binding for SQL Server, `[SqlDescribed]` for PostgreSQL) emitting the
-  composable source, including view models with navigation members (which bind to no base column).
+  composable source, including view models with navigation members (which bind to no base column). *Done
+  (implementation):* both generators emit `SqlSource<T>`, and the native sample runs on their output with no
+  stand-ins (see "Implementation results").
 - **G5:** net8.0 and net11.0 behaviour, not only builds: the native path on net8.0 with Npgsql 9.0.4; the IQueryable
   path on net8.0 with EF Core 8 (if it fails, D10 drops EF Core 8 and the EF package targets net10.0/net11.0 only).
   Also `$metadata` accepted by Microsoft.OData.Edm's CSDL reader, and `@odata.nextLink`. *`@odata.nextLink`
-  proven (P4); the rest is open.*
+  proven (P4). The CSDL part is done (see "Implementation results"). The native path against a database on net8.0
+  with Npgsql 9.0.4, and the IQueryable path, are open.*
 - **G6:** OData's null rules taken from the authoritative text of OData 4.01 Part 2 (§5.1.1.1, §5.1.1.4, §5.1.2).
   D7 currently rests on a summary of those sections, not on verbatim quotes.
 
@@ -258,7 +261,7 @@ The Npgsql 42601 result, OMSQL022 and the numbers come from the author's logs.
     `ROW_NUMBER() OVER (PARTITION BY …)` for nested paging; the API is settled by G1.
   - **Where the code lives.** Quoting, paging, LIKE escaping, function templates and typed parameter creation form a
     composition dialect owned by each provider package (ADR 0002), including a new runtime parameter factory for
-    PostgreSQL. `OpenAutoMapper.OData.Sql` holds the provider-neutral composer and references no driver.
+    PostgreSQL. `OpenAutoMapper.OData` holds the provider-neutral composer and references no driver (D10 as amended).
   - **Scope.** The base query keeps its mandatory filters (tenant, security) as ordinary parameters. ADR 0001's "SQL
     is a literal" rule still holds for the base. The composed text is never user-written.
 - **D4 — The IQueryable path composes over the generated projection.**
@@ -324,14 +327,16 @@ The Npgsql 42601 result, OMSQL022 and the numbers come from the author's logs.
 - **D9 — Names.** A member's OData name is its JSON name: `[JsonPropertyName]` or the C# name. An assembly attribute
   selects camelCase. Query identifiers match exactly; a case-insensitive match is accepted only when it is
   unambiguous.
-- **D10 — Packages** (all net8.0, net10.0, net11.0; versioned with the rest as 1.3.0):
+- **D10 — Packages** (all net8.0, net10.0, net11.0; versioned with the rest as 1.3.0). *Amended 2026-12-08 during
+  implementation:* two packages, not four. The separate `OpenAutoMapper.OData.Sql` is merged into the core, which
+  references `OpenAutoMapper.Sql` (driver-free) but no driver, so an app installs one OData package less and the
+  composer needs no second package boundary. The EF Core package comes later, with the IQueryable path (D4).
 
   | Package | Contents | Depends on |
   |---|---|---|
-  | `OpenAutoMapper.OData` | Parser, validation, query plan, JSON envelope and error writer, CSDL composition, IQueryable composer; ships the OData generator (analyzer, staged then packed like the others) | `OpenAutoMapper.Abstractions` |
-  | `OpenAutoMapper.OData.Sql` | Native composer and executor over `SqlSource<T>` | `OpenAutoMapper.OData`, `OpenAutoMapper.Sql` |
-  | `OpenAutoMapper.OData.AspNetCore` | Binding, results, endpoints, `$metadata`, MVC binder | `OpenAutoMapper.OData`; framework reference `Microsoft.AspNetCore.App` |
-  | `OpenAutoMapper.OData.EntityFrameworkCore` | Async execution and count for EF Core | `OpenAutoMapper.OData`, `Microsoft.EntityFrameworkCore` (8.x on net8.0, 10.x on net10.0/net11.0) |
+  | `OpenAutoMapper.OData` | Parser, validation, query plan, the native composer and executor over `SqlSource<T>`, JSON envelope and error writer, CSDL composition; ships the OData generator (analyzer, staged then packed like the others, with the OM0001 compiler check as its `buildTransitive` targets) | `OpenAutoMapper.Sql` |
+  | `OpenAutoMapper.OData.AspNetCore` | Endpoints (`MapODataService`, `MapEntitySet`), the service document, `$metadata`, OData errors, paging links. No MVC binder. Carries no analyzer: its dependency on `OpenAutoMapper.OData` brings the generator. | `OpenAutoMapper.OData`; framework reference `Microsoft.AspNetCore.App` |
+  | `OpenAutoMapper.OData.EntityFrameworkCore` (later) | Async execution and count for EF Core | `OpenAutoMapper.OData`, `Microsoft.EntityFrameworkCore` |
 
   The core package references no database driver, no ASP.NET Core and no EF Core.
 - **D11 — AOT bar.**
@@ -346,6 +351,27 @@ The Npgsql 42601 result, OMSQL022 and the numbers come from the author's logs.
     SqlClient or System.Configuration.ConfigurationManager fails the build. A PostgreSQL-only app publishes with
     zero warnings.
   - The IQueryable path is documented as JIT when EF Core is the provider.
+
+## Implementation results (2026-12-08, `feat/1.3.0-odata`)
+
+- **G4.** The PostgreSQL generator emits `SqlSource<T>` from `[SqlDescribed]` descriptions, and the SQL Server
+  generator from its ScriptDom binding, moving a base query's `WITH` list in front of the composed statement. Both
+  check the base rules (OMSQL023, OMSQL024) and bind navigation members to no column. The native sample
+  (`samples/OpenAutoMapper.Samples.OData`) runs on their output with no hand-written stand-ins: `eng/odata-sample-ci.sh`
+  publishes it with Native AOT and runs the corpus on both providers, parity, hand-written SQL and fuzzing.
+- **G5, CSDL part.** Microsoft.OData.Edm's `CsdlReader` reads the `$metadata` that `MapODataService` serves for the
+  sample's view models, and its validation finds no error (`SampleMetadataTests`, on net8.0, net10.0 and net11.0). A
+  live check of a running app's `$metadata` with the same reader also passes.
+- **Deviations from the decision**, recorded by the implementation:
+  - **Responses are buffered, not streamed (D5).** The executor writes the whole response into a pooled buffer and
+    sends it with its length, so that an error before the end still becomes a proper status. The buffer is bounded
+    by the page size.
+  - **Expanded children are capped at `MaxTop` per parent.** A nested `$expand` without `$top` returns at most
+    `MaxTop` children per parent (100 by default), and an expanded collection has no next link. `$count=true` inside
+    `$expand` gives the full count.
+  - **Date parts are taken in UTC.** `year`, `month`, `day`, `hour`, `minute`, `second`, `date` and `time` of a
+    `DateTimeOffset` value are computed in UTC on both providers (`AT TIME ZONE 'UTC'` on PostgreSQL, `SWITCHOFFSET`
+    on SQL Server), so both answer alike whatever offset a value was stored with.
 
 ## Consequences
 
