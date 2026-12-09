@@ -57,6 +57,11 @@ else
     ODataEndpoints.MapPostgres(odata);
 }
 
-app.MapRows(provider);   // ToListAsync without the OData envelope (Endpoints/RowsEndpoints.cs)
+// ToListAsync without the OData envelope (Endpoints/RowsEndpoints.cs), under the same policy as the OData service.
+var rows = app.MapRows(provider);
+if (authEnabled)
+{
+    rows.RequireAuthorization(Auth.TenantPolicy);
+}
 
 app.Run();

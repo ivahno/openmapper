@@ -885,4 +885,9 @@ CASES += [
          check=ids_where(lambda o, c: "0%_" in o["customer_name"] or "!" in o["customer_name"])),
     Case("like-escape-backslash", "/odata/Orders", {"$filter": "contains(CustomerName,'\\') or endswith(CustomerName,'[!]')", "$select": "Id"}, stage=S9,
          check=ids_where(lambda o, c: False)),
+
+    # F10: /rows (ToListAsync outside the OData service) answers what the client causes with a JSON error too.
+    Case("rows-data-error", "/rows/Orders", {"$filter": "Total div (Id sub Id) gt 1"}, status=400, stage=S9),
+    Case("rows-substring-beyond-int", "/rows/Orders", {"$filter": "substring(Number, Id add 3000000000) eq 'x'"}, status=400, stage=S9),
+    Case("rows-limit", "/rows/Orders", {"$filter": nested_indexof(4) + " eq 0"}, status=400, stage=S9),
 ]
