@@ -6,7 +6,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import uuid  # noqa: E402
 
-from seed_model import CUSTOMERS_ROWS, ORDERS, LINES, PRODUCT_ROWS, STATUSES  # noqa: E402
+from seed_model import CUSTOMERS_ROWS, ORDERS, LINES, PRIORITIES, PRODUCT_ROWS, STATUSES  # noqa: E402
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 
@@ -28,8 +28,8 @@ def lit(v, nstring=False):
 
 
 def stored(r):
-    """A row as stored: OrderStatus as its numeric value (the enum's declaration order)."""
-    return {k: (STATUSES.index(v) if k == "status" else v) for k, v in r.items()}
+    """A row as stored: OrderStatus as its numeric value (the enum's declaration order), OrderPriority as its value."""
+    return {k: (STATUSES.index(v) if k == "status" else PRIORITIES[v] if k == "priority" else v) for k, v in r.items()}
 
 
 def rows(table, cols, items, nstring):
@@ -43,7 +43,7 @@ def rows(table, cols, items, nstring):
 
 
 ORDER_COLS = ["id", "tenant_id", "number", "total", "status", "created_at", "note", "customer_id",
-              "tags", "due_date", "delivery_time", "shipped_at", "is_gift", "weight", "rating", "external_id", "channel"]
+              "tags", "due_date", "delivery_time", "shipped_at", "is_gift", "weight", "rating", "external_id", "channel", "priority"]
 LINE_COLS = ["id", "tenant_id", "order_id", "product", "quantity", "unit_price", "product_id", "discount"]
 PRODUCT_COLS = ["id", "name", "category", "list_price"]
 CUST_COLS = ["id", "name", "country"]
@@ -57,7 +57,7 @@ CREATE TABLE orders (
   status integer NOT NULL, created_at timestamptz NOT NULL, note varchar(200),
   customer_id integer NOT NULL REFERENCES customers(id),
   tags smallint NOT NULL, due_date date NOT NULL, delivery_time time, shipped_at timestamp, is_gift boolean,
-  weight double precision, rating real, external_id uuid NOT NULL, channel smallint NOT NULL);
+  weight double precision, rating real, external_id uuid NOT NULL, channel smallint NOT NULL, priority smallint NOT NULL);
 CREATE INDEX ix_orders_tenant ON orders (tenant_id);
 CREATE TABLE order_lines (
   id integer PRIMARY KEY, tenant_id integer NOT NULL, order_id integer NOT NULL REFERENCES orders(id),
@@ -88,7 +88,7 @@ CREATE TABLE dbo.orders (
   status int NOT NULL, created_at datetimeoffset(7) NOT NULL, note nvarchar(200) NULL,
   customer_id int NOT NULL REFERENCES dbo.customers(id),
   tags smallint NOT NULL, due_date date NOT NULL, delivery_time time(7) NULL, shipped_at datetime2(7) NULL, is_gift bit NULL,
-  weight float NULL, rating real NULL, external_id uniqueidentifier NOT NULL, channel tinyint NOT NULL);
+  weight float NULL, rating real NULL, external_id uniqueidentifier NOT NULL, channel tinyint NOT NULL, priority smallint NOT NULL);
 CREATE INDEX ix_orders_tenant ON dbo.orders (tenant_id);
 CREATE TABLE dbo.order_lines (
   id int NOT NULL PRIMARY KEY, tenant_id int NOT NULL, order_id int NOT NULL REFERENCES dbo.orders(id),

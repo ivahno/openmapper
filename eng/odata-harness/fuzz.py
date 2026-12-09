@@ -57,6 +57,7 @@ TEMPLATES = [
     ("$filter", "DueDate ge {date}"), ("$filter", "DeliveryTime lt {time}"), ("$filter", "ShippedAt gt {t}"), ("$filter", "ExternalId eq {guid}"),
     ("$filter", "Weight gt {d}"), ("$filter", "Rating le {d}"), ("$filter", "Channel eq {i}"), ("$filter", "IsGift eq {b}"),
     ("$filter", "Tags has '{enum}'"), ("$filter", "Status eq '{enum}'"), ("$filter", "length(Note) eq {i}"),
+    ("$filter", "Priority eq '{enum}'"), ("$filter", "Priority gt '{i}'"), ("$filter", "Priority in ('{i}','{enum}')"),
     ("$filter", "substring(Number,{i},{i}) eq '{s}'"), ("$filter", "substring(CustomerName,{i}) ne '{s}'"), ("$filter", "indexof(CustomerName,'{s}') eq {i}"),
     ("$filter", "concat(Number,'{s}') eq '{s}'"), ("$filter", "Total div {d} gt 1"), ("$filter", "Id mul {i} gt 0"), ("$filter", "Total add {d} lt {d}"),
     ("$filter", "Id mod {i} eq 0"), ("$filter", "round(Weight) eq {d}"), ("$filter", "year(CreatedAt) eq {i}"), ("$filter", "second(DeliveryTime) eq {i}"),
@@ -92,7 +93,7 @@ def literal_value(kind, rnd):
     if kind == "b":
         return rnd.choice(["true", "false", "null"])
     if kind == "enum":
-        return rnd.choice(["Gift", "Gift,Express", "Bogus", "1", "99", "", "None", "Paid", "Gift,,"])
+        return rnd.choice(["Gift", "Gift,Express", "Bogus", "1", "99", "", "None", "Paid", "Gift,,", "Urgent", "Escalated", "32768", "40000"])
     return rnd.choice(["0001-01-01T00:00:00Z", "9999-12-31T23:59:59.9999999Z", "2025-12-01T00:00:00+14:00", "2025-12-01T00:00:00-12:00", "2025-02-30T00:00:00Z", "2025-12-01T24:00:00Z"])
 
 

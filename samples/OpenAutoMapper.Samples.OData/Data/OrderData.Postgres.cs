@@ -10,7 +10,7 @@ public static partial class OrderData
 {
     [Sql("""
         SELECT o.id, o.number, o.total, o.status, o.tags, o.created_at, o.due_date, o.delivery_time, o.shipped_at,
-               o.is_gift, o.weight, o.rating, o.external_id, o.channel, o.customer_id,
+               o.is_gift, o.weight, o.rating, o.external_id, o.channel, o.priority, o.customer_id,
                c.name AS customer_name, c.country AS customer_country, o.note
         FROM orders o JOIN customers c ON c.id = o.customer_id
         WHERE o.tenant_id = @tenantId

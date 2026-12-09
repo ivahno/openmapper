@@ -32,6 +32,7 @@ public sealed class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
         modelBuilder.Entity<Order>().Property(o => o.Id).ValueGeneratedNever();
         modelBuilder.Entity<OrderLine>().Property(l => l.Id).ValueGeneratedNever();
         modelBuilder.Entity<Order>().Property(o => o.ShippedAt).HasColumnType("timestamp without time zone");
+        modelBuilder.Entity<Order>().Property(o => o.Priority).HasConversion<short>();   // an int-backed enum in a smallint column
         modelBuilder.Entity<Order>().HasQueryFilter(o => o.TenantId == TenantId);
         modelBuilder.Entity<OrderLine>().HasQueryFilter(l => l.TenantId == TenantId);
 
@@ -80,6 +81,7 @@ public sealed class Order
     public float? Rating { get; set; }
     public Guid ExternalId { get; set; }
     public byte Channel { get; set; }
+    public OrderPriority Priority { get; set; }
 
     public Customer Customer { get; set; } = null!;
     public List<OrderLine> Lines { get; set; } = [];

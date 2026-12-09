@@ -22,6 +22,7 @@ public sealed record OrderDto
     public float? Rating { get; init; }
     public Guid ExternalId { get; init; }
     public byte Channel { get; init; }
+    public OrderPriority Priority { get; init; }
     public int CustomerId { get; init; }
     public string CustomerName { get; init; } = "";
     public string? CustomerCountry { get; init; }
@@ -69,6 +70,15 @@ public enum OrderStatus
     Paid,
     Shipped,
     Cancelled,
+}
+
+public enum OrderPriority
+{
+    Low,
+    Normal,
+    High,
+    Urgent,
+    Escalated = 40000,
 }
 
 [Flags]

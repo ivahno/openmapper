@@ -21,6 +21,7 @@ public sealed partial record OrderDto
     public float? Rating { get; init; }
     public Guid ExternalId { get; init; }
     public byte Channel { get; init; }
+    public OrderPriority Priority { get; init; }
     public int CustomerId { get; init; }
     public string CustomerName { get; init; } = "";
     public string? CustomerCountry { get; init; }

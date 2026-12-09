@@ -24,6 +24,8 @@ CUSTOMERS = [
 
 STATUSES = ["New", "Paid", "Shipped", "Cancelled"]          # OrderStatus enum names; stored as the index (integer)
 TAGS = {"Gift": 1, "Express": 2, "Fragile": 4, "International": 8}   # OrderTags [Flags] : short, stored as smallint
+# OrderPriority, an int-backed enum stored as smallint; Escalated (40000) is beyond smallint, so no row holds it
+PRIORITIES = {"Low": 0, "Normal": 1, "High": 2, "Urgent": 3, "Escalated": 40000}
 PRODUCTS = ["Widget", "gadget", "Gizmo", "Doohickey", "Sprocket"]
 # The products table (ids beyond Edm.Int32). "Bolt  " (two trailing spaces) is in no order line: it checks that
 # length() counts trailing spaces on both databases (SQL Server's LEN does not).
@@ -61,6 +63,7 @@ def _extra(oid, instant, status):
         rating=None if oid % 6 == 0 else (oid % 5) + 0.25,
         external_id=uuid.uuid5(uuid.NAMESPACE_URL, f"https://example.invalid/orders/{oid}"),
         channel=oid % 4,
+        priority=("Low", "Normal", "High", "Urgent")[(oid * 7 + oid // 5) % 4],
     )
 
 

@@ -13,10 +13,10 @@ using OpenAutoMapper.Sql;
     ColumnNames = new string[] { @"id", @"order_id", @"product", @"quantity", @"unit_price", @"product_id", @"discount", @"line_total" },
     ColumnTypes = new string[] { @"integer", @"integer", @"character varying", @"integer", @"numeric", @"bigint", @"smallint", @"numeric" },
     ColumnNullability = new string[] { @"not null", @"not null", @"not null", @"not null", @"not null", @"not null", @"not null", @"" })]
-[assembly: SqlDescribed(@"OpenAutoMapper.Samples.OData.Data.OrderData.Orders", @"ef3e2e34454378bc",
-    ColumnNames = new string[] { @"id", @"number", @"total", @"status", @"tags", @"created_at", @"due_date", @"delivery_time", @"shipped_at", @"is_gift", @"weight", @"rating", @"external_id", @"channel", @"customer_id", @"customer_name", @"customer_country", @"note" },
-    ColumnTypes = new string[] { @"integer", @"character varying", @"numeric", @"integer", @"smallint", @"timestamp with time zone", @"date", @"time without time zone", @"timestamp without time zone", @"boolean", @"double precision", @"real", @"uuid", @"smallint", @"integer", @"character varying", @"character varying", @"character varying" },
-    ColumnNullability = new string[] { @"not null", @"not null", @"not null", @"not null", @"not null", @"not null", @"not null", @"null", @"null", @"null", @"null", @"null", @"not null", @"not null", @"not null", @"not null", @"null", @"null" })]
+[assembly: SqlDescribed(@"OpenAutoMapper.Samples.OData.Data.OrderData.Orders", @"82f52832d62a96fb",
+    ColumnNames = new string[] { @"id", @"number", @"total", @"status", @"tags", @"created_at", @"due_date", @"delivery_time", @"shipped_at", @"is_gift", @"weight", @"rating", @"external_id", @"channel", @"priority", @"customer_id", @"customer_name", @"customer_country", @"note" },
+    ColumnTypes = new string[] { @"integer", @"character varying", @"numeric", @"integer", @"smallint", @"timestamp with time zone", @"date", @"time without time zone", @"timestamp without time zone", @"boolean", @"double precision", @"real", @"uuid", @"smallint", @"smallint", @"integer", @"character varying", @"character varying", @"character varying" },
+    ColumnNullability = new string[] { @"not null", @"not null", @"not null", @"not null", @"not null", @"not null", @"not null", @"null", @"null", @"null", @"null", @"null", @"not null", @"not null", @"not null", @"not null", @"not null", @"null", @"null" })]
 [assembly: SqlDescribed(@"OpenAutoMapper.Samples.OData.Data.ProductData.Products", @"a6c6293b7cb6e299",
     ColumnNames = new string[] { @"id", @"name", @"category", @"list_price" },
     ColumnTypes = new string[] { @"bigint", @"character varying", @"character varying", @"numeric" },

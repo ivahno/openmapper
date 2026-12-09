@@ -69,6 +69,12 @@ public sealed class SampleMetadataTests
         tags.IsFlags.Should().BeTrue();
         tags.UnderlyingType.PrimitiveKind.Should().Be(EdmPrimitiveTypeKind.Int16);
         tags.Members.Select(m => (m.Name, m.Value.Value)).Should().Equal(("None", 0L), ("Gift", 1L), ("Express", 2L), ("Fragile", 4L), ("International", 8L));
+
+        // An int-backed enum stored in a smallint column: the contract follows the C# type, not the column.
+        var priority = (IEdmEnumType)model.FindDeclaredType(ns + ".OrderPriority");
+        priority.UnderlyingType.PrimitiveKind.Should().Be(EdmPrimitiveTypeKind.Int32);
+        priority.Members.Select(m => (m.Name, m.Value.Value)).Should().Equal(("Low", 0L), ("Normal", 1L), ("High", 2L), ("Urgent", 3L), ("Escalated", 40000L));
+        order.FindProperty("Priority").Type.Should().Match<IEdmTypeReference>(t => t.Definition == priority && !t.IsNullable);
     }
 
     [Fact]

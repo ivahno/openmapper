@@ -16,7 +16,7 @@ from seed_model import ORDERS, LINES, STATUSES  # noqa: E402
 
 
 ORDER_MEMBERS = ["Id", "Number", "Total", "Status", "Tags", "CreatedAt", "DueDate", "DeliveryTime", "ShippedAt", "IsGift", "Weight",
-                 "Rating", "ExternalId", "Channel", "CustomerId", "CustomerName", "CustomerCountry", "Note"]
+                 "Rating", "ExternalId", "Channel", "Priority", "CustomerId", "CustomerName", "CustomerCountry", "Note"]
 LINE_MEMBERS = ["Id", "OrderId", "Product", "Quantity", "UnitPrice", "ProductId", "Discount", "LineTotal"]
 
 
@@ -510,6 +510,7 @@ def every_kind(body, ctx):
         expect(r["Rating"] == o["rating"], f"{r['Id']} Rating {r['Rating']}")
         expect(r["ExternalId"] == str(o["external_id"]), f"{r['Id']} ExternalId")
         expect(r["Channel"] == o["channel"] and r["CustomerId"] == o["customer_id"], f"{r['Id']} Channel/CustomerId")
+        expect(r["Priority"] == o["priority"], f"{r['Id']} Priority {r['Priority']} != {o['priority']}")
 
 
 def ordered_by(member, key, select="Id"):
@@ -968,4 +969,59 @@ CASES += [
     Case("gt-two-nullable-both-null-false", "/odata/Orders", {"$filter": "Weight gt Rating or Weight lt Rating", "$select": "Id"}, headers={"X-Tenant": "2"}, stage=S11,
          check=tenant_ids_where(2, lambda o: o["weight"] is not None and o["rating"] is not None and o["weight"] != o["rating"])),
     Case("gt-null-null-false", "/odata/Orders", {"$filter": "null gt null or null lt null", "$select": "Id"}, stage=S11, check=ids_where(lambda o, c: False)),
+]
+
+
+from seed_model import PRIORITIES  # noqa: E402
+
+
+def prio(o):
+    return PRIORITIES[o["priority"]]
+
+
+def priority_groups(body, ctx):
+    exp = {}
+    for o in ctx.orders():
+        exp[o["priority"]] = exp.get(o["priority"], 0) + 1
+    got = {r["Priority"]: r["C"] for r in body["value"]}
+    expect(got == exp, f"{got} != {exp}")
+    expect([r["Priority"] for r in body["value"]] == sorted(exp, key=PRIORITIES.get), "groups not ordered by the enum value")
+
+
+def customers_high_priority_orders(body, ctx):
+    expect([r["Id"] for r in body["value"]] == [c["id"] for c in customers_of(ctx)], "customers")
+    for r in body["value"]:
+        exp = sorted(o["id"] for o in ctx.orders() if o["customer_id"] == r["Id"] and o["priority"] == "High")
+        expect([x["Id"] for x in r["Orders"]] == exp, f"customer {r['Id']}: {r['Orders']} != {exp}")
+
+
+S12 = 12
+CASES += [
+    # An int-backed enum over a smallint column (OrderPriority; K5 round 2): every comparison was a 500 on PostgreSQL's
+    # slim data source, which can't write an Int32 typed smallint. The value now travels at the column's width;
+    # Escalated (40000) doesn't fit a smallint, so it travels as an int and matches no row (and every row is less).
+    Case("int-enum-smallint-eq", "/odata/Orders", {"$filter": "Priority eq 'High'", "$select": "Id,Priority"}, stage=S12,
+         check=all_of(ids_where(lambda o, c: o["priority"] == "High"), lambda b, c: expect(all(r["Priority"] == "High" for r in b["value"]), f"{b}"))),
+    Case("int-enum-smallint-qualified-ne", "/odata/Orders", {"$filter": "Priority ne OpenAutoMapper.Samples.OData.OrderPriority'Low'", "$select": "Id"}, stage=S12,
+         check=ids_where(lambda o, c: o["priority"] != "Low")),
+    Case("int-enum-smallint-in", "/odata/Orders", {"$filter": "Priority in ('Normal','Urgent')", "$select": "Id"}, stage=S12,
+         check=ids_where(lambda o, c: o["priority"] in ("Normal", "Urgent"))),
+    Case("int-enum-smallint-gt", "/odata/Orders", {"$filter": "Priority gt 'Normal'", "$select": "Id"}, stage=S12, check=ids_where(lambda o, c: prio(o) > 1)),
+    Case("int-enum-smallint-le-number", "/odata/Orders", {"$filter": "Priority le '1'", "$select": "Id"}, stage=S12, check=ids_where(lambda o, c: prio(o) <= 1)),
+    Case("int-enum-smallint-beyond-range-eq", "/odata/Orders", {"$filter": "Priority eq 'Escalated'", "$select": "Id"}, stage=S12, check=ids_where(lambda o, c: False)),
+    Case("int-enum-smallint-beyond-range-lt", "/odata/Orders", {"$filter": "Priority lt 'Escalated' and Priority ne '40000'", "$select": "Id"}, stage=S12,
+         check=ids_where(lambda o, c: True)),
+    Case("int-enum-smallint-alias", "/odata/Orders", raw_query="%24filter=Priority%20eq%20%40p&%40p=%27Urgent%27&%24select=Id", stage=S12,
+         check=ids_where(lambda o, c: o["priority"] == "Urgent")),
+    Case("int-enum-smallint-apply-filter", "/odata/Orders", {"$apply": "filter(Priority eq 'Urgent')/groupby((Priority),aggregate($count as C))"}, stage=S12,
+         check=lambda b, c: expect(b["value"] == [{"Priority": "Urgent", "C": sum(o["priority"] == "Urgent" for o in c.orders())}], f"{b['value']}")),
+    Case("int-enum-smallint-groupby", "/odata/Orders", {"$apply": "groupby((Priority),aggregate($count as C))", "$filter": "Priority ge 'Low'"}, stage=S12,
+         check=priority_groups),
+    Case("int-enum-smallint-orderby", "/odata/Orders", {"$orderby": "Priority desc,Id", "$select": "Id"}, stage=S12,
+         check=lambda b, c: expect(ids(b) == [o["id"] for o in sorted(c.orders(), key=lambda o: (-prio(o), o["id"]))], f"{ids(b)}")),
+    Case("int-enum-smallint-in-expand", "/odata/Customers", {"$select": "Id", "$expand": "Orders($filter=Priority eq 'High';$orderby=Id;$select=Id)"}, stage=S12,
+         check=customers_high_priority_orders),
+    Case("int-enum-smallint-any", "/odata/Customers", {"$filter": "Orders/any(o: o/Priority eq 'Urgent')", "$select": "Id"}, stage=S12,
+         check=lambda b, c: expect([r["Id"] for r in b["value"]] == [cu["id"] for cu in customers_of(c) if any(
+             o["customer_id"] == cu["id"] and o["priority"] == "Urgent" for o in c.orders())], f"{b}")),
 ]

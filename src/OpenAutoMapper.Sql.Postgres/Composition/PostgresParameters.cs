@@ -16,42 +16,59 @@ internal static class PostgresParameters
     /// <summary>
     /// A parameter for <paramref name="value"/>. <paramref name="storeType"/> ("integer", "character varying(20)",
     /// "timestamp with time zone") sets the PostgreSQL type when the value fits it; otherwise the type follows the value
-    /// (an Edm.Int64 literal compared with an integer column stays bigint).
+    /// (an Edm.Int64 literal compared with an integer column stays bigint, an int-backed enum value beyond a smallint
+    /// column's range stays integer), so the comparison stays exact. The parameter's CLR type is always the one Npgsql
+    /// writes for that PostgreSQL type without EnableExtraConversions (NpgsqlSlimDataSourceBuilder): a value that fits a
+    /// smallint column travels as a short, whatever its own width (an int-backed enum over smallint).
     /// </summary>
     internal static NpgsqlParameter FromStoreType(string? storeType, SqlValue value)
     {
-        var type = TypeOf(storeType);
-        NpgsqlParameter p = value.Kind switch
+        var column = TypeOf(storeType);
+        var type = column is { } c && Fits(value, c) ? c : OwnType(value.Kind);
+        NpgsqlParameter p = type switch
         {
-            ValueKind.Boolean => new NpgsqlParameter<bool> { TypedValue = value.Boolean },
+            NpgsqlDbType.Boolean => new NpgsqlParameter<bool> { TypedValue = value.Boolean },
 
             // PostgreSQL has no single-byte integer: a byte travels as smallint.
-            ValueKind.Byte or ValueKind.Int16 => new NpgsqlParameter<short> { TypedValue = (short)value.I64 },
-            ValueKind.Int32 => new NpgsqlParameter<int> { TypedValue = (int)value.I64 },
-            ValueKind.Int64 => new NpgsqlParameter<long> { TypedValue = value.I64 },
-            ValueKind.Single => new NpgsqlParameter<float> { TypedValue = (float)value.Dbl },
-            ValueKind.Double => new NpgsqlParameter<double> { TypedValue = value.Dbl },
-            ValueKind.Decimal => new NpgsqlParameter<decimal> { TypedValue = value.Dec },
-            ValueKind.String => new NpgsqlParameter<string> { TypedValue = value.Str },
-            ValueKind.Guid => new NpgsqlParameter<Guid> { TypedValue = value.Uuid },
+            NpgsqlDbType.Smallint => new NpgsqlParameter<short> { TypedValue = (short)value.I64 },
+            NpgsqlDbType.Integer => new NpgsqlParameter<int> { TypedValue = (int)value.I64 },
+            NpgsqlDbType.Bigint => new NpgsqlParameter<long> { TypedValue = value.I64 },
+            NpgsqlDbType.Numeric => new NpgsqlParameter<decimal> { TypedValue = value.Kind == ValueKind.Decimal ? value.Dec : value.I64 },
+            NpgsqlDbType.Real => new NpgsqlParameter<float> { TypedValue = (float)value.Dbl },
+            NpgsqlDbType.Double => new NpgsqlParameter<double> { TypedValue = value.Kind == ValueKind.Single ? (float)value.Dbl : value.Dbl },
+            NpgsqlDbType.Text or NpgsqlDbType.Varchar or NpgsqlDbType.Char => new NpgsqlParameter<string> { TypedValue = value.Str },
+            NpgsqlDbType.Uuid => new NpgsqlParameter<Guid> { TypedValue = value.Uuid },
 
             // timestamptz parameters must be UTC (offset 0) in Npgsql 6+.
-            ValueKind.DateTimeOffset => new NpgsqlParameter<DateTimeOffset> { TypedValue = value.Time.ToUniversalTime() },
-            ValueKind.DateTime => new NpgsqlParameter<DateTime>
-            {
-                TypedValue = DateTime.SpecifyKind(value.DateTime, type == NpgsqlDbType.TimestampTz ? DateTimeKind.Utc : DateTimeKind.Unspecified),
-            },
-            ValueKind.DateOnly => new NpgsqlParameter<DateOnly> { TypedValue = value.DateOnly },
-            ValueKind.TimeOnly => new NpgsqlParameter<TimeOnly> { TypedValue = value.TimeOnly },
+            NpgsqlDbType.TimestampTz when value.Kind == ValueKind.DateTime => new NpgsqlParameter<DateTime> { TypedValue = DateTime.SpecifyKind(value.DateTime, DateTimeKind.Utc) },
+            NpgsqlDbType.TimestampTz => new NpgsqlParameter<DateTimeOffset> { TypedValue = value.Time.ToUniversalTime() },
+            NpgsqlDbType.Timestamp => new NpgsqlParameter<DateTime> { TypedValue = DateTime.SpecifyKind(value.DateTime, DateTimeKind.Unspecified) },
+            NpgsqlDbType.Date => new NpgsqlParameter<DateOnly> { TypedValue = value.DateOnly },
+            NpgsqlDbType.Time => new NpgsqlParameter<TimeOnly> { TypedValue = value.TimeOnly },
             _ => throw new ArgumentOutOfRangeException(nameof(value), value.Kind, "Unsupported value kind."),
         };
-        if (type is { } t && Fits(value, t))
-        {
-            p.NpgsqlDbType = t;
-        }
-
+        p.NpgsqlDbType = type;
         return p;
     }
+
+    /// <summary>The PostgreSQL type a value has on its own (when it doesn't fit the compared column, or there is none).</summary>
+    private static NpgsqlDbType OwnType(ValueKind kind) => kind switch
+    {
+        ValueKind.Boolean => NpgsqlDbType.Boolean,
+        ValueKind.Byte or ValueKind.Int16 => NpgsqlDbType.Smallint,
+        ValueKind.Int32 => NpgsqlDbType.Integer,
+        ValueKind.Int64 => NpgsqlDbType.Bigint,
+        ValueKind.Single => NpgsqlDbType.Real,
+        ValueKind.Double => NpgsqlDbType.Double,
+        ValueKind.Decimal => NpgsqlDbType.Numeric,
+        ValueKind.String => NpgsqlDbType.Text,
+        ValueKind.Guid => NpgsqlDbType.Uuid,
+        ValueKind.DateTimeOffset => NpgsqlDbType.TimestampTz,
+        ValueKind.DateTime => NpgsqlDbType.Timestamp,
+        ValueKind.DateOnly => NpgsqlDbType.Date,
+        ValueKind.TimeOnly => NpgsqlDbType.Time,
+        _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unsupported value kind."),
+    };
 
     /// <summary>
     /// Npgsql sends <see cref="DateTime"/>, <see cref="DateTimeOffset"/> and <see cref="DateOnly"/> MinValue and MaxValue

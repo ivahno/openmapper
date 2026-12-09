@@ -38,6 +38,7 @@ using OpenAutoMapper.Sql;
 [assembly: SqlColumn("dbo", "orders", "rating", "real", IsNullable = true)]
 [assembly: SqlColumn("dbo", "orders", "external_id", "uniqueidentifier")]
 [assembly: SqlColumn("dbo", "orders", "channel", "tinyint")]
+[assembly: SqlColumn("dbo", "orders", "priority", "smallint")]
 
 [assembly: SqlTable("dbo", "products")]
 [assembly: SqlColumn("dbo", "products", "id", "bigint", IsKey = true)]

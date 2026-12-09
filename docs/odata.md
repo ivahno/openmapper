@@ -168,7 +168,10 @@ The rules (details in [SQL Mapping](sql.md#base-queries-for-odata-sqlsourcet)):
   filter and sort on it (`l.quantity * l.unit_price AS line_total` for `public decimal LineTotal => Quantity * UnitPrice;`).
   Leave a member out of OData with `[ODataIgnore]`; `[SqlIgnore]` doesn't apply here (OMSQL025). Navigations bind to
   no column.
-- An enum member reads an integer column holding the enum's numbers.
+- An enum member reads an integer column holding the enum's numbers. The column may be narrower or wider than the
+  enum (an `int` enum in a `smallint` column): a filter sends a value at the column's width, and a value the column
+  can't hold (`40000` for a `smallint`) at a wider one, so it matches no row. This needs no extra conversions on
+  `NpgsqlSlimDataSourceBuilder`.
 - On SQL Server, a `WITH` list is moved in front of the composed statement, because SQL Server can't nest a CTE in a
   derived table; its CTEs get a prefix of their own (`oa1a2b3c4d_priced`), so the lists of several base queries share
   a statement and no CTE hides a table another base names. PostgreSQL nests it as written.
