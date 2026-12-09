@@ -22,6 +22,11 @@ SEEDS = [
     ("$filter", "round(Weight) eq 3 and floor(Total) gt ceiling(Rating) and ExternalId ne 1afd4fbc-240d-50f6-893c-ad87e2db260b and IsGift"),
     ("$expand", "Customer($select=Name;$expand=Orders($top=2;$select=Id)),Lines($skip=1;$expand=ProductDetails($select=Name))"),
     ("$apply", "groupby((Tags,IsGift),aggregate(Weight with sum as W,DueDate with min as D,Channel with average as C))"),
+    # The security review's shapes: chained filter steps, nested indexof, nested any/all, nested expansions.
+    ("$apply", "filter(Id in (1,2,3,4,5,6,7,8,9,10))/filter(Total gt 5)/filter(Lines/any(l: l/Quantity gt 1))/groupby((Status))"),
+    ("$filter", "indexof(substring(Number,indexof(substring(Number,indexof(Number,'0')),'0')),'7') eq 3"),
+    ("$filter", "Lines/any(a: a/Quantity gt 1 and Total gt 5) and Lines/all(b: b/Quantity ge 1)"),
+    ("$expand", "Customer($expand=Orders($expand=Lines;$top=3)),Lines($expand=ProductDetails)"),
 ]
 ALPHABET = list("()',/:;$ =-+.0123456789abcdefgqxyzAZ\t\\%_[]*\"@") + ["é", "☃", "😀", "eq", "and", "null", "''", "any(", "Lines/", "add", "mod", "has",
                                                                         "@a", "length(", "2026-01-01", "12:00:00", "1e9"]
