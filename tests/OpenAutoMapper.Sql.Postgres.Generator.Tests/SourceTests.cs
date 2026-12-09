@@ -57,7 +57,7 @@ public sealed class SourceTests
             public static partial SqlSource<OrderDto> Orders(PostgresSession session, int tenantId, OrderStatus status, long[] excluded);
         """;
 
-    private static readonly string OrdersDescription = Describe("Shop.OrderData.Orders", OrdersSql, [("tenantId", "integer"), ("status", "smallint"), ("excluded", "bigint[]")],
+    private static readonly string _ordersDescription = Describe("Shop.OrderData.Orders", OrdersSql, [("tenantId", "integer"), ("status", "smallint"), ("excluded", "bigint[]")],
         ("id", "integer", "not null"), ("number", "character varying", "not null"), ("total", "numeric", "not null"), ("status", "smallint", "not null"), ("customer_name", "text", ""));
 
     private static string Source(string body) => Usings + "\nnamespace Shop;\n" + Model + "\npublic static partial class OrderData\n{\n" + body + "\n}\n";
@@ -68,7 +68,7 @@ public sealed class SourceTests
     [Fact]
     public Task Snapshot_of_a_described_source()
     {
-        var run = RunDescribed(Orders, OrdersDescription);
+        var run = RunDescribed(Orders, _ordersDescription);
 
         run.GeneratorDiagnostics.Should().BeEmpty();
         run.CompilationErrors.Should().BeEmpty();
@@ -78,7 +78,7 @@ public sealed class SourceTests
     [Fact]
     public void A_parameter_used_twice_has_one_slot_and_navigations_bind_to_no_column()
     {
-        var code = RunDescribed(Orders, OrdersDescription).GeneratedSources.Single();
+        var code = RunDescribed(Orders, _ordersDescription).GeneratedSources.Single();
 
         code.Should().Contain("new int[] { 0, 0, 1, 2 }", "tenantId is used twice, then status and excluded");
         code.Should().Contain("new global::OpenAutoMapper.Sql.Composition.SqlColumn(@\"CustomerName\", @\"customer_name\", @\"text\", true)", "unknown nullability is nullable");

@@ -17,7 +17,7 @@ namespace OpenAutoMapper.OData.Generator.Tests;
 /// </summary>
 public sealed class CsdlTests
 {
-    private static readonly ODataEntityType[] Entities =
+    private static readonly ODataEntityType[] _entities =
     [
         OrderDto.EntityType, OrderLineDto.EntityType, ProductDto.EntityType, Kinds.AllKinds.EntityType, Supplier.EntityType,
     ];
@@ -25,7 +25,7 @@ public sealed class CsdlTests
     [Fact]
     public void Microsoft_OData_Edm_reads_and_validates_the_generated_CSDL()
     {
-        var csdl = Document(Entities);
+        var csdl = Document(_entities);
 
         using var reader = XmlReader.Create(new StringReader(csdl));
         CsdlReader.TryParse(reader, out var model, out var parseErrors).Should().BeTrue(string.Join("\n", parseErrors ?? []) + "\n" + csdl);
@@ -62,7 +62,7 @@ public sealed class CsdlTests
     [Fact]
     public void The_check_fails_on_a_navigation_to_an_unknown_type()
     {
-        var csdl = Document(Entities).Replace("Collection(Shop.ViewModels.OrderLineDto)", "Collection(Shop.ViewModels.Missing)", StringComparison.Ordinal);
+        var csdl = Document(_entities).Replace("Collection(Shop.ViewModels.OrderLineDto)", "Collection(Shop.ViewModels.Missing)", StringComparison.Ordinal);
 
         using var reader = XmlReader.Create(new StringReader(csdl));
         var valid = CsdlReader.TryParse(reader, out var model, out _) && model.Validate(out _);

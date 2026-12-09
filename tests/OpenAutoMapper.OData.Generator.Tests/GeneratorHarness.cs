@@ -26,7 +26,7 @@ internal static class GeneratorHarness
         using OpenAutoMapper.OData;
         """;
 
-    private static readonly Lazy<List<MetadataReference>> References = new(() =>
+    private static readonly Lazy<List<MetadataReference>> _references = new(() =>
         ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!)
             .Split(Path.PathSeparator)
             .Where(p => p.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
@@ -40,7 +40,7 @@ internal static class GeneratorHarness
         var compilation = CSharpCompilation.Create(
             assemblyName,
             sources.Select((s, i) => CSharpSyntaxTree.ParseText(s, new CSharpParseOptions(languageVersion), path: $"Source{i}.cs")),
-            References.Value.Concat(extraReferences),
+            _references.Value.Concat(extraReferences),
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
         GeneratorDriver driver = CSharpGeneratorDriver.Create(
             [new ODataGenerator().AsSourceGenerator()],

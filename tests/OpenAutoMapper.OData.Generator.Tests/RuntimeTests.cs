@@ -16,11 +16,11 @@ namespace OpenAutoMapper.OData.Generator.Tests;
 /// </summary>
 public sealed class RuntimeTests
 {
-    private static readonly Guid Key = new("3f2504e0-4f89-11d3-9a0c-0305e82c3301");
+    private static readonly Guid _key = new("3f2504e0-4f89-11d3-9a0c-0305e82c3301");
 
-    private static readonly object?[] AllKindsRow =
+    private static readonly object?[] _allKindsRow =
     [
-        Key, true, (byte)200, (short)-12, 123456, 9007199254740993L, 1.5f, 0.1, 12.50m, "text", Key,
+        _key, true, (byte)200, (short)-12, 123456, 9007199254740993L, 1.5f, 0.1, 12.50m, "text", _key,
         new DateTimeOffset(2026, 12, 8, 10, 30, 0, TimeSpan.FromHours(2)), new DateTime(2026, 12, 8, 10, 30, 0), new DateOnly(2026, 12, 8), new TimeOnly(10, 30, 15, 250),
         false, (byte)1, (short)2, 3, 4L, float.NaN, double.PositiveInfinity, -0.5m, null, null, null, new DateTime(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc), null, new TimeOnly(7, 0),
     ];
@@ -36,7 +36,7 @@ public sealed class RuntimeTests
             "NDateTimeOffset":null,"NDateTime":"2026-01-02T03:04:05+00:00","NDateOnly":null,"NTimeOnly":"07:00:00"}
             """;
 
-        Write<Kinds.AllKinds>(new FakeDataReader(AllKindsRow), All<Kinds.AllKinds>()).Should().Be(expected.ReplaceLineEndings(""));
+        Write<Kinds.AllKinds>(new FakeDataReader(_allKindsRow), All<Kinds.AllKinds>()).Should().Be(expected.ReplaceLineEndings(""));
     }
 
     [Fact]
@@ -89,12 +89,12 @@ public sealed class RuntimeTests
     [Fact]
     public void Read_sets_every_member_of_every_kind()
     {
-        var all = Read<Kinds.AllKinds>(new FakeDataReader(AllKindsRow), All<Kinds.AllKinds>());
+        var all = Read<Kinds.AllKinds>(new FakeDataReader(_allKindsRow), All<Kinds.AllKinds>());
 
         all.Should().BeEquivalentTo(new Kinds.AllKinds
         {
-            Key = Key, Boolean = true, Byte = 200, Int16 = -12, Int32 = 123456, Int64 = 9007199254740993L, Single = 1.5f, Double = 0.1, Decimal = 12.50m,
-            String = "text", Guid = Key, DateTimeOffset = new DateTimeOffset(2026, 12, 8, 10, 30, 0, TimeSpan.FromHours(2)), DateTime = new DateTime(2026, 12, 8, 10, 30, 0),
+            Key = _key, Boolean = true, Byte = 200, Int16 = -12, Int32 = 123456, Int64 = 9007199254740993L, Single = 1.5f, Double = 0.1, Decimal = 12.50m,
+            String = "text", Guid = _key, DateTimeOffset = new DateTimeOffset(2026, 12, 8, 10, 30, 0, TimeSpan.FromHours(2)), DateTime = new DateTime(2026, 12, 8, 10, 30, 0),
             DateOnly = new DateOnly(2026, 12, 8), TimeOnly = new TimeOnly(10, 30, 15, 250),
             NBoolean = false, NByte = 1, NInt16 = 2, NInt32 = 3, NInt64 = 4, NSingle = float.NaN, NDouble = double.PositiveInfinity, NDecimal = -0.5m,
             NDateTime = new DateTime(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc), NTimeOnly = new TimeOnly(7, 0),

@@ -19,7 +19,7 @@ internal static class EntityReader
     private const string JsonPropertyNameAttribute = "System.Text.Json.Serialization.JsonPropertyNameAttribute";
     private const string SetsRequiredMembersAttribute = "System.Diagnostics.CodeAnalysis.SetsRequiredMembersAttribute";
 
-    private static readonly HashSet<string> CollectionTypes = new(StringComparer.Ordinal)
+    private static readonly HashSet<string> _collectionTypes = new(StringComparer.Ordinal)
     {
         "System.Collections.Generic.List<T>",
         "System.Collections.Generic.IReadOnlyList<T>",
@@ -312,7 +312,7 @@ internal static class EntityReader
         var element = type switch
         {
             IArrayTypeSymbol { Rank: 1 } array => array.ElementType,
-            INamedTypeSymbol { IsGenericType: true, TypeArguments.Length: 1 } generic when CollectionTypes.Contains(generic.ConstructedFrom.ToDisplayString()) => generic.TypeArguments[0],
+            INamedTypeSymbol { IsGenericType: true, TypeArguments.Length: 1 } generic when _collectionTypes.Contains(generic.ConstructedFrom.ToDisplayString()) => generic.TypeArguments[0],
             _ => null,
         };
         return element is not null && IsEntity(element) ? ((INamedTypeSymbol)element, true) : null;
