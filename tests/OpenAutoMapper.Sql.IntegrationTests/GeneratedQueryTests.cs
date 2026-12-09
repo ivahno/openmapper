@@ -306,7 +306,7 @@ public sealed class GeneratedQueryTests(SqlServerFixture fixture)
         await Task.CompletedTask;
         var registry = typeof(Queries).Assembly.GetCustomAttributes(typeof(SqlQueryAttribute), false).Cast<SqlQueryAttribute>().ToList();
 
-        registry.Should().HaveCount(28, "every [Sql] method, SqlSource<T> ones included, and no [SqlReader]");
+        registry.Should().HaveCount(29, "every [Sql] method, SqlSource<T> ones included, and no [SqlReader]");
         var bySku = registry.Single(q => q.Name == "OpenAutoMapper.Sql.IntegrationTests.Data.Queries.ItemBySkuAsync");
         bySku.Returns.Should().Be("row");
         bySku.ParameterNames.Should().Equal("@sku");
