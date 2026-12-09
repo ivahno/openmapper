@@ -12,8 +12,9 @@
       <_MergeInput Include="$(OutputPath)$(TargetName)$(TargetExt)" />
       <_MergeInput Include="$(PkgMicrosoft_SqlServer_TransactSql_ScriptDom)/lib/netstandard2.0/Microsoft.SqlServer.TransactSql.ScriptDom.dll" />
       <_MergeLibraryPath Include="$(PkgMicrosoft_CodeAnalysis_CSharp)/lib/netstandard2.0" />
-      <_MergeLibraryPath Include="$(NuGetPackageRoot)microsoft.codeanalysis.common/$([System.IO.Path]::GetFileName('$(PkgMicrosoft_CodeAnalysis_CSharp)'))/lib/netstandard2.0" />
-      <_MergeLibraryPath Include="$(NuGetPackageRoot)netstandard.library/2.0.3/build/netstandard2.0/ref" />
+      <!-- NuGetPackageRoot has no trailing slash when NUGET_PACKAGES is set without one. -->
+      <_MergeLibraryPath Include="$([MSBuild]::EnsureTrailingSlash('$(NuGetPackageRoot)'))microsoft.codeanalysis.common/$([System.IO.Path]::GetFileName('$(PkgMicrosoft_CodeAnalysis_CSharp)'))/lib/netstandard2.0" />
+      <_MergeLibraryPath Include="$([MSBuild]::EnsureTrailingSlash('$(NuGetPackageRoot)'))netstandard.library/2.0.3/build/netstandard2.0/ref" />
     </ItemGroup>
     <MakeDir Directories="$(OutputPath)merged" />
     <ILRepack

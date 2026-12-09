@@ -26,6 +26,21 @@ if [ -n "${PACK_VERSION:-}" ]; then
   PACK_OPTS+=("/p:Version=$PACK_VERSION")
 fi
 
+# A failed or missing build would surface later as NU5026 (a file to pack not found): check its outputs first, the
+# assemblies the packages bundle as analyzers included.
+for built in \
+  "src/OpenAutoMapper.Generator/bin/$CONFIG/netstandard2.0/OpenAutoMapper.Generator.dll" \
+  "src/OpenAutoMapper.Sql.SqlServer.Generator/bin/$CONFIG/netstandard2.0/merged/OpenAutoMapper.Sql.SqlServer.Generator.dll" \
+  "src/OpenAutoMapper.Sql.Postgres.Generator/bin/$CONFIG/netstandard2.0/OpenAutoMapper.Sql.Postgres.Generator.dll" \
+  "src/OpenAutoMapper.OData.Generator/bin/$CONFIG/netstandard2.0/OpenAutoMapper.OData.Generator.dll" \
+  "src/OpenAutoMapper.OData/bin/$CONFIG/net8.0/OpenAutoMapper.OData.dll" \
+  "src/OpenAutoMapper.Sql.SqlServer/bin/$CONFIG/net8.0/OpenAutoMapper.Sql.SqlServer.dll"; do
+  if [ ! -f "$REPO_ROOT/$built" ]; then
+    echo "FAIL: $built is missing: build the solution first (dotnet build -c $CONFIG) and check that the build succeeded."
+    exit 1
+  fi
+done
+
 # Packages consumers install. Each must pack; on failure, show pack's output.
 for proj in \
   OpenAutoMapper.Abstractions \
