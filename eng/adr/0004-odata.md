@@ -3,9 +3,8 @@
 - **Status:** Proposed (2026-12-08; pending maintainer review). The native path is implemented on
   `feat/1.3.0-odata` (see "Implementation results"); the IQueryable path (D4) is deferred.
 - **Date:** 2026-12-08
-- **Scope:** new packages `OpenAutoMapper.OData` and `OpenAutoMapper.OData.AspNetCore`, later
-  `OpenAutoMapper.OData.EntityFrameworkCore` (D10 as amended); additions to `OpenAutoMapper.Sql`, `.Sql.SqlServer`,
-  `.Sql.Postgres` and the mapper's projection generator
+- **Scope:** a new package `OpenAutoMapper.OData`, later `OpenAutoMapper.OData.EntityFrameworkCore` (D10 as amended);
+  additions to `OpenAutoMapper.Sql`, `.Sql.SqlServer`, `.Sql.Postgres` and the mapper's projection generator
 - **Amends:** ADR 0001 (a `[Sql]` method may return a composable source, which OData wraps in SQL composed at
   runtime), ADR 0002 (the runtime SQL translation each provider owns gains a composition dialect)
 
@@ -240,11 +239,16 @@ The Npgsql 42601 result, OMSQL022 and the numbers come from the author's logs.
   The same URL gives the same JSON on both paths against the same database (D7). Native AOT means minimal APIs;
   controllers would be supported on JIT only (with D4), because MVC itself is not trimmable.
 - **D2 — The view model is the contract.** *As built.* A view model marked `[ODataEntity]` is `partial`, and the OData
-  generator implements `IODataEntity<TSelf>` on it, explicitly, so the view model gains no public member
-  (`ODataEntityType.Of<T>()` reads the member table). The implementation provides:
+  generator implements `IODataEntity<TSelf>` on it, explicitly, so the view model gains no public member. The
+  implementation provides:
   - the member table (OData name, kind, key, navigations with their foreign keys, enum types);
-  - a JSON writer that writes only the selected members, and a reader (`Read`) that fills the selected ones;
-  - its CSDL fragment, with a `ReferentialConstraint` on each single-valued navigation.
+  - a JSON writer that writes only the selected members.
+
+  The view model is never constructed: rows go from the database reader to JSON. `$metadata` is composed at runtime
+  from the member tables (with a `ReferentialConstraint` on each single-valued navigation); the generator writes no
+  CSDL. An entity type is its CLR type (its one static member table), matched by instance at runtime; its OData name is
+  the C# namespace and type name, and two types of one name in a project are an error (OMODATA010). A type with errors
+  in its members gets an implementation that throws, so its OMODATA error is the build's only one.
 
   Navigations are declared once, in the view model: a single-valued navigation `X` joins the target's key with a
   member of this type (`XId` by convention), and a collection joins this type's key with a member of the target (this
@@ -260,9 +264,13 @@ The Npgsql 42601 result, OMSQL022 and the numbers come from the author's logs.
   - **The base query.** A `[Sql]` method may return `SqlSource<T>` (new, in `OpenAutoMapper.Sql`). It describes
     the query without running it: base SQL, base parameters, and the column, store type and reader of each member.
   - **Build-time binding.** The provider generator binds the base query's columns to `T`'s members with the existing
-    strict rules. Navigation members (D8) are exempt: they bind to no base column and are filled from child sources.
-    It rejects a base with `ORDER BY`, `TOP`/`LIMIT`/`OFFSET`/`FETCH`, duplicate or unnamed columns, or more than one
-    statement, and it hoists a SQL Server CTE.
+    strict rules. *As built:* `T`'s members are its OData members, by the OData generator's own rule (one source file
+    the three generators share): public readable instance properties, own and inherited, without `[ODataIgnore]` or
+    `[JsonIgnore]`, computed ones included; each needs a column (OMSQL011, which suggests `[ODataIgnore]`), and
+    `[SqlIgnore]` on one is an error (OMSQL025). Navigation members (D8) are exempt: they bind to no base column and are
+    filled from child sources. It rejects a base with `ORDER BY`, `TOP`/`LIMIT`/`OFFSET`/`FETCH`, duplicate or unnamed
+    columns, or more than one statement, and it hoists a SQL Server CTE, renaming each base's CTEs with a prefix of
+    their own so that the WITH lists of several bases share a statement and no CTE hides a table another base names.
   - **Composition at runtime.** OData composes `SELECT <selected> FROM (<base>) AS q WHERE … ORDER BY … <paging>`.
     Every identifier comes from generated constants, and every client value is a typed parameter numbered after the
     base's own. `$count` runs in the same batch. `$apply` becomes `GROUP BY` with server-generated aliases.
@@ -296,10 +304,12 @@ The Npgsql 42601 result, OMSQL022 and the numbers come from the author's logs.
     filters (the tenant) apply wherever its rows appear. A service maps each view model type once: a type or a name
     mapped twice throws in `MapEntitySet`. A navigation whose target type no set maps throws when the application has
     started (the host logs it as its startup error) and when the endpoints are built (on the first request), unless the
-    navigation is `[ODataIgnore]`.
-  - **Without HTTP.** `ODataQuery.Parse<T>(query).ApplyTo(source).ToListAsync()` materializes a page of view models
-    (no navigations: they need a service). `MapGetWithODataErrors` gives an endpoint of one's own the service's error
-    handling.
+    navigation is `[ODataIgnore]`. *As built:* after logging it the service stops the host with exit code 1 (fail fast).
+  - **Without HTTP.** *Deferred* (removed before 1.3.0; it could return in 1.3.x). A parsed query applied to a source
+    and materialized as view models (`ODataQuery.Parse(…).ApplyTo(…).ToListAsync()`), with `MapGetWithODataErrors` for
+    an endpoint of one's own, was built and then dropped in review: it needed a generated reader (constructor
+    selection, required members, the defaults instance) and a second set of rules for which members a source fills,
+    and without navigations it served few cases. The library is one OData service on minimal APIs.
   - **Paging:** server-driven paging writes `@odata.nextLink`.
   - **URLs:** `@odata.context`, `@odata.nextLink` and the service document's URL are path-absolute
     (`/odata/$metadata#Orders`, which OData JSON 4.01 §4.3 and §4.5.1 allow), or start with the `serviceRoot` given to
@@ -347,14 +357,17 @@ The Npgsql 42601 result, OMSQL022 and the numbers come from the author's logs.
     expanded. Any other type is an error (OMODATA004): there are no complex values.
   - **Opt-outs:** `[ODataIgnore]` (or `[JsonIgnore]`) leaves a member or a navigation out. *Dropped:* per-capability
     opt-outs (`[ODataMember(Filter = false, …)]`) and `[ODataEntity(Strict = true)]`.
-  - **Limits** (per service, `MapODataService(prefix, limits)`; also `ODataQuery.Parse(query, limits)`): page size and
-    MaxTop 100; MaxNodeCount 100; MaxExpansionDepth 2; MaxAnyAllDepth 2; MaxInItems 100; MaxOrderByKeys 5; query
-    length 4096 characters.
+  - **Limits** (per service, `MapODataService(prefix, limits)`): page size and MaxTop 100; MaxNodeCount 100;
+    MaxExpansionDepth 2; MaxAnyAllDepth 2; MaxOrderByKeys 5; query length 4096 characters. *Review round 2:*
+    MaxInItems (it couldn't fire while at least MaxNodeCount: each item is a node) and MaxApplyTransformations (each
+    `filter` step is at least one node) are removed; MaxNodeCount bounds both, and tests keep the reviewer's inputs
+    400s.
   - **Limits added by the 1.3.0 security review** (overridable unless marked fixed):
     - MaxNodeCount and MaxAnyAllCount (10) are budgets of the whole request: `$filter`, every `$apply` step, every
       `$expand` option at every level and every expansion of a parameter alias count together. MaxAnyAllDepth stays a
       nesting limit within one expression.
-    - MaxFunctionDepth 8 (function calls nested in an expression); MaxApplyTransformations 10.
+    - Function calls nest at most 8 deep in an expression (fixed since review round 2: a higher value only brought back
+      SQL Server's 32-nested-subquery errors); MaxApplyTransformations 10 (removed in round 2, see above).
     - MaxSqlLength 256 KiB: the SQL of one round trip, checked while it is written. Every dialect template writes each
       argument once, so the SQL grows linearly with the expression.
     - At most 2,000 parameters per round trip (fixed: SQL Server refuses more than 2,100).
@@ -363,23 +376,25 @@ The Npgsql 42601 result, OMSQL022 and the numbers come from the author's logs.
     - Inside a lambda, any/all must start from a lambda variable (re-reading the root's collection is quadratic).
   - **Errors:** client input never produces a 500. A NUL character or a malformed literal is a 400; a limit exceeded
     is a 400 that names the limit. A query that runs past its command or statement timeout is a 503 (`QueryTimeout`),
-    logged as one warning line. A 501 (a member no column fills, two hoisted `WITH` lists in one statement) names
-    nothing internal: the details go to the log.
+    logged as one warning line. No connection in time (an exhausted pool, a server that doesn't answer) is a 503
+    (`ServiceUnavailable`) with `Retry-After`, also one warning line; the limits bound a request's size, not how many
+    are in flight, so the guide recommends ASP.NET Core's rate limiter per tenant. *Review round 2:* the 501s are
+    gone: every OData member has a column by construction, and renamed CTEs can't clash.
 - **D9 — Names.** *As built.* A member's OData name is its JSON name: `[JsonPropertyName]` or the C# name, an OData
-  identifier (OMODATA008). Query identifiers match exactly; a case-insensitive match is accepted only when it is
-  unambiguous. *Dropped:* the assembly attribute selecting camelCase; rename members with `[JsonPropertyName]`.
-- **D10 — Packages** (all net8.0, net10.0, net11.0; versioned with the rest as 1.3.0). *Amended 2026-12-08 during
-  implementation:* two packages, not four. The separate `OpenAutoMapper.OData.Sql` is merged into the core, which
-  references `OpenAutoMapper.Sql` (driver-free) but no driver, so an app installs one OData package less and the
-  composer needs no second package boundary. The EF Core package comes later, with the IQueryable path (D4).
+  identifier (OMODATA008). An entity or enum type's name is its C# type name, suffix included (`OrderDto`), in its C#
+  namespace. Query identifiers match exactly; a case-insensitive match is accepted only when it is unambiguous.
+  *Dropped:* the assembly attribute selecting camelCase; rename members with `[JsonPropertyName]`.
+- **D10 — Packages** (all net8.0, net10.0, net11.0; versioned with the rest as 1.3.0). *Amended 2026-12-08:* one
+  package, not four. During implementation the separate `OpenAutoMapper.OData.Sql` merged into the core; in review
+  round 2, with the path without HTTP gone (D5), the core had no use without its hosting, so
+  `OpenAutoMapper.OData.AspNetCore` merged into it too. The EF Core package comes later, with the IQueryable path (D4).
 
   | Package | Contents | Depends on |
   |---|---|---|
-  | `OpenAutoMapper.OData` | Parser, validation, query plan, the native composer and executor over `SqlSource<T>`, JSON envelope and error writer, CSDL composition; ships the OData generator (analyzer, staged then packed like the others, with the OM0001 compiler check as its `buildTransitive` targets) | `OpenAutoMapper.Sql` |
-  | `OpenAutoMapper.OData.AspNetCore` | Endpoints (`MapODataService`, `MapEntitySet`), the service document, `$metadata`, OData errors, paging links. No MVC binder. Carries no analyzer: its dependency on `OpenAutoMapper.OData` brings the generator. | `OpenAutoMapper.OData`; framework reference `Microsoft.AspNetCore.App` |
+  | `OpenAutoMapper.OData` | Parser, validation, query plan, the native composer and executor over `SqlSource<T>`, JSON envelope and error writer, CSDL composition, and the minimal-API hosting (`MapODataService`, `MapEntitySet`; no MVC binder); ships the OData generator once (analyzer, staged then packed like the others, with the OM0001 compiler check as its `buildTransitive` targets) | `OpenAutoMapper.Sql`; framework reference `Microsoft.AspNetCore.App` |
   | `OpenAutoMapper.OData.EntityFrameworkCore` (later) | Async execution and count for EF Core | `OpenAutoMapper.OData`, `Microsoft.EntityFrameworkCore` |
 
-  The core package references no database driver, no ASP.NET Core and no EF Core.
+  The package references no database driver and no EF Core.
 - **D11 — AOT bar.**
   - The OData packages, the `SqlSource<T>` code and generated OData code are `IsAotCompatible` with zero trim/AOT
     warnings.
