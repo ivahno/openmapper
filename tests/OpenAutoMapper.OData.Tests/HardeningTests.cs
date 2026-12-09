@@ -1,5 +1,8 @@
+using System.Data;
+using System.Text;
 using FluentAssertions;
 using OpenAutoMapper.Sql.Composition;
+using OpenAutoMapper.Sql.Postgres;
 using Xunit;
 using Xunit.Abstractions;
 
@@ -239,5 +242,84 @@ public class HardeningTests(ITestOutputHelper output)
         // PostgreSQL numbers parameters per statement: the count and the page each carry the list.
         Assert.Throws<ODataException>(() => Composer.Sql(Sources.Postgres.All(Composer.Query<TOrder>("$count=true&$select=Id&$filter=" + InList(1_100), limits: generous))));
         Composer.Sql(Sources.SqlServer.All(Composer.Query<TOrder>("$count=true&$select=Id&$filter=" + InList(1_100), limits: generous)));
+    }
+
+    // ---------------- F3: the rows and bytes of one response ----------------
+
+    private static DataTable Orders(int count) =>
+        Table.Of(["id"], [typeof(int)], Enumerable.Range(1, count).Select(i => new object?[] { i }).ToArray());
+
+    /// <summary>Lines(Id) of orders 1..<paramref name="orders"/>, <paramref name="perOrder"/> each, numbered per order.</summary>
+    private static DataTable Lines(int orders, int perOrder) =>
+        Table.Of(["id", "order_id", "oa_rn"], [typeof(int), typeof(int), typeof(long)],
+            Enumerable.Range(0, orders * perOrder).Select(i => new object?[] { i, (i / perOrder) + 1, (long)(i % perOrder) + 1 }).ToArray());
+
+    private static async Task<(int Status, string Code, string Message, string Body)> RunAsync(string query, Func<IReadOnlyList<ComposedStatement>, DataTable[]> results, ODataLimits? limits = null)
+    {
+        var dialect = new CannedDialect(PostgresDialect.Instance, results);
+        var src = new Sources(new FakeSession(), dialect);
+        var q = src.All(Composer.Query<TOrder>(query, limits: limits), src.Orders());
+        try
+        {
+            using var response = await q.ExecuteAsync(null, CancellationToken.None);
+            return (response.Status, "", "", Encoding.UTF8.GetString(response.Body.Span));
+        }
+        catch (ODataException e)
+        {
+            return (e.Status, e.Code, e.Message, "");
+        }
+    }
+
+    [Fact]
+    public async Task An_expansion_at_the_defaults_fits_the_response_budget()
+    {
+        // 100 orders x 100 lines: the page size and the nested $top of the defaults.
+        var (status, _, _, body) = await RunAsync("$select=Id&$expand=Lines($select=Id)", _ => [Lines(100, 100), Orders(100)]);
+        status.Should().Be(200);
+        Occurrences(body, "{\"Id\":").Should().Be(100 + (100 * 100));
+    }
+
+    [Fact]
+    public async Task Fan_out_beyond_the_row_budget_is_a_400_that_names_the_limit()
+    {
+        // At 210f450 Customers?$expand=Orders($expand=Lines) could buffer page size x 100 x 100 rows (132 MB of JSON).
+        var (status, code, message, _) = await RunAsync("$select=Id&$expand=Lines($select=Id)", _ => [Lines(260, 100), Orders(100)]);
+        (status, code).Should().Be((400, "LimitExceeded"));
+        message.Should().Be("The response would hold more than 25000 rows, counting expanded ones (MaxResponseRows); narrow the expansion with $top, e.g. $expand=Lines($top=10).");
+    }
+
+    [Fact]
+    public void Child_statements_return_at_most_the_row_budget_plus_one()
+    {
+        foreach (var src in new[] { Sources.Postgres, Sources.SqlServer })
+        {
+            var batch = src.All(Composer.Query<TOrder>("$select=Id&$expand=Lines($select=Id;$expand=Product),Customer")).Compose(100, false);
+            var children = batch.Statements.Take(batch.Statements.Count - 1).ToList();
+            children.Should().HaveCount(3);
+            foreach (var statement in children)
+            {
+                var tail = src.Dialect.Name == "postgres" ? " LIMIT " : " OFFSET 0 ROWS FETCH NEXT ";
+                var cap = statement.Sql[(statement.Sql.LastIndexOf(tail, StringComparison.Ordinal) + tail.Length)..].Replace(" ROWS ONLY", "", StringComparison.Ordinal);
+                statement.Sql.Should().EndWith(tail + cap + (src.Dialect.Name == "postgres" ? "" : " ROWS ONLY"));
+                statement.Scope.Describe().Single(p => p.Placeholder == cap).Parameter.Value.Should().Be(SqlValue.Of(25_001L));
+            }
+        }
+    }
+
+    [Fact]
+    public async Task The_row_and_byte_budgets_are_configurable()
+    {
+        var small = new ODataLimits { MaxResponseRows = 150 };
+        (await RunAsync("$select=Id&$expand=Lines($select=Id)", _ => [Lines(100, 2), Orders(100)], small)).Code.Should().Be("LimitExceeded");
+        (await RunAsync("$select=Id&$expand=Lines($select=Id)", _ => [Lines(25, 2), Orders(100)], small)).Status.Should().Be(200);
+
+        // Bytes: wide rows (here long names) hit MaxResponseBytes whatever the row count.
+        var name = new string('x', 10_000);
+        var page = Table.Of(["id", "name"], [typeof(int), typeof(string)], Enumerable.Range(1, 100).Select(i => new object?[] { i, name }).ToArray());
+        var bytes = new ODataLimits { MaxResponseBytes = 500_000 };
+        var (status, code, message, _) = await RunAsync("$select=Id,Name", _ => [page], bytes);
+        (status, code).Should().Be((400, "LimitExceeded"));
+        message.Should().Be("The response would be larger than 500000 bytes (MaxResponseBytes); ask for less with $top, $select or the options of $expand.");
+        (await RunAsync("$select=Id,Name", _ => [page])).Status.Should().Be(200);
     }
 }

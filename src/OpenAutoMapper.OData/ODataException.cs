@@ -98,4 +98,15 @@ public sealed class ODataLimits
     /// stops with a 400 as soon as it is exceeded.
     /// </summary>
     public int MaxSqlLength { get; init; } = 256 * 1024;
+
+    /// <summary>
+    /// The most rows one response may hold: the page and every expanded row at every level. Each child statement returns
+    /// at most one more, and reading stops with a 400 when the total passes it. The default fits a collection expanded at
+    /// the defaults (100 parents x 100 children) with single-valued expansions on both levels; deeper fan-out needs a
+    /// nested $top.
+    /// </summary>
+    public int MaxResponseRows { get; init; } = 25_000;
+
+    /// <summary>The most JSON one response may buffer, in bytes, expanded children included (a 400 beyond it).</summary>
+    public long MaxResponseBytes { get; init; } = 32L * 1024 * 1024;
 }

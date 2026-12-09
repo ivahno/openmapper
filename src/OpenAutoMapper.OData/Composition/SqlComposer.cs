@@ -55,6 +55,7 @@ internal sealed class SqlComposer
     private List<SqlSource>? _statementSources;
     private SqlParam? _parentTake;
     private SqlParam? _skip;
+    private SqlParam? _rowCap;
     private int _lambdaDepth;
     private int _nextNodeId;
     private int _composedLength;
@@ -124,6 +125,7 @@ internal sealed class SqlComposer
         {
             _parentTake = new SqlParam(SqlValue.Of(take));
             _skip = _plan.Skip > 0 ? new SqlParam(SqlValue.Of(_plan.Skip)) : null;
+            _rowCap = new SqlParam(SqlValue.Of((long)_plan.Limits.MaxResponseRows + 1));
             foreach (var node in PostOrder(_nodes))
             {
                 ChildLayout layout = null!;
@@ -399,6 +401,12 @@ internal sealed class SqlComposer
             w.Append(" AS ").Append(node.Alias).Append(" WHERE ").Column(node.Alias, Col(scope, expansion.ChildKey).Column).Append(" IN (");
             AppendParentKeys(w, node);
             w.Append(')');
+            if (_d.PagingNeedsOrderBy)
+            {
+                w.Append(" ORDER BY (SELECT NULL)");
+            }
+
+            _d.AppendPaging(w, _rowCap!, null);   // no statement returns more rows than the response may hold, plus one
             return new ChildLayout(written, keyOrdinal, -1, -1, nestedKeys);
         }
 
@@ -429,6 +437,7 @@ internal sealed class SqlComposer
         }
 
         w.Append(" ORDER BY ").Column(alias, Col(scope, expansion.ChildKey).Column).Append(", ").Column(alias, RowNumber);
+        _d.AppendPaging(w, _rowCap!, null);
         return new ChildLayout(written, keyOrdinal, rowNumberOrdinal, countOrdinal, nestedKeys);
     }
 

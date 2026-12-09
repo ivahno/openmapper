@@ -796,6 +796,16 @@ def nested_indexof_value(levels, number, needle="0"):
     return e.find(needle)
 
 
+def customers_all_orders_lines(body, ctx):
+    expect([r["Id"] for r in body["value"]] == [c["id"] for c in customers_of(ctx)], "customers")
+    for r in body["value"]:
+        mine = sorted(o["id"] for o in ctx.orders() if o["customer_id"] == r["Id"])
+        expect([x["Id"] for x in r["Orders"]] == mine, f"customer {r['Id']}: orders {[x['Id'] for x in r['Orders']]} != {mine}")
+        for x in r["Orders"]:
+            lines = sorted(l["id"] for l in ctx.lines_of(x["Id"]))
+            expect([l["Id"] for l in x["Lines"]] == lines, f"order {x['Id']}: lines {[l['Id'] for l in x['Lines']]} != {lines}")
+
+
 S9 = 9
 CASES += [
     # F1: each argument of a function is written once (SQL Server's indexof was a template that doubled per level).
@@ -821,4 +831,8 @@ CASES += [
     Case("any-count-within-budget", "/odata/Orders", {"$filter": " or ".join(["Lines/any()"] * 10), "$select": "Id"}, stage=S9,
          check=ids_where(lambda o, c: bool(c.lines_of(o["id"])))),
     Case("err-apply-too-many-steps", "/odata/Orders", {"$apply": "/".join(["filter(Id gt 1)"] * 11)}, status=400, stage=S9),
+
+    # F3: every child statement returns at most MaxResponseRows + 1 rows (LIMIT, or ORDER BY … OFFSET 0 ROWS FETCH NEXT);
+    # the seed is far below the budget, so the reviewer's option-less nested expansion answers in full here.
+    Case("expand-nested-without-options", "/odata/Customers", {"$expand": "Orders($expand=Lines)", "$select": "Id"}, stage=S9, check=customers_all_orders_lines),
 ]
