@@ -226,7 +226,23 @@ The Npgsql 42601 result, OMSQL022 and the numbers come from the author's logs.
   proven (P4). The CSDL part is done (see "Implementation results"). The native path against a database on net8.0
   with Npgsql 9.0.4, and the IQueryable path, are open.*
 - **G6:** OData's null rules taken from the authoritative text of OData 4.01 Part 2 (§5.1.1.1, §5.1.1.4, §5.1.2).
-  D7 currently rests on a summary of those sections, not on verbatim quotes.
+  D7 currently rests on a summary of those sections, not on verbatim quotes. *Done (conformance review, final
+  code):* D7 checked against the verbatim text of OData 4.0 errata03 Part 2 (the version the service announces,
+  `OData-Version: 4.0`) and 4.01 Part 2, and against Part 1 §11.2.6.2 for `$orderby`:
+  - §5.1.1.1.1/§5.1.1.1.2: "The null value is equal to itself, and only to itself" and "is not equal to any value but
+    itself". §5.1.1.1.3/§5.1.1.1.5 (`gt`, `lt`): "If any operand is null, the operator returns false."
+  - §5.1.1.1.4/§5.1.1.1.6 (`ge`, `le`): "If only one operand is null, the operator returns false. If both operands are
+    null, it returns true because null is equal to itself." (4.01: "See rules for gt and eq for details.") This was
+    the one mismatch: D7 said `ge`/`le` with any null operand are false. Fixed; D7 now states the rule.
+  - §5.1.1.1.7–§5.1.1.1.10 (`and`, `or`, `not`, `has`): null is unknown; `false and null` is false, `true or null` is
+    true, `not null` and `has` with a null operand are null. §5.1.1.2: arithmetic with a null operand is null.
+    §5.1.1.4: "If a parameter of a canonical function is null, the function returns null."
+  - Part 1 §11.2.6.2: "Null values come before non-null values when sorting in ascending order and after non-null
+    values when sorting in descending order."
+
+  Everything else in D7 matches. A 194-URL differential against Microsoft.AspNetCore.OData with EF Core found no
+  other native deviation; where the two differ, Microsoft's side departs from the text (`not contains` and `concat`
+  with null, null ordering, `round` of a .5 midpoint, null literals and aliases with no value).
 
 ## Decision
 
@@ -334,13 +350,15 @@ The Npgsql 42601 result, OMSQL022 and the numbers come from the author's logs.
   - **Query option names:** case-insensitive, and the `$` prefix is optional (4.01).
   - **Non-goals for 1.3.0:** writes, `$batch`, `$search`, `$compute`, delta, `$ref`, derived types and casts, open
     types, `$levels`, functions and actions, geo types, ETags.
-- **D7 — OData's null rules, made explicit before translation.** From OData 4.01 Part 2 §5.1.1.1–§5.1.2 (as
-  summarized; G6 confirms the verbatim text):
+- **D7 — OData's null rules, made explicit before translation.** From OData 4.0 errata03 and 4.01 Part 2
+  §5.1.1.1–§5.1.2, and Part 1 §11.2.6.2 for `$orderby` (G6 checked the verbatim text):
   - **Comparisons:** `eq`/`ne` treat null as a value (`null eq null` is true; `Name ne 'x'` is true when `Name` is
-    null). `gt`/`ge`/`lt`/`le` with a null operand are false.
+    null). `gt`/`lt` with a null operand are false; `ge`/`le` are false when exactly one operand is null and true when
+    both are null (§5.1.1.1.4, §5.1.1.1.6: "null is equal to itself").
   - **Logic:** `and`/`or`/`not` are three-valued (`not null` is null). A canonical function with a null argument
     returns null.
   - **Filtering:** `$filter` omits rows whose expression is false or null.
+  - **Ordering:** nulls come first ascending and last descending (Part 1 §11.2.6.2).
 
   So `not(Total gt 5)` keeps rows where `Total` is null, while `not(contains(Name,'x'))` omits rows where `Name` is
   null. SQL's three-valued comparisons and EF Core's C#-style null compensation each get some of these wrong. The

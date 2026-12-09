@@ -4,8 +4,9 @@ using Xunit;
 namespace OpenAutoMapper.OData.Tests;
 
 /// <summary>
-/// ADR 0004 D7, lowered into explicit IS NULL guards: eq/ne treat null as a value; gt/ge/lt/le with null are false;
-/// and/or/not are three-valued; a function (or arithmetic) of null is null; $filter keeps only true rows.
+/// ADR 0004 D7, lowered into explicit IS NULL guards: eq/ne treat null as a value; gt/lt with null are false, ge/le are
+/// false when exactly one operand is null and true when both are (ConformanceG6Tests); and/or/not are three-valued; a
+/// function (or arithmetic) of null is null; $filter keeps only true rows.
 /// </summary>
 public class NullSemanticsTests
 {

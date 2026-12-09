@@ -399,14 +399,19 @@ The library applies OData's null rules on both providers, by rewriting the filte
 before it becomes SQL:
 
 - `eq` and `ne` treat null as a value: `Note eq null` finds nulls, and `Note ne 'GIFT'` includes null notes.
-- `gt`, `ge`, `lt` and `le` with a null operand are false.
+- `gt` and `lt` with a null operand are false. `ge` and `le` are false when exactly one operand is null and true when
+  both are, because null is equal to itself (OData 4.0 Part 2 §5.1.1.1.4, §5.1.1.1.6): `Note ge null` finds null
+  notes, and `Weight ge Rating` includes the rows where both are null.
 - `and`, `or` and `not` are three-valued, and a function or arithmetic with a null argument is null.
 - `$filter` keeps a row only when the expression is true.
 
 So `not(Total gt 5)` keeps rows whose `Total` is null, while `not contains(Note,'gift')` drops rows whose `Note` is
 null.
 
-In `$orderby`, nulls come first in ascending order and last in descending order, on both providers.
+In `$orderby`, nulls come first in ascending order and last in descending order, on both providers (OData Part 1
+§11.2.6.2).
+
+A null literal on the left of `in` or `has` (`null in (…)`, `tolower(null) in (…)`, `null has 'Gift'`) is a 400.
 
 ### Strings and collation
 
@@ -422,8 +427,9 @@ Server) in it match themselves.
 
 - A literal is converted to the type of the member it is compared with when no information is lost, so the parameter
   matches the column. A literal that doesn't fit (`Id eq 99999999999` on an `int`) keeps its own type.
-- `div` of two integers is integer division. Division by a literal zero is a 400. Division by zero in the data, an
-  overflow or an invalid function argument is a 400 with code `DataError`.
+- `div` of two integers is integer division. Division by a literal zero is a 400, also for `double` and `float`, where
+  OData (Part 2 §5.1.1.2.5) gives `INF`, `-INF` or `NaN` instead. Division by zero in the data, an overflow or an
+  invalid function argument is a 400 with code `DataError`.
 - `round` rounds halves away from zero on both providers.
 - Decimals are written as JSON numbers with the scale the database returns (`300.00`). `average` of a decimal has the
   database's scale, so it differs between providers. Integers, including `Int64`, are JSON numbers. Doubles that

@@ -3,7 +3,8 @@ using OpenAutoMapper.Sql.Composition;
 namespace OpenAutoMapper.OData.Language;
 
 // ADR 0004 D7: OData's null rules made explicit before translation, the same for every provider.
-//   eq/ne treat null as a value; gt/ge/lt/le with a null operand are false; and/or/not are three-valued;
+//   eq/ne treat null as a value; gt/lt with a null operand are false; ge/le are false when exactly one operand is null
+//   and true when both are; and/or/not are three-valued;
 //   a canonical function (and arithmetic) with a null argument is null; $filter keeps only rows whose expression is true.
 // Every boolean node is lowered to two predicates, "is true" (T) and "is false" (F), each two-valued in SQL (no
 // UNKNOWN: nullable operands get IS NULL / IS NOT NULL guards). `not` swaps them. So not(Total gt 5) keeps null
@@ -254,13 +255,35 @@ internal static class NullSemantics
             return c.Op == CmpOp.Eq ? (t, f) : (f, t);
         }
 
+        // gt/lt with a null operand are false. ge/le (OData 4.0 errata03 Part 2 §5.1.1.1.4, §5.1.1.1.6): "If only one
+        // operand is null, the operator returns false. If both operands are null, it returns true because null is equal
+        // to itself."
+        var orEqual = c.Op is CmpOp.Ge or CmpOp.Le;
         if (nullL || nullR)
         {
-            return (_false, _true);   // gt/ge/lt/le with null: false
+            if (!orEqual)
+            {
+                return (_false, _true);
+            }
+
+            if (nullL && nullR)
+            {
+                return (_true, _false);
+            }
+
+            var v = Value(nullL ? c.Right : c.Left, n);
+            return (IsNull(v), NotNull(v));
         }
 
         VExpr left = Value(c.Left, n), right = Value(c.Right, n);
-        return (And(NotNull(left), NotNull(right), new PCompare(left, c.Op, right)),
+        var compare = new PCompare(left, c.Op, right);
+        if (orEqual && left.Nullable && right.Nullable)
+        {
+            var t = Or(And(NotNull(left), NotNull(right), compare), And(IsNull(left), IsNull(right)));
+            return (t, Not(t));
+        }
+
+        return (And(NotNull(left), NotNull(right), compare),
                 Or(IsNull(left), IsNull(right), new PCompare(left, Inverse(c.Op), right)));
     }
 

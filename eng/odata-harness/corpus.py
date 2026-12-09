@@ -336,7 +336,7 @@ CASES = [
          check=ids_where(lambda o, c: o["note"] is not None and "gift" in o["note"].lower())),
     Case("toupper-eq", "/odata/Orders", {"$filter": "toupper(CustomerName) eq 'ACME CORP'"},
          check=ids_where(lambda o, c: o["customer_name"].upper() == "ACME CORP")),
-    Case("tolower-eq-null-row-excluded", "/odata/Orders", {"$filter": "tolower(CustomerCountry) ne 'us'"},
+    Case("tolower-ne-null-row-included", "/odata/Orders", {"$filter": "tolower(CustomerCountry) ne 'us'"},
          check=ids_where(lambda o, c: o["customer_country"] is None or o["customer_country"].lower() != "us")),
     Case("startswith-collation", "/odata/Orders", {"$filter": "startswith(CustomerName,'acme')"}, collation=True,
          check=ids_where(lambda o, c: c.s(o["customer_name"]).startswith(c.s("acme")))),
@@ -928,4 +928,44 @@ CASES += [
     Case("apply-cheap-steps-within-node-budget", "/odata/Orders", {"$apply": "/".join(["filter(IsGift)"] * 99), "$count": "true", "$top": "0"},
          stage=S10, check=lambda b, c: expect(b["@odata.count"] == sum(1 for o in c.orders() if o["is_gift"]), f"{b['@odata.count']}")),
     Case("err-apply-cheap-steps-over-node-budget", "/odata/Orders", {"$apply": "/".join(["filter(IsGift)"] * 101)}, status=400, stage=S10),
+]
+
+
+def ge(a, b):
+    """OData's ge (4.0 errata03 Part 2 §5.1.1.1.4): false when only one operand is null, true when both are."""
+    return (a is None and b is None) or (a is not None and b is not None and a >= b)
+
+
+def le(a, b):
+    """OData's le (§5.1.1.1.6): as ge."""
+    return ge(b, a)
+
+
+def tenant_ids_where(tenant, pred):
+    def check(body, ctx):
+        exp = sorted(o["id"] for o in ORDERS if o["tenant_id"] == tenant and pred(o))
+        expect(ids(body) == exp, f"ids {ids(body)} != expected {exp}")
+    return check
+
+
+S11 = 11
+CASES += [
+    # ge/le with null operands (G6): false when exactly one operand is null, true when both are, because null is equal
+    # to itself; gt/lt stay false. Tenant 2 holds the orders whose Weight and Rating are both null (18, 36, 54).
+    Case("ge-member-itself-includes-null", "/odata/Orders", {"$filter": "Note ge Note", "$count": "true", "$top": "0"}, stage=S11,
+         check=count_where(lambda o, c: ge(o["note"], o["note"]))),
+    Case("le-null-literal-finds-null", "/odata/Orders", {"$filter": "Rating le null", "$select": "Id"}, headers={"X-Tenant": "2"}, stage=S11,
+         check=tenant_ids_where(2, lambda o: le(o["rating"], None))),
+    Case("ge-null-literal-left", "/odata/Orders", {"$filter": "null ge DeliveryTime", "$select": "Id"}, stage=S11,
+         check=ids_where(lambda o, c: o["delivery_time"] is None)),
+    Case("ge-null-null-true", "/odata/Orders", {"$filter": "null ge null", "$select": "Id"}, stage=S11, check=ids_where(lambda o, c: True)),
+    Case("not-le-null-null-false", "/odata/Orders", {"$filter": "not (null le null)", "$select": "Id"}, stage=S11, check=ids_where(lambda o, c: False)),
+    Case("ge-non-nullable-with-null-false", "/odata/Orders", {"$filter": "Total ge null", "$select": "Id"}, stage=S11, check=ids_where(lambda o, c: False)),
+    Case("ge-two-nullable-both-null", "/odata/Orders", {"$filter": "Weight ge Rating", "$select": "Id"}, headers={"X-Tenant": "2"}, stage=S11,
+         check=tenant_ids_where(2, lambda o: ge(o["weight"], o["rating"]))),
+    Case("not-le-two-nullable-both-null", "/odata/Orders", {"$filter": "not (Weight le Rating)", "$select": "Id"}, headers={"X-Tenant": "2"}, stage=S11,
+         check=tenant_ids_where(2, lambda o: not le(o["weight"], o["rating"]))),
+    Case("gt-two-nullable-both-null-false", "/odata/Orders", {"$filter": "Weight gt Rating or Weight lt Rating", "$select": "Id"}, headers={"X-Tenant": "2"}, stage=S11,
+         check=tenant_ids_where(2, lambda o: o["weight"] is not None and o["rating"] is not None and o["weight"] != o["rating"])),
+    Case("gt-null-null-false", "/odata/Orders", {"$filter": "null gt null or null lt null", "$select": "Id"}, stage=S11, check=ids_where(lambda o, c: False)),
 ]
