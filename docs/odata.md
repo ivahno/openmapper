@@ -554,8 +554,8 @@ becomes a proper status. The buffer holds one page.
   an unindexed column. Index what clients filter and sort on, or lower the limits.
 - **Concurrency.** The limits bound the size of one request, not how many are in flight. Many concurrent requests can
   exhaust the connection pool: the waiting ones then get a 503 with `Retry-After` (above), whoever sent them. Bound the
-  requests per tenant with ASP.NET Core's rate limiter, which works under Native AOT (the sample publishes with it and
-  no warning):
+  requests per tenant with ASP.NET Core's rate limiter, which works under Native AOT (checked by publishing the
+  PostgreSQL-only sample with this code and `IlcTreatWarningsAsErrors`: no warning):
 
   ```csharp
   using System.Threading.RateLimiting;

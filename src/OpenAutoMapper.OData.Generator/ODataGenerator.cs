@@ -6,9 +6,8 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 namespace OpenAutoMapper.OData.Generator;
 
 /// <summary>
-/// Implements IODataEntity&lt;TSelf&gt; on every partial view model marked [ODataEntity] (ADR 0004 D2): the member table,
-/// the select-mask JSON writer and the CSDL fragments. Each type is read into equatable data, so an edit
-/// elsewhere leaves its output cached.
+/// Implements IODataEntity&lt;TSelf&gt; on every partial view model marked [ODataEntity] (ADR 0004 D2): the member table
+/// and the select-mask JSON writer. Each type is read into equatable data, so an edit elsewhere leaves its output cached.
 /// </summary>
 [Generator(LanguageNames.CSharp)]
 public sealed class ODataGenerator : IIncrementalGenerator

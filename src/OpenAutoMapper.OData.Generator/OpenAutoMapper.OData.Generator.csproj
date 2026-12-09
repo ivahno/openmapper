@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!-- The OData generator (ADR 0004 D2): implements IODataEntity<TSelf> on every partial [ODataEntity] view model, with
-       the member table, the select-mask JSON writer, the reader and the CSDL fragments. It has no dependency of its own,
+       the member table and the select-mask JSON writer. It has no dependency of its own,
        so nothing is merged. Shipped inside OpenAutoMapper.OData under analyzers/dotnet/cs. -->
   <PropertyGroup>
     <TargetFramework>netstandard2.0</TargetFramework>

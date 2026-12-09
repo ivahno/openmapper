@@ -19,7 +19,8 @@
   </ItemGroup>
 
   <!-- The native sample's view models, compiled here with the real OData generator, so SampleMetadataTests serves their
-       generated CSDL through MapODataService and reads it back with Microsoft.OData.Edm (test-only, ADR 0004 G5). -->
+       $metadata (composed from the generated member tables) through MapODataService and reads it back with
+       Microsoft.OData.Edm (test-only, ADR 0004 G5). -->
   <ItemGroup>
     <Compile Include="../../samples/OpenAutoMapper.Samples.OData/ViewModels/*.cs" LinkBase="SampleViewModels" />
     <ProjectReference Include="../../src/OpenAutoMapper.OData.Generator/OpenAutoMapper.OData.Generator.csproj"
