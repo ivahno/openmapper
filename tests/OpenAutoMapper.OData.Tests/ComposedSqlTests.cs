@@ -188,7 +188,10 @@ public class ComposedSqlTests
         var query = q.ApplyTo(Sources.SqlServer.Orders(withCte: true)).Expand(o => o.Lines, Sources.SqlServer.Lines(withCte: true), o => o.Id, l => l.OrderId);
         var e = Assert.Throws<ODataException>(() => Composer.Sql(query));
         e.Status.Should().Be(501);
-        e.Message.Should().ContainAll("Test.Data.Orders", "Test.Data.Lines").And.EndWith(
+
+        // The client learns nothing about the base queries; the server's log gets the details (the inner exception).
+        e.Message.Should().Be("This endpoint can't compose this request; the service's log has the details.").And.NotContain("Test.Data");
+        e.InnerException!.Message.Should().ContainAll("Test.Data.Orders", "Test.Data.Lines").And.EndWith(
             " both start with WITH (common table expressions), and one statement can hold one hoisted WITH list; this request needs both. Write one of the base queries without WITH.");
 
         // Without the expansion, the same sources compose.

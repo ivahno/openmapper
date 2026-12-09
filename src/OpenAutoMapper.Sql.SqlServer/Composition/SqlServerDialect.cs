@@ -291,6 +291,9 @@ public sealed class SqlServerDialect : ISqlDialect
     public bool IsDataError(DbException exception) =>
         exception is SqlException e && Array.IndexOf(_dataErrors, e.Number) >= 0;
 
+    /// <summary>SqlClient's command timeout ("Execution Timeout Expired") is error number -2; a cancelled token is not.</summary>
+    public bool IsTimeout(DbException exception) => exception is SqlException { Number: -2 };
+
     private sealed class Scope : ParameterScope
     {
         private readonly Dictionary<SqlParam, string> _names = new(ReferenceEqualityComparer.Instance);

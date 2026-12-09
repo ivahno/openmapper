@@ -24,6 +24,11 @@ public sealed class ODataServiceBuilder : IEndpointConventionBuilder
     private static readonly Action<ILogger, string, string, Exception?> _logSql =
         LoggerMessage.Define<string, string>(LogLevel.Debug, new EventId(2, "ODataSql"), "OData SQL: {Sql} -- {Parameters}");
 
+    // One line, no stack trace: a timeout (503) or a request the endpoint can't compose (501), with what the client
+    // isn't told (the driver's message, the base queries' names).
+    private static readonly Action<ILogger, string, int, string, string, Exception?> _logUnserved =
+        LoggerMessage.Define<string, int, string, string>(LogLevel.Warning, new EventId(3, "ODataUnserved"), "OData request for {EntitySet} answered {Status} {Code}: {Detail}");
+
     private readonly RouteGroupBuilder _group;
     private readonly string _prefix;
     private readonly List<(string Name, ODataEntityType Type)> _sets = [];
@@ -101,6 +106,11 @@ public sealed class ODataServiceBuilder : IEndpointConventionBuilder
             }
             catch (ODataException e)
             {
+                if (e.Status >= 500)
+                {
+                    _logUnserved(Logger(ctx), name, e.Status, e.Code, (e.InnerException?.Message ?? e.Message).ReplaceLineEndings(" "), null);
+                }
+
                 await WriteErrorAsync(ctx, e.Status, e.Code, e.Message, e.Target).ConfigureAwait(false);
             }
             catch (Exception) when (ct.IsCancellationRequested)

@@ -3,7 +3,9 @@ namespace OpenAutoMapper.OData;
 /// <summary>
 /// A request the service can't answer, with the HTTP status and OData error code to report: 400 for client mistakes
 /// (syntax, unknown members, type errors, limits, unsupported features, each named), 404 for an unknown key, 501 for a
-/// navigation the endpoint declares no source for. Client input never yields a 500 (ADR 0004 D8).
+/// navigation the endpoint declares no source for or a request its base queries can't compose, 503 for a query that
+/// ran past its timeout. Client input never yields a 500 (ADR 0004 D8). For 501 and 503 the
+/// <see cref="Exception.InnerException"/> carries what the client isn't told; hosting logs it.
 /// </summary>
 public sealed class ODataException : Exception
 {
@@ -37,7 +39,7 @@ public sealed class ODataException : Exception
         Target = target;
     }
 
-    /// <summary>The HTTP status: 400, 404 or 501.</summary>
+    /// <summary>The HTTP status: 400, 404, 501 or 503.</summary>
     public int Status { get; }
 
     /// <summary>The OData error code ("SyntaxError", "UnknownProperty", "NotSupported", …).</summary>

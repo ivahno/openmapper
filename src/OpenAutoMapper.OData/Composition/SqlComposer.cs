@@ -42,6 +42,8 @@ internal sealed class SqlComposer
     /// <summary>Parameters per round trip, on both providers: SQL Server refuses a command with more than 2,100.</summary>
     internal const int MaxParameters = 2000;
 
+    private const string NotComposable = "This endpoint can't compose this request; the service's log has the details.";
+
     private readonly ODataQueryPlan _plan;
     private readonly SqlSource _root;
     private readonly ISqlDialect _d;
@@ -258,8 +260,10 @@ internal sealed class SqlComposer
 
             if (result.Count > 0)
             {
-                throw new ODataException(501, "NotImplemented",
-                    $"{result[0].Description.Name} and {s.Description.Name} both start with WITH (common table expressions), and one statement can hold one hoisted WITH list; this request needs both. Write one of the base queries without WITH.");
+                // The base queries' names are the application's internals: the client gets a generic message, and the
+                // service's log the details (hosting logs the inner exception's message).
+                throw new ODataException(501, "NotImplemented", NotComposable, null, new InvalidOperationException(
+                    $"{result[0].Description.Name} and {s.Description.Name} both start with WITH (common table expressions), and one statement can hold one hoisted WITH list; this request needs both. Write one of the base queries without WITH."));
             }
 
             result.Add(s);
@@ -947,7 +951,8 @@ internal sealed class SqlComposer
 
         var source = SourceOf(scope);
         var column = source.Description.FindColumn(m.ClrName)
-            ?? throw new ODataException(501, "NotImplemented", $"Property '{m.Name}' binds to no column of {source.Description.Name}.", m.Name);
+            ?? throw new ODataException(501, "NotImplemented", $"Property '{m.Name}' can't be read on this endpoint; the service's log has the details.", m.Name,
+                new InvalidOperationException($"Property '{m.Name}' binds to no column of {source.Description.Name}."));
         return (column.Name, column.StoreType);
     }
 

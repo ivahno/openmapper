@@ -479,4 +479,19 @@ public class HardeningTests(ITestOutputHelper output)
         ms.Should().Contain("q.[name] LIKE @p1 ESCAPE '!'").And.NotContain("\\");
         msParams[1].Parameter.Value.Str.Should().Be("%5!!0!%!_\\![");
     }
+
+    // ---------------- F6/F11: timeouts are a 503 ----------------
+
+    [Fact]
+    public void PostgreSQL_classifies_its_timeouts()
+    {
+        // The shapes Npgsql 10 throws, checked against PostgreSQL 18: a command timeout (also for an NpgsqlBatch),
+        // statement_timeout, lock_timeout. A cancelled token throws OperationCanceledException, no DbException.
+        var d = PostgresDialect.Instance;
+        d.IsTimeout(new NpgsqlException("Exception while reading from stream", new TimeoutException("Timeout during reading attempt"))).Should().BeTrue();
+        d.IsTimeout(new PostgresException("canceling statement due to statement timeout", "ERROR", "ERROR", "57014")).Should().BeTrue();
+        d.IsTimeout(new PostgresException("canceling statement due to lock timeout", "ERROR", "ERROR", "55P03")).Should().BeTrue();
+        d.IsTimeout(new PostgresException("division by zero", "ERROR", "ERROR", "22012")).Should().BeFalse();
+        d.IsTimeout(new NpgsqlException("Exception while reading from stream", new IOException())).Should().BeFalse();
+    }
 }

@@ -25,12 +25,14 @@ public sealed class HostingTests : IAsyncLifetime
     private Func<IReadOnlyList<ComposedStatement>, DataTable[]> _results = _ => [];
     private CannedDialect _dialect = null!;
     private ODataServiceBuilder _rooted = null!;
+    private readonly List<(LogLevel Level, string Message, Exception? Exception)> _logs = [];
 
     public async Task InitializeAsync()
     {
         var builder = WebApplication.CreateSlimBuilder();
         builder.WebHost.UseTestServer();
         builder.Logging.ClearProviders();
+        builder.Logging.AddProvider(new ListLogger(_logs));
         builder.Services.AddScoped<FakeSession>();
         _app = builder.Build();
         _dialect = new CannedDialect(PostgresDialect.Instance, s => _results(s));
@@ -47,6 +49,11 @@ public sealed class HostingTests : IAsyncLifetime
         _rooted = _app.MapODataService("/rooted");
         _rooted.ServiceRoot = new Uri("https://api.example.com/v1/odata/");
         _rooted.MapEntitySet<TOrder, FakeSession>("Orders", (q, s, _) => q.ApplyTo(new Sources(s, _dialect).Orders()));
+        _rooted.MapEntitySet<TOrder, FakeSession>("Ctes", (q, s, _) =>
+        {
+            var src = new Sources(s, _dialect);
+            return q.ApplyTo(src.Orders(withCte: true)).Expand(o => o.Lines, src.Lines(withCte: true), o => o.Id, l => l.OrderId);
+        });
         await _app.StartAsync();
         _client = _app.GetTestClient();
     }
@@ -278,6 +285,37 @@ public sealed class HostingTests : IAsyncLifetime
         status.Should().Be(HttpStatusCode.InternalServerError);
         json.GetProperty("error").GetProperty("code").GetString().Should().Be("ServerError");
         json.GetProperty("error").GetProperty("message").GetString().Should().Be("The request failed on the server.");
+    }
+
+    [Fact]
+    public async Task A_command_timeout_is_a_503_logged_as_one_warning_line()
+    {
+        // 210f450: a generic 500, logged at Error with the whole stack trace, for every request that timed out.
+        _results = s => throw new FakeTimeout();
+        var (status, _, json, _) = await GetAsync("/odata/Orders?$filter=Name ne 'x'");
+        status.Should().Be(HttpStatusCode.ServiceUnavailable);
+        json.GetProperty("error").GetProperty("code").GetString().Should().Be("QueryTimeout");
+        json.GetProperty("error").GetProperty("message").GetString().Should().Be("The query took longer than the service allows; ask for less (a narrower $filter, a smaller $top, fewer $expand).");
+        var entry = _logs.Where(l => l.Level >= LogLevel.Warning).Should().ContainSingle("one line, and nothing at Error").Subject;
+        entry.Level.Should().Be(LogLevel.Warning);
+        entry.Exception.Should().BeNull("no stack trace");
+        entry.Message.Should().Be("OData request for Orders answered 503 QueryTimeout: Execution Timeout Expired.");
+
+        var rows = Assert.ThrowsAsync<ODataException>(() => new Sources(new FakeSession(), _dialect).All(ODataQuery.Parse<TOrder>("$select=Id")).ToListAsync());
+        (await rows).Status.Should().Be(503);
+    }
+
+    [Fact]
+    public async Task A_501_tells_the_client_no_base_query_name_and_logs_the_details()
+    {
+        // 210f450 answered "Test.Data.Orders and Test.Data.Lines both start with WITH …": internal method names.
+        var (status, _, json, _) = await GetAsync("/rooted/Ctes?$expand=Lines");
+        status.Should().Be(HttpStatusCode.NotImplemented);
+        var message = json.GetProperty("error").GetProperty("message").GetString();
+        message.Should().Be("This endpoint can't compose this request; the service's log has the details.");
+        var entry = _logs.Where(l => l.Level >= LogLevel.Warning).Should().ContainSingle("one line, and nothing at Error").Subject;
+        (entry.Level, entry.Exception).Should().Be((LogLevel.Warning, (Exception?)null));
+        entry.Message.Should().StartWith("OData request for Ctes answered 501 NotImplemented: Test.Data.").And.ContainAll("Test.Data.Orders", "Test.Data.Lines", "both start with WITH");
     }
 
     [Fact]

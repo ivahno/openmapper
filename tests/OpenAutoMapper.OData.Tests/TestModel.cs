@@ -3,6 +3,7 @@ using System.Data.Common;
 using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
 using Microsoft.Data.SqlClient;
+using Microsoft.Extensions.Logging;
 using Npgsql;
 using OpenAutoMapper.OData.Json;
 using OpenAutoMapper.Sql;
@@ -355,6 +356,8 @@ internal sealed class CannedDialect(ISqlDialect inner, Func<IReadOnlyList<Compos
 
     public bool IsDataError(DbException exception) => exception is FakeDataError;
 
+    public bool IsTimeout(DbException exception) => exception is FakeTimeout;
+
     private sealed class NoOwner : IAsyncDisposable
     {
         public ValueTask DisposeAsync() => default;
@@ -376,6 +379,50 @@ public sealed class FakeDataError : DbException
 
     public FakeDataError(string message, Exception innerException)
         : base(message, innerException)
+    {
+    }
+}
+
+/// <summary>What a dialect classifies as a command timeout.</summary>
+public sealed class FakeTimeout : DbException
+{
+    public FakeTimeout()
+        : base("Execution Timeout Expired.")
+    {
+    }
+
+    public FakeTimeout(string message)
+        : base(message)
+    {
+    }
+
+    public FakeTimeout(string message, Exception innerException)
+        : base(message, innerException)
+    {
+    }
+}
+
+/// <summary>Captures log entries (Information and above) into <paramref name="entries"/>.</summary>
+internal sealed class ListLogger(List<(LogLevel Level, string Message, Exception? Exception)> entries) : ILoggerProvider, ILogger
+{
+    public List<(LogLevel Level, string Message, Exception? Exception)> Entries { get; } = entries;
+
+    public ILogger CreateLogger(string categoryName) => this;
+
+    public IDisposable? BeginScope<TState>(TState state)
+        where TState : notnull => null;
+
+    public bool IsEnabled(LogLevel logLevel) => logLevel >= LogLevel.Information;
+
+    public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+    {
+        lock (Entries)
+        {
+            Entries.Add((logLevel, formatter(state, exception), exception));
+        }
+    }
+
+    public void Dispose()
     {
     }
 }

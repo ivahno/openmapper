@@ -298,6 +298,14 @@ public sealed class PostgresDialect : ISqlDialect
     public bool IsDataError(DbException exception) =>
         exception is PostgresException { SqlState: { } state } && state.StartsWith("22", StringComparison.Ordinal);
 
+    /// <summary>
+    /// Npgsql's command timeout (an <see cref="NpgsqlException"/> over a <see cref="TimeoutException"/>, for commands and
+    /// batches), the server's statement_timeout (57014) or lock_timeout (55P03). A cancelled token throws
+    /// OperationCanceledException instead.
+    /// </summary>
+    public bool IsTimeout(DbException exception) =>
+        exception is NpgsqlException { InnerException: TimeoutException } or PostgresException { SqlState: "57014" or "55P03" };
+
     private sealed class Scope : ParameterScope
     {
         private readonly Dictionary<SqlParam, string> _placeholders = new(ReferenceEqualityComparer.Instance);

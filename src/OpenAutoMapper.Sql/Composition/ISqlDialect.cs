@@ -101,6 +101,12 @@ public interface ISqlDialect
     /// invalid function argument): a client error, reported as 400, not a server failure.
     /// </summary>
     bool IsDataError(DbException exception);
+
+    /// <summary>
+    /// Whether the command ran past a timeout: the session's command timeout, or one the database enforces (a statement
+    /// or lock timeout). Reported as 503, not as a server failure.
+    /// </summary>
+    bool IsTimeout(DbException exception);
 }
 
 /// <summary>Allocates placeholders for <see cref="SqlParam"/> instances and creates the typed provider parameters.</summary>

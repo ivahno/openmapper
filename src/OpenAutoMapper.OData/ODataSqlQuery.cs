@@ -182,6 +182,10 @@ public sealed class ODataSqlQuery<T>
         {
             throw DataError(e);
         }
+        catch (DbException e) when (!cancellationToken.IsCancellationRequested && _source.Dialect.IsTimeout(e))
+        {
+            throw Timeout(e);
+        }
         finally
         {
             if (opened)
@@ -206,6 +210,10 @@ public sealed class ODataSqlQuery<T>
 
     private static ODataException DataError(DbException e) =>
         new(400, "DataError", "The database could not evaluate the query over the data (for example a division by zero, an arithmetic overflow or an invalid function argument).", null, e);
+
+    /// <summary>A command that ran past its timeout: the service is busy with it, not broken, so a 503.</summary>
+    private static ODataException Timeout(DbException e) =>
+        new(503, "QueryTimeout", "The query took longer than the service allows; ask for less (a narrower $filter, a smaller $top, fewer $expand).", null, e);
 
     /// <summary>
     /// Runs the request in one round trip and writes the whole response into a pooled buffer, so that any error before
@@ -265,6 +273,11 @@ public sealed class ODataSqlQuery<T>
         {
             body.Dispose();
             throw DataError(e);
+        }
+        catch (DbException e) when (!cancellationToken.IsCancellationRequested && _source.Dialect.IsTimeout(e))
+        {
+            body.Dispose();
+            throw Timeout(e);
         }
         catch
         {
