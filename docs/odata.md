@@ -217,6 +217,10 @@ builder.Services.AddScoped(sp => sp.GetRequiredService<NpgsqlDataSource>().Creat
 builder.Services.AddScoped(sp => new PostgresSession(sp.GetRequiredService<NpgsqlConnection>(), commandTimeout: 30));
 
 var app = builder.Build();
+if (app.Environment.IsDevelopment())
+{
+    app.UseTenantHeader();   // development only: X-Tenant header -> tenant claim (your helper, step 5)
+}
 
 var odata = app.MapODataService<PostgresSession>("/odata");   // the service document and /odata/$metadata
 odata.MapEntitySet("Orders", (session, user) => OrderData.Orders(session, user.TenantId()));   // TenantId(): your helper, step 5
@@ -294,7 +298,8 @@ public static class Tenant
 `ODataException` is in the `OpenAutoMapper.OData` namespace; its constructor is
 `ODataException(int status, string code, string message, string? target = null, Exception? innerException = null)`.
 Thrown while a base query is built (in the lambda of an entity set, or a helper it calls), it becomes an OData error
-with that status. Call `app.UseTenantHeader()` only when JWT is off, in development.
+with that status. Call `app.UseTenantHeader()` only when JWT is off, in development: step 4 calls it behind
+`app.Environment.IsDevelopment()`.
 
 Microsoft's page on Native AOT support in ASP.NET Core lists JWT bearer as the only authentication scheme supported
 under Native AOT. Register it as usual (`AddAuthentication().AddJwtBearer(…)`, `UseAuthentication()`,

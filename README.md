@@ -328,6 +328,8 @@ See the full [Migration Guide](https://ivahno.github.io/openmapper/migration-fro
 - [AOT Guide](https://ivahno.github.io/openmapper/aot-guide.html)
 - [Diagnostics Reference](https://ivahno.github.io/openmapper/diagnostics.html)
 - [SQL Mapping](https://ivahno.github.io/openmapper/sql.html): build-time SQL without an ORM (`OpenAutoMapper.Sql`, `OpenAutoMapper.Sql.SqlServer`)
+- [PostgreSQL](https://ivahno.github.io/openmapper/postgres.html): the PostgreSQL provider and `oam sql prepare` (`OpenAutoMapper.Sql.Postgres`)
+- [OData](https://ivahno.github.io/openmapper/odata.html): OData over view models, native and AOT-friendly (`OpenAutoMapper.OData`)
 - [The oam Tool](https://ivahno.github.io/openmapper/cli.html): scaffolding and schema checks (`OpenAutoMapper.Cli`)
 
 ---
