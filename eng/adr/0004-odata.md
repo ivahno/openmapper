@@ -297,8 +297,14 @@ The Npgsql 42601 result, OMSQL022 and the numbers come from the author's logs.
     is spelled exactly as a CTE in scope (ordinal comparison; trailing spaces aside), and every other one, in FROM,
     JOIN, APPLY, a subquery or a CTE, one-part table-valued functions included, is error OMSQL026 (qualify the table,
     or spell the reference exactly); two CTEs equal ignoring case are error OMSQL028. A schema-qualified name never
-    binds to a CTE and an exact one binds to it under every collation, so every reference is renamed correctly or the
-    build fails. The cost: such bases schema-qualify their tables.
+    binds to a CTE, except one whose last part starts with '#' (below), and an exact one binds to it under every
+    collation, so every reference is renamed correctly or the build fails. The cost: such bases schema-qualify their
+    tables. *Round 5:* that exception: SQL Server ignores the server, database and schema in front of a temporary
+    object's name, so tempdb..#x, dbo.#x, .#x and ...#x bind to a CTE named #x (a sweep of every BMP first character
+    found '#' the only one, under every collation tried). Such a reference was neither renamed nor refused, and the
+    composed query read a temporary table instead of the CTE, a global ##x perhaps another session's (the sample:
+    180 lines for tenant 2's 60). In a base with a WITH, a CTE whose name starts with '#' and a table reference whose
+    last part does, qualified or not, are now error OMSQL026 (a message of their own).
   - **Composition at runtime.** OData composes `SELECT <selected> FROM (<base>) AS q WHERE … ORDER BY … <paging>`.
     Every identifier comes from generated constants, and every client value is a typed parameter numbered after the
     base's own. `$count` runs in the same batch. `$apply` becomes `GROUP BY` with server-generated aliases.

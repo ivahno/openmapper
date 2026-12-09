@@ -97,11 +97,17 @@ internal static class SqlEmitter
             }
 
             // The hoisted CTEs are renamed (CteRenames), with the references spelled exactly as they are. A table name
-            // without a schema that SQL Server might still bind to a CTE under the database's collation, two CTEs equal
-            // ignoring case, or a name the prefix would push past 128 characters fails the build instead.
+            // without a schema that SQL Server might still bind to a CTE under the database's collation, a CTE or table
+            // name that starts with '#' (SQL Server binds tempdb..#x to a CTE named #x), two CTEs equal ignoring case, or
+            // a name the prefix would push past 128 characters fails the build instead.
             foreach (var reference in baseQuery.UnqualifiedReferences.Items)
             {
                 Report(SqlDiagnostics.CteUnqualifiedReference, new[] { method.QueryName, reference });
+            }
+
+            foreach (var name in baseQuery.HashNames.Items)
+            {
+                Report(SqlDiagnostics.CteHashName, new[] { method.QueryName, name.Name, name.Text });
             }
 
             foreach (var pair in baseQuery.SameNameCtes.Items)

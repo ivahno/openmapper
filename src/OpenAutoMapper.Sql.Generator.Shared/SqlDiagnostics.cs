@@ -96,6 +96,14 @@ internal static class SqlDiagnostics
     public static readonly DiagnosticDescriptor CteUnqualifiedReference = Error("OMSQL026", "Table name without a schema in a base query with a WITH",
         "The SQL of '{0}' returns SqlSource<T> and has a WITH list, and its table reference '{1}' has no schema but is not spelled exactly as a CTE it can see; SQL Server may still bind it to a CTE under the database's collation, and the CTEs are renamed when the WITH list is moved in front of the composed statement, so qualify the table (e.g. dbo.orders), or spell the CTE reference exactly as the CTE is named");
 
+    // OMSQL026 as well (security review round 5): SQL Server ignores the server, database and schema in front of a name
+    // that starts with '#' (a temporary object), so tempdb..#x, dbo.#x and .#x all bind to a CTE named #x, and such a
+    // reference, qualified, was neither renamed nor refused. In a base with a WITH, a CTE whose name starts with '#' and a
+    // table reference whose last part does are refused. Its own message, the same ID; not in _byId, which is keyed by ID
+    // (the binder never reports it by ID).
+    public static readonly DiagnosticDescriptor CteHashName = Error("OMSQL026", "Name starting with '#' in a base query with a WITH",
+        "The SQL of '{0}' returns SqlSource<T> and has a WITH list, and its {1} '{2}' has a name that starts with '#'; SQL Server ignores the server, database and schema in front of such a name, so a reference to it, qualified or not (#x, dbo.#x, tempdb..#x), may refer to a CTE named #x, which is renamed when the WITH list is moved in front of the composed statement, and the reference would then read a temporary table instead of the CTE; don't start a CTE's name with '#', and read temporary tables only in a base query without a WITH");
+
     public static readonly DiagnosticDescriptor CteSameName = Error("OMSQL028", "CTE names equal ignoring case",
         "The SQL of '{0}' returns SqlSource<T>, and its CTEs '{1}' and '{2}' have the same name ignoring case and trailing spaces; SQL Server refuses them under a case-insensitive collation, and under a case-sensitive one a reference to one may be meant for the other, so give each CTE a name of its own");
 

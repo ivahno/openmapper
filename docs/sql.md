@@ -173,12 +173,18 @@ CTE under the database's collation, which may equate names that look different (
 `order_lɪnes` and `order_lines`, `ssz` and `szsz` in Hungarian), so the build doesn't guess. In a base query with a
 `WITH`:
 
-- give every table its schema (`dbo.orders`); a schema-qualified name never refers to a CTE;
+- give every table its schema (`dbo.orders`); a schema-qualified name never refers to a CTE, unless its last part
+  starts with `#` (below);
 - spell a CTE reference exactly as the CTE is named (only trailing spaces may differ). It is renamed with the CTE where
   SQL Server binds it: in the query, in a later CTE, or in the CTE itself;
 - any other table name without a schema is error OMSQL026, wherever it is: `FROM`, `JOIN`, `APPLY`, a subquery, a CTE,
   or a one-part table-valued function (`fn(1)`; built-in rowset functions such as `STRING_SPLIT` and `OPENJSON` take no
   schema and are fine);
+- don't start a CTE's name with `#`, and read temporary tables only in a base query without a `WITH`. SQL Server ignores
+  the server, database and schema in front of a name that starts with `#`, so `tempdb..#x`, `dbo.#x` and `.#x` refer
+  to a CTE named `#x`, and after the renaming such a reference would read a temporary table (a global `##x` may be
+  another session's). A CTE whose name starts with `#`, and a table name whose last part does (`#t`, `tempdb..#t`,
+  `dbo.##t`), are error OMSQL026;
 - two CTEs whose names differ only in case are error OMSQL028, and a CTE name over 117 characters is OMSQL027.
 
 A column read through a CTE or a derived table has no store type at build time. On PostgreSQL the columns come from

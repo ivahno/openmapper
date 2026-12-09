@@ -179,8 +179,10 @@ The rules (details in [SQL Mapping](sql.md#base-queries-for-odata-sqlsourcet)):
   and spell each CTE reference exactly as the CTE is named (only trailing spaces may differ). Any other table name
   without a schema, in a `FROM`, `JOIN`, `APPLY`, subquery or CTE, a one-part table-valued function included, is error
   OMSQL026: a reference the renaming missed would read the table without the CTE's filters, such as a tenant filter.
-  Two CTEs whose names differ only in case are OMSQL028, and a CTE name over 117 characters is OMSQL027. PostgreSQL
-  nests the `WITH` as written.
+  SQL Server ignores the schema and database in front of a name that starts with `#`, so `tempdb..#x` refers to a CTE
+  named `#x`: a CTE whose name starts with `#`, and a table name whose last part does, are OMSQL026 too. Two CTEs whose
+  names differ only in case are OMSQL028, and a CTE name over 117 characters is OMSQL027. PostgreSQL nests the `WITH`
+  as written.
 
 ### 3. Let the build check the SQL
 

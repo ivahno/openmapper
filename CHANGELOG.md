@@ -39,7 +39,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   CTE is renamed with it under every database collation: in a base query with a `WITH`, a table name without a schema
   that isn't spelled exactly as a CTE fails the build (OMSQL026), so it can't read the table without the CTE's tenant
   filter; spellings a collation equates (`æ`/`ae`, kana, small capitals, ignorable characters) no longer slip through,
-  and the result no longer depends on the build host's globalization data.
+  and the result no longer depends on the build host's globalization data. SQL Server ignores the server, database and
+  schema in front of a name that starts with `#`, so a qualified `tempdb..#x` referred to a CTE named `#x` and, not
+  renamed, read a temporary table in the composed query (a global one perhaps another session's): in such a base a
+  CTE whose name starts with `#`, and a table name whose last part does, qualified or not, are now OMSQL026 too.
 
 ### Changed
 

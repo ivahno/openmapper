@@ -35,10 +35,12 @@ internal sealed record VariableSpan(string Name, int Start, int Length);
 /// source: why it isn't a single SELECT, the clauses at its top level that sort, page or redirect rows, where its CTE
 /// list and its query are (offsets; <see cref="WithStart"/> is -1 without a WITH), its variable references, and with a
 /// WITH: the CTE names to rename (<see cref="CteName"/>), the table names without a schema that aren't spelled exactly
-/// as a CTE in scope (<see cref="UnqualifiedReferences"/>, as written, each once; OMSQL026), and the CTEs whose names are
-/// equal to an earlier one's ignoring case (<see cref="SameNameCtes"/>: the earlier name, then this one; OMSQL028).
+/// as a CTE in scope (<see cref="UnqualifiedReferences"/>, as written, each once; OMSQL026), the CTEs and the table
+/// references, qualified or not, whose names start with '#' (<see cref="HashNames"/>: "CTE" or "table reference", then
+/// the name as written, each once; OMSQL026), and the CTEs whose names are equal to an earlier one's ignoring case
+/// (<see cref="SameNameCtes"/>: the earlier name, then this one; OMSQL028).
 /// </summary>
-internal sealed record BaseQuery(string? Problem, EquatableArray<string> Clauses, int WithStart, int WithEnd, int SelectStart, int SelectEnd, EquatableArray<VariableSpan> Variables, EquatableArray<CteName> CteNames, EquatableArray<string> UnqualifiedReferences, EquatableArray<NamedText> SameNameCtes);
+internal sealed record BaseQuery(string? Problem, EquatableArray<string> Clauses, int WithStart, int WithEnd, int SelectStart, int SelectEnd, EquatableArray<VariableSpan> Variables, EquatableArray<CteName> CteNames, EquatableArray<string> UnqualifiedReferences, EquatableArray<NamedText> HashNames, EquatableArray<NamedText> SameNameCtes);
 
 /// <summary>
 /// A CTE name in a base query's text: its definition, or a table reference to it (no schema). The hoisted WITH lists of
@@ -223,7 +225,7 @@ internal static class SqlBinder
 
         // Flatten control flow (IF/ELSE, BEGIN/END, TRY/CATCH, WHILE) into units bound one by one.
         var topLevel = batches.SelectMany(b => b.Statements).ToList();
-        result.Base = ReadBase(topLevel);
+        result.Base = ReadBase(sql, topLevel);
         var units = new List<TSqlFragment>();
         foreach (var statement in topLevel)
         {
@@ -279,18 +281,18 @@ internal static class SqlBinder
     /// top level must neither sort, page nor redirect rows. A WITH is hoisted: its CTE list goes before the composed
     /// SELECT (SQL Server can't nest a CTE in a derived table). Offsets cut the SQL text where ScriptDom found each part.
     /// </summary>
-    private static BaseQuery ReadBase(List<TSqlStatement> topLevel)
+    private static BaseQuery ReadBase(string sql, List<TSqlStatement> topLevel)
     {
         var none = EquatableArray<string>.Empty;
         if (topLevel.Count != 1 || topLevel[0] is not SelectStatement select)
         {
-            return new BaseQuery(topLevel.Count == 1 ? "its statement is not a SELECT" : $"it has {topLevel.Count} statements", none, -1, -1, -1, -1, EquatableArray<VariableSpan>.Empty, EquatableArray<CteName>.Empty, EquatableArray<string>.Empty, EquatableArray<NamedText>.Empty);
+            return new BaseQuery(topLevel.Count == 1 ? "its statement is not a SELECT" : $"it has {topLevel.Count} statements", none, -1, -1, -1, -1, EquatableArray<VariableSpan>.Empty, EquatableArray<CteName>.Empty, EquatableArray<string>.Empty, EquatableArray<NamedText>.Empty, EquatableArray<NamedText>.Empty);
         }
 
         var ctes = select.WithCtesAndXmlNamespaces?.CommonTableExpressions;
         if (select.WithCtesAndXmlNamespaces?.XmlNamespaces is not null)
         {
-            return new BaseQuery("WITH XMLNAMESPACES can't be moved before the SELECT that OData composes", none, -1, -1, -1, -1, EquatableArray<VariableSpan>.Empty, EquatableArray<CteName>.Empty, EquatableArray<string>.Empty, EquatableArray<NamedText>.Empty);
+            return new BaseQuery("WITH XMLNAMESPACES can't be moved before the SELECT that OData composes", none, -1, -1, -1, -1, EquatableArray<VariableSpan>.Empty, EquatableArray<CteName>.Empty, EquatableArray<string>.Empty, EquatableArray<NamedText>.Empty, EquatableArray<NamedText>.Empty);
         }
 
         var query = select.QueryExpression;
@@ -332,6 +334,7 @@ internal static class SqlBinder
             : (-1, -1);
         var cteNames = new List<CteName>();
         var unqualified = new List<(int Start, string Name)>();
+        var hashNames = new List<(int Start, NamedText Name)>();
         var sameName = new List<NamedText>();
         if (ctes is { Count: > 0 })
         {
@@ -339,13 +342,23 @@ internal static class SqlBinder
             // review rounds 3 and 4: æ/ae, kana, small capitals, ignorable characters, Hungarian contractions). So the rule
             // depends on no collation: a table name without a schema is renamed with a CTE only when it is spelled exactly
             // as that CTE (ordinal; SQL Server ignores trailing spaces), which binds to it under every collation, and any
-            // other one fails the build (OMSQL026); a schema-qualified name never binds to a CTE. A CTE sees itself
-            // (recursion) and the CTEs before it, the query all of them (F2). Two CTEs equal ignoring case are OMSQL028:
-            // the database refuses them (Msg 239) under a case-insensitive collation, and they are a trap under the others.
+            // other one fails the build (OMSQL026). A schema-qualified name binds to a CTE only when its last part starts
+            // with '#': SQL Server ignores the server, database and schema in front of a temporary object's name, so
+            // tempdb..#x, dbo.#x and .#x bind to a CTE named #x (round 5, the only such first character in a sweep of the
+            // BMP, under every collation tried). So a CTE whose name starts with '#', and a table reference whose last part
+            // does, qualified or not, fail the build too (OMSQL026); every other qualified name never binds to a CTE. A CTE
+            // sees itself (recursion) and the CTEs before it, the query all of them (F2). Two CTEs equal ignoring case are
+            // OMSQL028: the database refuses them (Msg 239) under a case-insensitive collation, and they are a trap under
+            // the others.
             var names = ctes.Select(c => c.ExpressionName.Value.TrimEnd(' ')).ToList();
             for (var i = 0; i < ctes.Count; i++)
             {
                 cteNames.Add(Name(ctes[i].ExpressionName, i, names[i], keepAsAlias: false));
+                if (StartsWithHash(names[i]))
+                {
+                    hashNames.Add((ctes[i].ExpressionName.StartOffset, new NamedText("CTE", ctes[i].ExpressionName.Value)));
+                }
+
                 var earlier = names.FindIndex(0, i, n => string.Equals(n, names[i], StringComparison.OrdinalIgnoreCase));
                 if (earlier >= 0)
                 {
@@ -355,37 +368,45 @@ internal static class SqlBinder
 
             for (var i = 0; i <= ctes.Count; i++)
             {
-                var references = new CteReferences(names, inScope: Math.Min(i + 1, ctes.Count));
+                var references = new CteReferences(sql, names, inScope: Math.Min(i + 1, ctes.Count));
                 (i < ctes.Count ? (TSqlFragment)ctes[i].QueryExpression : query).Accept(references);
                 cteNames.AddRange(references.Found.Select(r => Name(r.Name.BaseIdentifier, r.Cte, names[r.Cte], keepAsAlias: r.Unaliased)));
                 unqualified.AddRange(references.Unqualified);
+                hashNames.AddRange(references.Hashed.Select(h => (h.Start, new NamedText("table reference", h.Text))));
             }
         }
 
         return new BaseQuery(null, EquatableArray<string>.From(clauses), withStart, withEnd, query.StartOffset, query.StartOffset + query.FragmentLength,
             EquatableArray<VariableSpan>.From(variables.Spans), EquatableArray<CteName>.From(cteNames.OrderBy(n => n.Start)),
-            EquatableArray<string>.From(unqualified.OrderBy(u => u.Start).Select(u => u.Name).Distinct(StringComparer.Ordinal)), EquatableArray<NamedText>.From(sameName));
+            EquatableArray<string>.From(unqualified.OrderBy(u => u.Start).Select(u => u.Name).Distinct(StringComparer.Ordinal)),
+            EquatableArray<NamedText>.From(hashNames.OrderBy(h => h.Start).Select(h => h.Name).Distinct()), EquatableArray<NamedText>.From(sameName));
 
         static CteName Name(Identifier identifier, int cte, string name, bool keepAsAlias) =>
             new(identifier.StartOffset, identifier.FragmentLength, cte, name,
                 identifier.QuoteType switch { QuoteType.SquareBracket => '[', QuoteType.DoubleQuote => '"', _ => '\0' }, keepAsAlias);
     }
 
+    /// <summary>A temporary object's name: SQL Server ignores the server, database and schema in front of it.</summary>
+    private static bool StartsWithHash(string name) => name.Length > 0 && name[0] == '#';
+
     /// <summary>
-    /// The table names without a schema of one query block: those spelled exactly as one of the first
-    /// <paramref name="inScope"/> CTEs, trailing spaces aside (<see cref="Found"/>), and every other one
-    /// (<see cref="Unqualified"/>), a table-valued function's and a full-text, semantic or change table's included.
+    /// The table names of one query block that start with '#', qualified or not (<see cref="Hashed"/>, as written), and of
+    /// the others without a schema: those spelled exactly as one of the first <paramref name="inScope"/> CTEs, trailing
+    /// spaces aside (<see cref="Found"/>), and every other one (<see cref="Unqualified"/>), a table-valued function's and
+    /// a full-text, semantic or change table's included.
     /// </summary>
-    private sealed class CteReferences(List<string> ctes, int inScope) : TSqlFragmentVisitor
+    private sealed class CteReferences(string sql, List<string> ctes, int inScope) : TSqlFragmentVisitor
     {
         public List<(SchemaObjectName Name, int Cte, bool Unaliased)> Found { get; } = new();
 
         public List<(int Start, string Name)> Unqualified { get; } = new();
 
+        public List<(int Start, string Text)> Hashed { get; } = new();
+
         public override void Visit(NamedTableReference node)
         {
             var name = node.SchemaObject;
-            if (IsQualified(name))
+            if (Hash(name) || IsQualified(name))
             {
                 return;
             }
@@ -414,13 +435,28 @@ internal static class SqlBinder
 
         private void Refuse(SchemaObjectName? name)
         {
-            if (name is not null && !IsQualified(name))
+            if (name is not null && !Hash(name) && !IsQualified(name))
             {
                 Unqualified.Add((name.StartOffset, name.BaseIdentifier.Value));
             }
         }
 
-        // ..Item (an empty schema) counts: SQL Server binds it to the table in the default schema, never to a CTE.
+        // A name whose last part starts with '#', qualified or not: SQL Server ignores what is in front of it, so it may
+        // bind to a CTE whatever its qualifiers (tempdb..#x, dbo.#x, .#x). Refused, and neither renamed nor OMSQL026's other
+        // message, whose advice (qualify it) would not help.
+        private bool Hash(SchemaObjectName name)
+        {
+            if (!StartsWithHash(name.BaseIdentifier.Value))
+            {
+                return false;
+            }
+
+            Hashed.Add((name.StartOffset, sql.Substring(name.StartOffset, name.FragmentLength)));
+            return true;
+        }
+
+        // ..Item (an empty schema) counts: SQL Server binds it to the table in the default schema, never to a CTE. Not so a
+        // name whose last part starts with '#' (Hash, checked first): SQL Server ignores its qualifiers.
         private static bool IsQualified(SchemaObjectName name) =>
             name.SchemaIdentifier is not null || name.DatabaseIdentifier is not null || name.ServerIdentifier is not null;
     }
