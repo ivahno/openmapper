@@ -79,7 +79,7 @@ public static class Program
         var type = T.EntityType;
         var key = string.Join(",", type.Key.Select(k => type.Members[k].Name));
         var members = string.Join(" ", type.Members.Select(m => m.Name + ":" + m.EdmType + (m.Nullable ? "?" : "")));
-        var navigations = string.Join(" ", type.Navigations.Select(n => n.Name + "->" + (n.IsCollection ? "*" : "") + n.Target.FullName));
+        var navigations = string.Join(" ", type.Navigations.Select(n => n.Name + "->" + (n.IsCollection ? "*" : "") + n.Target.FullName + " on " + n.ForeignKey));
         return $"{type.FullName} key={key} {members} {navigations} csdl={type.Csdl.Split('\n').Length} lines";
     }
 }
