@@ -39,6 +39,15 @@ dotnet add package OpenAutoMapper.Sql.Postgres        # or OpenAutoMapper.Sql.Sq
 dotnet tool install -g OpenAutoMapper.Cli             # oam: describes PostgreSQL queries, scaffolds SQL Server metadata
 ```
 
+Start from an ASP.NET Core minimal API published with Native AOT, e.g. `dotnet new webapiaot -n Shop` (it sets
+`<PublishAot>true</PublishAot>`). With SQL Server, also set `<InvariantGlobalization>false</InvariantGlobalization>`:
+SqlClient needs culture data. The connection string the walk-through reads (`GetConnectionString("shop")`) goes in
+`appsettings.json`:
+
+```json
+{ "ConnectionStrings": { "shop": "Host=localhost;Database=shop;Username=app;Password=…" } }
+```
+
 To pin the tool's version in the repository instead, install it as a local tool: `dotnet new tool-manifest` (once),
 then `dotnet tool install --local OpenAutoMapper.Cli`, and run it as `dotnet oam …` (`dotnet tool restore` on another
 machine).
@@ -169,8 +178,8 @@ The rules (details in [SQL Mapping](sql.md#base-queries-for-odata-sqlsourcet)):
   Leave a member out of OData with `[ODataIgnore]`; `[SqlIgnore]` doesn't apply here (OMSQL025). Navigations bind to
   no column.
 - An enum member reads an integer column holding the enum's numbers. The column may be narrower or wider than the
-  enum (an `int` enum in a `smallint` column): a filter sends a value at the column's width, and a value the column
-  can't hold (`40000` for a `smallint`) at a wider one, so it matches no row. This needs no extra conversions on
+  enum (an `int` enum in a `smallint` column): a filter sends a value at the column's width, and a member whose value
+  the column can't hold (`Escalated = 40000` over a `smallint`) at a wider one, so it matches no row. This needs no extra conversions on
   `NpgsqlSlimDataSourceBuilder`.
 - On SQL Server, a `WITH` list is moved in front of the composed statement, because SQL Server can't nest a CTE in a
   derived table; its CTEs get a prefix of their own (`oa1a2b3c4d_priced`), so the lists of several base queries share
@@ -259,7 +268,20 @@ Two rules make this unambiguous:
   `InvalidOperationException` naming the navigation when the application has started: the host logs it at Critical
   level as "An error occurred starting the application", and the service stops the application with exit code 1, so it
   fails fast instead of answering every request 500. Map the target type, or mark the navigation `[ODataIgnore]`.
-  (A host that never starts gets the error when ASP.NET Core builds the endpoints.)
+  (A host that never starts gets the error when ASP.NET Core builds the endpoints. With authorization configured,
+  ASP.NET Core builds them during startup, so the same message is logged as "Application startup exception" and the
+  process ends with an unhandled-exception exit code, 134 on macOS and Linux.)
+
+Run it in the Development environment, where the `X-Tenant` hook of step 5 applies, on the port the requests below
+use. Run the published binary from its publish folder, where `appsettings.json` is:
+
+```sh
+ASPNETCORE_ENVIRONMENT=Development dotnet run --urls http://localhost:5080          # from the project
+ASPNETCORE_ENVIRONMENT=Development ./Shop --urls http://localhost:5080              # the published Native AOT binary
+```
+
+A published binary runs as Production by default, on port 5000. There the hook is off, so the request below answers
+400 `MissingTenant` until authentication supplies the tenant (step 5).
 
 ```sh
 curl -G -H 'X-Tenant: 1' http://localhost:5080/odata/Orders --data-urlencode '$select=Number,Total' \
@@ -313,13 +335,39 @@ with that status. Call `app.UseTenantHeader()` only when JWT is off, in developm
 `app.Environment.IsDevelopment()`.
 
 Microsoft's page on Native AOT support in ASP.NET Core lists JWT bearer as the only authentication scheme supported
-under Native AOT. Register it as usual (`AddAuthentication().AddJwtBearer(…)`, `UseAuthentication()`,
-`UseAuthorization()`), then require it for the whole service:
+under Native AOT. Add the package `Microsoft.AspNetCore.Authentication.JwtBearer`, register the scheme **and** a
+`tenant` policy, and require it for the whole service:
 
 ```csharp
+using System.Text;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.IdentityModel.Tokens;
+
+builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
+    .AddJwtBearer(o =>
+    {
+        o.MapInboundClaims = false;   // keep the "tenant" claim name as issued
+        o.TokenValidationParameters = new TokenValidationParameters
+        {
+            ValidIssuer = builder.Configuration["Auth:Issuer"],
+            ValidAudience = builder.Configuration["Auth:Audience"],
+            // A symmetric key (at least 32 bytes) for development; with an identity provider, set o.Authority instead.
+            IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(builder.Configuration["Auth:SigningKey"]!)),
+        };
+    });
+builder.Services.AddAuthorization(o => o.AddPolicy("tenant", p => p.RequireAuthenticatedUser().RequireClaim("tenant")));
+
+var app = builder.Build();
+app.UseAuthentication();
+app.UseAuthorization();
+
 var odata = app.MapODataService<PostgresSession>("/odata");
 odata.RequireAuthorization("tenant");   // every endpoint of the service, $metadata and the service document included
 ```
+
+Without `AddAuthorization`, the application stops at startup ("Unable to find the required services … AddAuthorization");
+without the `tenant` policy, every request answers 500 ("The AuthorizationPolicy named: 'tenant' was not found"). With
+JWT on, don't call `UseTenantHeader()`: the token's `tenant` claim is the tenant.
 
 The service builder is an `IEndpointConventionBuilder`, so endpoint conventions apply to every endpoint it maps. The
 sample tests JWT under Native AOT with a symmetric signing key only; an authority or a JWKS endpoint hasn't been tested
@@ -474,8 +522,10 @@ Server) in it match themselves.
 ### Enums
 
 Enum members are written as member names (`"Paid"`), a combination of flags as `"Gift,Express"`, and a value that
-isn't a member as its number in a string. In a filter, an enum compares with any enum literal form above, and `gt`,
-`lt`, … and `$orderby` follow the numeric values.
+isn't a member as its number in a string. In a filter, an enum compares with a member name (`'Paid'`, or qualified
+`Shop.OrderStatus'Paid'`), a combination of flag names, or a member's number in a string (`'1'`); `gt`, `lt`, … and
+`$orderby` follow the numeric values. A number that is no member's value (`'9'`) and a bare number (`Status eq 2`) are a
+400: a stored value that isn't a member is written as its number but can't be filtered on by it.
 
 ## Paging and `@odata.nextLink`
 

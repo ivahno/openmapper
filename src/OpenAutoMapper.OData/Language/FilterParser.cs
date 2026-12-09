@@ -902,7 +902,7 @@ internal sealed class FilterParser
             long? value = null;
             if (lit.EnumType is not null)
             {
-                value = lit.EnumType.FullName == enumType.FullName ? v.I64 : throw _lx.Error("TypeError", $"Expected a {enumType.FullName} literal, not {lit.EnumType.FullName}");
+                value = lit.EnumType.FullName == enumType.FullName ? v.I64 : throw _lx.Error("TypeError", $"Expected a literal of enum type {enumType.FullName}, not of {lit.EnumType.FullName}");
             }
             else if (v.Kind == ValueKind.String)
             {
@@ -910,7 +910,7 @@ internal sealed class FilterParser
             }
             else
             {
-                throw _lx.Error("TypeError", $"Expected a {enumType.FullName} literal");
+                throw _lx.Error("TypeError", $"Expected a literal of enum type {enumType.FullName}");
             }
 
             return new LiteralExpr(Integral(target.Kind, value.Value) ?? SqlValue.Of(value.Value), enumType);
@@ -918,7 +918,7 @@ internal sealed class FilterParser
 
         if (lit.EnumType is not null)
         {
-            throw _lx.Error("TypeError", $"Cannot compare {target.Describe()} with a {lit.EnumType.FullName} literal");
+            throw _lx.Error("TypeError", $"Cannot compare {target.Describe()} with a literal of enum type {lit.EnumType.FullName}");
         }
 
         var result = (target.Kind, v.Kind) switch
