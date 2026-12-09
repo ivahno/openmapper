@@ -22,9 +22,10 @@ LINE_MEMBERS = ["Id", "OrderId", "Product", "Quantity", "UnitPrice", "ProductId"
 
 class Case:
     def __init__(self, name, path, params=None, status=200, check=None, stage=1, headers=None, raw_query=None,
-                 collation=False, parity=True):
+                 collation=False, parity=True, odata_error=True):
         self.name, self.path, self.params, self.status, self.check = name, path, params or {}, status, check
         self.stage, self.headers, self.raw_query, self.collation, self.parity = stage, headers or {}, raw_query, collation, parity
+        self.odata_error = odata_error   # False: a 4xx from ASP.NET Core itself (host filtering), not an OData error body
 
 
 class Ctx:
@@ -835,4 +836,10 @@ CASES += [
     # F3: every child statement returns at most MaxResponseRows + 1 rows (LIMIT, or ORDER BY … OFFSET 0 ROWS FETCH NEXT);
     # the seed is far below the budget, so the reviewer's option-less nested expansion answers in full here.
     Case("expand-nested-without-options", "/odata/Customers", {"$expand": "Orders($expand=Lines)", "$select": "Id"}, stage=S9, check=customers_all_orders_lines),
+
+    # F4: the Host header reaches no URL of a payload (they are path-absolute), and AllowedHosts turns other hosts away.
+    Case("context-and-next-link-are-path-absolute", "/odata/Orders", {"$select": "Id", "$top": "3"}, headers={"Prefer": "odata.maxpagesize=2"}, stage=S9,
+         check=lambda b, c: expect(b["@odata.context"] == "/odata/$metadata#Orders(Id)" and b["@odata.nextLink"] == "/odata/Orders?%24select=Id&%24top=1&%24skip=2", f"{b}")),
+    Case("err-forged-host", "/odata/Orders", {"$top": "1"}, headers={"Host": "attacker.example"}, status=400, stage=S9, odata_error=False),
+    Case("err-forged-host-service-document", "/odata", headers={"Host": "attacker.example:5280"}, status=400, stage=S9, odata_error=False),
 ]

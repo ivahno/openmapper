@@ -28,6 +28,7 @@ public sealed class ODataServiceBuilder : IEndpointConventionBuilder
     private readonly string _prefix;
     private readonly List<(string Name, ODataEntityType Type)> _sets = [];
     private string? _metadata;
+    private Uri? _serviceRoot;
 
     internal ODataServiceBuilder(RouteGroupBuilder group, string prefix)
     {
@@ -37,6 +38,28 @@ public sealed class ODataServiceBuilder : IEndpointConventionBuilder
 
     /// <summary>Limits of the entity sets mapped after this is set (ADR 0004 D8 defaults).</summary>
     public ODataLimits Limits { get; set; } = ODataLimits.Default;
+
+    /// <summary>
+    /// The service's public absolute URL (<c>https://api.example.com/odata</c>), for <c>@odata.context</c>,
+    /// <c>@odata.nextLink</c> and the service document. When null (the default) those URLs are path-absolute
+    /// (<c>/odata/$metadata#Orders</c>), which OData's JSON format allows (relative URLs resolve against the request
+    /// URL): the request's Host header, which the client chooses, never reaches the payload. Set it for clients that
+    /// need absolute URLs, or when a proxy serves the service under another path.
+    /// </summary>
+    public Uri? ServiceRoot
+    {
+        get => _serviceRoot;
+        set
+        {
+            if (value is not null && (!value.IsAbsoluteUri || (value.Scheme != Uri.UriSchemeHttps && value.Scheme != Uri.UriSchemeHttp)
+                || value.Query.Length > 0 || value.Fragment.Length > 0))
+            {
+                throw new ArgumentException("The service root must be an absolute http or https URL without a query or fragment.", nameof(value));
+            }
+
+            _serviceRoot = value;
+        }
+    }
 
     /// <summary>
     /// Maps <c>/{name}</c>, <c>/{name}/$count</c> and <c>/{name}({key})</c> and lists the set in the service document and
@@ -137,17 +160,20 @@ public sealed class ODataServiceBuilder : IEndpointConventionBuilder
             ctx.Response.Headers["Preference-Applied"] = "odata.maxpagesize=" + pageSize.ToString(CultureInfo.InvariantCulture);
         }
 
+        var root = Root(ctx);
         return ODataQuery<T>.Create(raw, kind, key, limits, new ODataRequestInfo
         {
-            ServiceRoot = ServiceRoot(ctx),
+            ServiceRoot = root,
             EntitySet = entitySet,
-            RequestUrl = $"{request.Scheme}://{request.Host}{request.PathBase}{request.Path}",
+            RequestUrl = _serviceRoot is null ? $"{request.PathBase}{request.Path}" : root + "/" + Uri.EscapeDataString(entitySet),
             RawQuery = raw,
             PageSize = pageSize,
         });
     }
 
-    private string ServiceRoot(HttpContext ctx) => $"{ctx.Request.Scheme}://{ctx.Request.Host}{ctx.Request.PathBase}{_prefix}";
+    /// <summary>The configured <see cref="ServiceRoot"/>, or the path-absolute one; never built from the Host header.</summary>
+    private string Root(HttpContext ctx) =>
+        _serviceRoot is { } root ? root.AbsoluteUri.TrimEnd('/') : $"{ctx.Request.PathBase}{_prefix}";
 
     private static ILogger Logger(HttpContext ctx) =>
         ctx.RequestServices.GetService<ILoggerFactory>()?.CreateLogger("OpenAutoMapper.OData") ?? Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance;
@@ -193,7 +219,7 @@ public sealed class ODataServiceBuilder : IEndpointConventionBuilder
     internal Task WriteServiceDocumentAsync(HttpContext ctx)
     {
         var buffer = new PooledBufferWriter(1024);
-        ODataMetadata.WriteServiceDocument(buffer, ServiceRoot(ctx), _sets);
+        ODataMetadata.WriteServiceDocument(buffer, Root(ctx), _sets);
         return WriteAndReturnAsync(ctx, "application/json; odata.metadata=minimal", buffer);
     }
 

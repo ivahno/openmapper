@@ -32,7 +32,15 @@ else
     app.UseTenantHeader();   // development: X-Tenant header -> tenant claim
 }
 
+// @odata.context and @odata.nextLink are path-absolute (/odata/...), never built from the Host header; OData:ServiceRoot
+// makes them absolute (behind a proxy, or for clients that want absolute URLs). AllowedHosts (appsettings.json) also
+// turns away requests for other hosts.
 var odata = app.MapODataService("/odata");
+if (builder.Configuration["OData:ServiceRoot"] is { Length: > 0 } serviceRoot)
+{
+    odata.ServiceRoot = new Uri(serviceRoot);
+}
+
 if (authEnabled)
 {
     odata.RequireAuthorization(Auth.TenantPolicy);
