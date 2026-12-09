@@ -149,7 +149,8 @@ public sealed class SourceTests(SqlServerFixture fixture)
     {
         // Security review round 3: F1, a reference SQL Server binds to [Item ] (it ignores the trailing space) read the whole
         // table once the CTE was renamed and the reference wasn't; F2, a name inside a CTE that is defined only later was
-        // renamed to it, and every request failed (Msg 208).
+        // renamed to it, and every request failed (Msg 208). Since round 4 that name must be qualified (dbo.Item, OMSQL026);
+        // the CTE defined after it is still renamed where the query references it.
         await using var connection = await fixture.OpenAsync();
         var session = new SqlServerSession(connection);
 
@@ -175,7 +176,7 @@ public sealed class SourceTests(SqlServerFixture fixture)
         inactive.Should().BeGreaterThan(0);
         active.Should().BeGreaterThan(0);
         (await CountAsync(session.InactiveItemsSpaced().Description)).Should().Be(inactive, "the query's Item is the CTE [Item ], with its filter");
-        (await CountAsync(session.ActiveItemsForward().Description)).Should().Be(active, "the Item inside 'active' is the table");
+        (await CountAsync(session.ActiveItemsForward().Description)).Should().Be(active, "dbo.Item inside 'active' is the table");
     }
 
     [SqlFact]

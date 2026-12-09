@@ -56,7 +56,8 @@ public static partial class Sources
     [Sql("WITH [Item ] AS (SELECT i.ItemId, i.Sku, i.Name, i.Price, i.IsActive FROM dbo.Item AS i WHERE i.IsActive = 0) SELECT x.ItemId, x.Sku, x.Name, x.Price, x.IsActive FROM Item AS x")]
     public static partial SqlSource<ItemView> InactiveItemsSpaced(this SqlServerSession session);
 
-    // F2: a CTE doesn't see the CTEs after it, so the Item inside 'active' is the table dbo.Item; the query's Item is the CTE.
-    [Sql("WITH active AS (SELECT i.ItemId, i.Sku, i.Name, i.Price, i.IsActive FROM Item AS i WHERE i.IsActive = 1), Item AS (SELECT a.ItemId, a.Sku, a.Name, a.Price, a.IsActive FROM active AS a) SELECT x.ItemId, x.Sku, x.Name, x.Price, x.IsActive FROM Item AS x")]
+    // F2: a CTE doesn't see the CTEs after it, so the table inside 'active' stays dbo.Item; the query's Item is the CTE.
+    // In a base with a WITH, a table needs its schema (OMSQL026: SQL Server might bind an unqualified name to a CTE).
+    [Sql("WITH active AS (SELECT i.ItemId, i.Sku, i.Name, i.Price, i.IsActive FROM dbo.Item AS i WHERE i.IsActive = 1), Item AS (SELECT a.ItemId, a.Sku, a.Name, a.Price, a.IsActive FROM active AS a) SELECT x.ItemId, x.Sku, x.Name, x.Price, x.IsActive FROM Item AS x")]
     public static partial SqlSource<ItemView> ActiveItemsForward(this SqlServerSession session);
 }

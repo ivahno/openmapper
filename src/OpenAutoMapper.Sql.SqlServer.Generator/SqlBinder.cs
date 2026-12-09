@@ -1,9 +1,7 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.IO;
 using System.Linq;
-using System.Text;
 using Microsoft.CodeAnalysis;
 using Microsoft.SqlServer.TransactSql.ScriptDom;
 
@@ -35,11 +33,12 @@ internal sealed record VariableSpan(string Name, int Start, int Length);
 /// <summary>
 /// What a SqlSource&lt;T&gt; needs of its base query (ADR 0004 D3), recorded for every SQL text and reported only for a
 /// source: why it isn't a single SELECT, the clauses at its top level that sort, page or redirect rows, where its CTE
-/// list and its query are (offsets; <see cref="WithStart"/> is -1 without a WITH), its variable references, the CTE
-/// names to rename (<see cref="CteName"/>), and the table references that match a CTE in scope only loosely
-/// (<see cref="LooseCteReferences"/>: the reference as written, and the CTE's name; OMSQL026).
+/// list and its query are (offsets; <see cref="WithStart"/> is -1 without a WITH), its variable references, and with a
+/// WITH: the CTE names to rename (<see cref="CteName"/>), the table names without a schema that aren't spelled exactly
+/// as a CTE in scope (<see cref="UnqualifiedReferences"/>, as written, each once; OMSQL026), and the CTEs whose names are
+/// equal to an earlier one's ignoring case (<see cref="SameNameCtes"/>: the earlier name, then this one; OMSQL028).
 /// </summary>
-internal sealed record BaseQuery(string? Problem, EquatableArray<string> Clauses, int WithStart, int WithEnd, int SelectStart, int SelectEnd, EquatableArray<VariableSpan> Variables, EquatableArray<CteName> CteNames, EquatableArray<NamedText> LooseCteReferences);
+internal sealed record BaseQuery(string? Problem, EquatableArray<string> Clauses, int WithStart, int WithEnd, int SelectStart, int SelectEnd, EquatableArray<VariableSpan> Variables, EquatableArray<CteName> CteNames, EquatableArray<string> UnqualifiedReferences, EquatableArray<NamedText> SameNameCtes);
 
 /// <summary>
 /// A CTE name in a base query's text: its definition, or a table reference to it (no schema). The hoisted WITH lists of
@@ -285,13 +284,13 @@ internal static class SqlBinder
         var none = EquatableArray<string>.Empty;
         if (topLevel.Count != 1 || topLevel[0] is not SelectStatement select)
         {
-            return new BaseQuery(topLevel.Count == 1 ? "its statement is not a SELECT" : $"it has {topLevel.Count} statements", none, -1, -1, -1, -1, EquatableArray<VariableSpan>.Empty, EquatableArray<CteName>.Empty, EquatableArray<NamedText>.Empty);
+            return new BaseQuery(topLevel.Count == 1 ? "its statement is not a SELECT" : $"it has {topLevel.Count} statements", none, -1, -1, -1, -1, EquatableArray<VariableSpan>.Empty, EquatableArray<CteName>.Empty, EquatableArray<string>.Empty, EquatableArray<NamedText>.Empty);
         }
 
         var ctes = select.WithCtesAndXmlNamespaces?.CommonTableExpressions;
         if (select.WithCtesAndXmlNamespaces?.XmlNamespaces is not null)
         {
-            return new BaseQuery("WITH XMLNAMESPACES can't be moved before the SELECT that OData composes", none, -1, -1, -1, -1, EquatableArray<VariableSpan>.Empty, EquatableArray<CteName>.Empty, EquatableArray<NamedText>.Empty);
+            return new BaseQuery("WITH XMLNAMESPACES can't be moved before the SELECT that OData composes", none, -1, -1, -1, -1, EquatableArray<VariableSpan>.Empty, EquatableArray<CteName>.Empty, EquatableArray<string>.Empty, EquatableArray<NamedText>.Empty);
         }
 
         var query = select.QueryExpression;
@@ -332,111 +331,98 @@ internal static class SqlBinder
             ? (ctes[0].StartOffset, ctes[ctes.Count - 1].StartOffset + ctes[ctes.Count - 1].FragmentLength)
             : (-1, -1);
         var cteNames = new List<CteName>();
-        var loose = new List<NamedText>();
+        var unqualified = new List<(int Start, string Name)>();
+        var sameName = new List<NamedText>();
         if (ctes is { Count: > 0 })
         {
+            // SQL Server compares names under the database's collation, which no build-time folding reproduces (security
+            // review rounds 3 and 4: æ/ae, kana, small capitals, ignorable characters, Hungarian contractions). So the rule
+            // depends on no collation: a table name without a schema is renamed with a CTE only when it is spelled exactly
+            // as that CTE (ordinal; SQL Server ignores trailing spaces), which binds to it under every collation, and any
+            // other one fails the build (OMSQL026); a schema-qualified name never binds to a CTE. A CTE sees itself
+            // (recursion) and the CTEs before it, the query all of them (F2). Two CTEs equal ignoring case are OMSQL028:
+            // the database refuses them (Msg 239) under a case-insensitive collation, and they are a trap under the others.
             var names = ctes.Select(c => c.ExpressionName.Value.TrimEnd(' ')).ToList();
             for (var i = 0; i < ctes.Count; i++)
             {
                 cteNames.Add(Name(ctes[i].ExpressionName, i, names[i], keepAsAlias: false));
+                var earlier = names.FindIndex(0, i, n => string.Equals(n, names[i], StringComparison.OrdinalIgnoreCase));
+                if (earlier >= 0)
+                {
+                    sameName.Add(new NamedText(ctes[earlier].ExpressionName.Value, ctes[i].ExpressionName.Value));
+                }
             }
 
-            // A table reference without a schema names a CTE when SQL Server binds it to one: a CTE sees itself (recursion)
-            // and the CTEs before it, the query all of them (F2). It is renamed when it matches exactly, ignoring case and
-            // the trailing spaces SQL Server ignores; one that matches only as a collation might (OMSQL026) is refused,
-            // since the database, not this generator, decides whether it binds (F1).
             for (var i = 0; i <= ctes.Count; i++)
             {
                 var references = new CteReferences(names, inScope: Math.Min(i + 1, ctes.Count));
                 (i < ctes.Count ? (TSqlFragment)ctes[i].QueryExpression : query).Accept(references);
                 cteNames.AddRange(references.Found.Select(r => Name(r.Name.BaseIdentifier, r.Cte, names[r.Cte], keepAsAlias: r.Unaliased)));
-                loose.AddRange(references.Loose);
+                unqualified.AddRange(references.Unqualified);
             }
         }
 
         return new BaseQuery(null, EquatableArray<string>.From(clauses), withStart, withEnd, query.StartOffset, query.StartOffset + query.FragmentLength,
-            EquatableArray<VariableSpan>.From(variables.Spans), EquatableArray<CteName>.From(cteNames.OrderBy(n => n.Start)), EquatableArray<NamedText>.From(loose));
+            EquatableArray<VariableSpan>.From(variables.Spans), EquatableArray<CteName>.From(cteNames.OrderBy(n => n.Start)),
+            EquatableArray<string>.From(unqualified.OrderBy(u => u.Start).Select(u => u.Name).Distinct(StringComparer.Ordinal)), EquatableArray<NamedText>.From(sameName));
 
         static CteName Name(Identifier identifier, int cte, string name, bool keepAsAlias) =>
             new(identifier.StartOffset, identifier.FragmentLength, cte, name,
                 identifier.QuoteType switch { QuoteType.SquareBracket => '[', QuoteType.DoubleQuote => '"', _ => '\0' }, keepAsAlias);
     }
 
-    /// <summary>The unqualified table references of one query block that name one of the first <paramref name="inScope"/> CTEs.</summary>
+    /// <summary>
+    /// The table names without a schema of one query block: those spelled exactly as one of the first
+    /// <paramref name="inScope"/> CTEs, trailing spaces aside (<see cref="Found"/>), and every other one
+    /// (<see cref="Unqualified"/>), a table-valued function's and a full-text, semantic or change table's included.
+    /// </summary>
     private sealed class CteReferences(List<string> ctes, int inScope) : TSqlFragmentVisitor
     {
         public List<(SchemaObjectName Name, int Cte, bool Unaliased)> Found { get; } = new();
 
-        public List<NamedText> Loose { get; } = new();
+        public List<(int Start, string Name)> Unqualified { get; } = new();
 
         public override void Visit(NamedTableReference node)
         {
             var name = node.SchemaObject;
-            if (name.SchemaIdentifier is not null || name.DatabaseIdentifier is not null || name.ServerIdentifier is not null)
+            if (IsQualified(name))
             {
                 return;
             }
 
-            var written = name.BaseIdentifier.Value;
-            var reference = written.TrimEnd(' ');
-            var exact = ctes.FindIndex(0, inScope, c => string.Equals(c, reference, StringComparison.OrdinalIgnoreCase));
-            if (exact >= 0)
+            var reference = name.BaseIdentifier.Value.TrimEnd(' ');
+            var cte = ctes.FindIndex(0, inScope, c => string.Equals(c, reference, StringComparison.Ordinal));
+            if (cte >= 0)
             {
-                Found.Add((name, exact, node.Alias is null));
-                return;
+                Found.Add((name, cte, node.Alias is null));
             }
-
-            var key = LooseKey(reference);
-            var similar = ctes.FindIndex(0, inScope, c => string.Equals(LooseKey(c), key, StringComparison.Ordinal));
-            if (similar >= 0)
+            else
             {
-                Loose.Add(new NamedText(written, ctes[similar]));
+                Unqualified.Add((name.StartOffset, name.BaseIdentifier.Value));
             }
         }
-    }
 
-    // Accented Latin letters and their base letters, for hosts where string.Normalize does nothing (invariant globalization).
-    private const string Accented = "ÀÁÂÃÄÅàáâãäåÇçÈÉÊËèéêëÌÍÎÏìíîïÑñÒÓÔÕÖØòóôõöøÙÚÛÜùúûüÝýÿ";
-    private const string Unaccented = "AAAAAAaaaaaaCcEEEEeeeeIIIIiiiiNnOOOOOOooooooUUUUuuuuYyy";
+        public override void Visit(SchemaObjectFunctionTableReference node) => Refuse(node.SchemaObject);
 
-    /// <summary>
-    /// A name as loosely as a SQL Server collation might compare it: compatibility forms (fullwidth letters, the Kelvin
-    /// sign) folded, accents and format characters (zero-width, soft hyphen) dropped, ß as SS, a dotted or dotless i as
-    /// I, upper case, trailing spaces trimmed. Two names
-    /// with the same key may name one object under some collation; only names that are equal ignoring case are renamed.
-    /// </summary>
-    internal static string LooseKey(string name)
-    {
-        var sb = new StringBuilder(name.Length);
-        foreach (var c in name.Normalize(NormalizationForm.FormKD))
+        public override void Visit(FullTextTableReference node) => Refuse(node.TableName);
+
+        public override void Visit(SemanticTableReference node) => Refuse(node.TableName);
+
+        public override void Visit(ChangeTableChangesTableReference node) => Refuse(node.Target);
+
+        public override void Visit(ChangeTableVersionTableReference node) => Refuse(node.Target);
+
+        private void Refuse(SchemaObjectName? name)
         {
-            switch (CharUnicodeInfo.GetUnicodeCategory(c))
+            if (name is not null && !IsQualified(name))
             {
-                case UnicodeCategory.NonSpacingMark:
-                case UnicodeCategory.SpacingCombiningMark:
-                case UnicodeCategory.EnclosingMark:
-                case UnicodeCategory.Format:   // zero-width characters, the soft hyphen: no weight in many collations
-                    continue;
+                Unqualified.Add((name.StartOffset, name.BaseIdentifier.Value));
             }
-
-            var folded = c switch
-            {
-                >= '\uFF01' and <= '\uFF5E' => (char)(c - 0xFEE0),   // fullwidth ASCII, where normalization is unavailable
-                '\u3000' => ' ',
-                '\u0131' or '\u0130' => 'I',
-                _ => c,
-            };
-            if (folded is '\u00DF' or '\u1E9E')
-            {
-                sb.Append("SS");
-                continue;
-            }
-
-            var accented = Accented.IndexOf(folded);
-            sb.Append(char.ToUpperInvariant(accented >= 0 ? Unaccented[accented] : folded));
         }
 
-        return sb.ToString().TrimEnd(' ');
+        // ..Item (an empty schema) counts: SQL Server binds it to the table in the default schema, never to a CTE.
+        private static bool IsQualified(SchemaObjectName name) =>
+            name.SchemaIdentifier is not null || name.DatabaseIdentifier is not null || name.ServerIdentifier is not null;
     }
 
     private sealed class VariableCollector : TSqlFragmentVisitor

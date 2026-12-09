@@ -288,9 +288,17 @@ The Npgsql 42601 result, OMSQL022 and the numbers come from the author's logs.
     columns, or more than one statement, and it hoists a SQL Server CTE, renaming each base's CTEs with a prefix of
     their own so that the WITH lists of several bases share a statement and no CTE hides a table another base names.
     *Security review round 3:* a reference is renamed only where SQL Server binds it to a CTE (the query, later CTEs,
-    the CTE itself) and only when it matches exactly (ignoring case and trailing spaces); one that matches only as a
-    collation might (width, accents, ß/ss, dotted or dotless i) is error OMSQL026, because a missed reference would read
-    the table without the CTE's filters; a CTE name the prefix would push past 128 characters is error OMSQL027.
+    the CTE itself), because a missed reference reads the table without the CTE's filters; a CTE name the prefix would
+    push past 128 characters is error OMSQL027. *Round 4:* SQL Server compares the names under the database's
+    collation, and two attempts to reproduce that by folding names (width, accents, ß/ss, dotted or dotless i, then
+    format characters) missed spellings it equates (æ/ae, œ/oe, kana, small capitals, characters without weight, Þ/Th,
+    Hungarian ssz/szsz in plain ASCII), and depended on the build host's globalization data. The rule is now
+    collation-independent and fails closed: in a base with a WITH, a table name without a schema is renamed only when it
+    is spelled exactly as a CTE in scope (ordinal comparison; trailing spaces aside), and every other one, in FROM,
+    JOIN, APPLY, a subquery or a CTE, one-part table-valued functions included, is error OMSQL026 (qualify the table,
+    or spell the reference exactly); two CTEs equal ignoring case are error OMSQL028. A schema-qualified name never
+    binds to a CTE and an exact one binds to it under every collation, so every reference is renamed correctly or the
+    build fails. The cost: such bases schema-qualify their tables.
   - **Composition at runtime.** OData composes `SELECT <selected> FROM (<base>) AS q WHERE … ORDER BY … <paging>`.
     Every identifier comes from generated constants, and every client value is a typed parameter numbered after the
     base's own. `$count` runs in the same batch. `$apply` becomes `GROUP BY` with server-generated aliases.

@@ -114,7 +114,7 @@ transaction and an optional timeout in seconds. You own the connection: open it,
 ## What the build checks
 
 For each `[Sql]` method the generator parses the SQL and checks it against the metadata. A mistake is a build error
-(OMSQL001–OMSQL027, all errors but the warning OMSQL021; see [Diagnostics](diagnostics.md#sql-diagnostics-omsql)),
+(OMSQL001–OMSQL028, all errors but the warning OMSQL021; see [Diagnostics](diagnostics.md#sql-diagnostics-omsql)),
 reported on the attribute:
 
 - **Tables and columns exist**, and an unqualified column isn't ambiguous across the joined tables.
@@ -168,13 +168,22 @@ error OMSQL025; use `[ODataIgnore]`. A member typed as an `[ODataEntity]`, or a 
 `CustomerDto`), is a navigation: it binds to no column, and OData fills it from the entity set mapped for its type. On
 SQL Server a `WITH` list is moved before the composed `SELECT`, because SQL Server can't nest a CTE in a derived table,
 and its CTEs get a prefix of their own (`oa1a2b3c4d_priced`; an unaliased reference keeps the old name as its alias), so
-several bases' lists share a statement and none hides a table another base names. A reference is renamed where SQL Server
-binds it to a CTE (in the query, a later CTE, or the CTE itself), so spell it as the CTE is spelled, case and trailing
-spaces aside: one that matches only as a collation might is error OMSQL026, and a CTE name over 117 characters is
-OMSQL027. A column read through a CTE or a
-derived table has no store type at build time. On PostgreSQL the columns come from `oam sql prepare`, as for any
-query; until a source is described it builds with OMSQL021, and calling it throws `InvalidOperationException` (its
-entity set answers 500).
+several bases' lists share a statement and none hides a table another base names. SQL Server matches a table name to a
+CTE under the database's collation, which may equate names that look different (`æ` and `ae`, katakana and hiragana,
+`order_lɪnes` and `order_lines`, `ssz` and `szsz` in Hungarian), so the build doesn't guess. In a base query with a
+`WITH`:
+
+- give every table its schema (`dbo.orders`); a schema-qualified name never refers to a CTE;
+- spell a CTE reference exactly as the CTE is named (only trailing spaces may differ). It is renamed with the CTE where
+  SQL Server binds it: in the query, in a later CTE, or in the CTE itself;
+- any other table name without a schema is error OMSQL026, wherever it is: `FROM`, `JOIN`, `APPLY`, a subquery, a CTE,
+  or a one-part table-valued function (`fn(1)`; built-in rowset functions such as `STRING_SPLIT` and `OPENJSON` take no
+  schema and are fine);
+- two CTEs whose names differ only in case are error OMSQL028, and a CTE name over 117 characters is OMSQL027.
+
+A column read through a CTE or a derived table has no store type at build time. On PostgreSQL the columns come from
+`oam sql prepare`, as for any query; until a source is described it builds with OMSQL021, and calling it throws
+`InvalidOperationException` (its entity set answers 500).
 
 ```csharp
 [Sql("""
@@ -183,6 +192,14 @@ entity set answers 500).
     WHERE o.TenantId = @tenantId
     """)]
 public static partial SqlSource<OrderDto> Orders(SqlServerSession session, int tenantId);
+
+// SQL Server, with a WITH: the tables carry their schema, and the CTE is referenced exactly as it is named.
+[Sql("""
+    WITH recent AS (SELECT o.Id, o.Number, o.Total, o.CustomerId FROM dbo.Orders AS o WHERE o.TenantId = @tenantId)
+    SELECT r.Id, r.Number, r.Total, c.Name AS CustomerName
+    FROM recent AS r JOIN dbo.Customers AS c ON c.Id = r.CustomerId
+    """)]
+public static partial SqlSource<OrderDto> RecentOrders(SqlServerSession session, int tenantId);
 ```
 
 Result types of the other methods are classes with settable properties or positional records (`[SqlIgnore]` on a member, or on a record's constructor parameter, leaves it out). For SQL written in code, readers check the result's column names once per result set and then read by position; a procedure's result is matched to members by name. The generated code follows your

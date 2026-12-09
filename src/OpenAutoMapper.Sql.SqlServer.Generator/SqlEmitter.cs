@@ -96,11 +96,17 @@ internal static class SqlEmitter
                 baseProblem = bind.Shape != ResultShape.Known;
             }
 
-            // The hoisted CTEs are renamed (CteRenames): a reference SQL Server may bind to a CTE that the renamer can't
-            // match exactly, or a name the prefix would push past 128 characters, fails the build instead.
-            foreach (var loose in baseQuery.LooseCteReferences.Items)
+            // The hoisted CTEs are renamed (CteRenames), with the references spelled exactly as they are. A table name
+            // without a schema that SQL Server might still bind to a CTE under the database's collation, two CTEs equal
+            // ignoring case, or a name the prefix would push past 128 characters fails the build instead.
+            foreach (var reference in baseQuery.UnqualifiedReferences.Items)
             {
-                Report(SqlDiagnostics.CteReferenceSpelling, new[] { method.QueryName, loose.Name, loose.Text });
+                Report(SqlDiagnostics.CteUnqualifiedReference, new[] { method.QueryName, reference });
+            }
+
+            foreach (var pair in baseQuery.SameNameCtes.Items)
+            {
+                Report(SqlDiagnostics.CteSameName, new[] { method.QueryName, pair.Name, pair.Text });
             }
 
             foreach (var name in baseQuery.CteNames.Items.Select(n => n.Name).Distinct(StringComparer.Ordinal).Where(n => CtePrefixLength + n.Length > MaxNameLength))
@@ -530,7 +536,7 @@ internal static class SqlEmitter
     /// The new names of a base query's CTEs: a prefix of its own (from the method's name and signature) on each, so the
     /// hoisted WITH lists of several bases compose into one statement without a clash, and no CTE shadows a table that
     /// another base names without a schema. Every occurrence of a CTE gets the same new name, from its definition without
-    /// trailing spaces (a reference may differ in case or trailing spaces only; OMSQL026 refuses looser matches). An
+    /// trailing spaces (a reference is spelled exactly as the CTE, trailing spaces aside; OMSQL026 refuses any other). An
     /// unaliased reference keeps its old name as the alias, for the column qualifiers. A name the prefix would push past
     /// 128 characters is OMSQL027, so no source is generated for it.
     /// </summary>
