@@ -12,7 +12,6 @@ dotnet add package OpenAutoMapper.OData.AspNetCore
 dotnet add package OpenAutoMapper.Sql.Postgres        # or OpenAutoMapper.Sql.SqlServer
 ```
 
-<!-- API: update after simplification -->
 ```csharp
 var odata = app.MapODataService("/odata");    // the service document and /odata/$metadata
 odata.MapEntitySet<OrderDto, PostgresSession>("Orders", (q, session, user) =>

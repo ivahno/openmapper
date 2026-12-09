@@ -47,6 +47,7 @@ The example serves orders and their lines, per tenant, from PostgreSQL. The SQL 
 shown. The complete, runnable version is the [sample](#sample).
 
 <!-- API: update after simplification -->
+
 ### 1. The view model
 
 The view model is the OData contract. Mark it `[ODataEntity]` and make it `partial`: the OData generator implements
@@ -168,6 +169,7 @@ oam sql scaffold --connection-env SHOP_SQL --metadata-only --force --output Data
 See [The oam Tool](cli.md).
 
 <!-- API: update after simplification -->
+
 ### 4. The endpoints
 
 ```csharp
@@ -219,11 +221,14 @@ curl -G -H 'X-Tenant: 1' http://localhost:5080/odata/Orders --data-urlencode '$s
 ```
 
 <!-- API: update after simplification -->
+
 ### 5. Authentication and tenant parameters
 
-Take mandatory parameters such as the tenant from the authenticated user, never from the query string. The sample's
-`TenantId()` reads a `tenant` claim and throws `ODataException(403, …)` when there is none; an `ODataException`
-thrown while handling a request becomes an OData error with its status.
+Take mandatory parameters such as the tenant from the authenticated user, never from the query string. In the
+handlers above, `user.TenantId()` is your own helper: the sample's reads a `tenant` claim and throws
+`ODataException(400, "MissingTenant", …)` when there is none. An `ODataException` thrown by a handler becomes an OData
+error with its status. With JWT off, the sample turns an `X-Tenant` header into that claim, for local development
+only; the requests above use it.
 
 Microsoft's page on Native AOT support in ASP.NET Core lists JWT bearer as the only authentication scheme supported
 under Native AOT. Register it as usual (`AddAuthentication().AddJwtBearer(…)`, `UseAuthentication()`,
@@ -239,6 +244,7 @@ sample tests JWT under Native AOT with a symmetric signing key only; an authorit
 under Native AOT here.
 
 <!-- API: update after simplification -->
+
 ### 6. Without HTTP
 
 `ODataQuery.Parse<T>` parses a query without a request, and `ToListAsync` materializes the page as view models:
@@ -450,6 +456,7 @@ Each entity set has limits. The defaults:
 Change them on the service builder. The value applies to the entity sets mapped after it is set:
 
 <!-- API: update after simplification -->
+
 ```csharp
 var odata = app.MapODataService("/odata");
 odata.Limits = new ODataLimits { PageSize = 50, MaxTop = 200, MaxExpansionDepth = 1 };

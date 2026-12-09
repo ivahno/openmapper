@@ -64,7 +64,6 @@ dotnet add package OpenAutoMapper.OData.AspNetCore
 dotnet add package OpenAutoMapper.Sql.Postgres     # or OpenAutoMapper.Sql.SqlServer
 ```
 
-<!-- API: update after simplification -->
 ```csharp
 [ODataEntity]
 public sealed partial record OrderDto
