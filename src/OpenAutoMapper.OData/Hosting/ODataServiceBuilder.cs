@@ -103,13 +103,13 @@ public sealed class ODataServiceBuilder<TSession> : IEndpointConventionBuilder
         RequestDelegate Handle(ODataRequestKind kind) => ctx => ODataErrors.RunAsync(ctx, name, async () =>
         {
             var key = kind == ODataRequestKind.Entity ? ctx.Request.RouteValues["key"] as string : null;
-            var query = Bind<T>(ctx, name, kind, key);
+            var (plan, request) = Bind<T>(ctx, name, kind, key);
             var session = ctx.RequestServices.GetRequiredService<TSession>();
             var user = ctx.User;
-            var composed = query.ApplyTo(source(session, user), target => Find(target).Source(session, user));
+            var composed = new ODataSqlQuery<T>(plan, request, source(session, user), target => Find(target).Source(session, user));
             var logger = ODataErrors.Logger(ctx);
             using var response = await composed.ExecuteAsync(logger.IsEnabled(LogLevel.Debug) ? s => ODataErrors.LogSql(logger, s) : null, ctx.RequestAborted).ConfigureAwait(false);
-            await ODataErrors.WriteAsync(ctx, response.Status, response.ContentType, response.Body, ctx.RequestAborted).ConfigureAwait(false);
+            await ODataErrors.WriteAsync(ctx, 200, response.ContentType, response.Body, ctx.RequestAborted).ConfigureAwait(false);
         });
     }
 
@@ -134,7 +134,7 @@ public sealed class ODataServiceBuilder<TSession> : IEndpointConventionBuilder
     }
 
     /// <summary>Reads and validates the request; every client mistake is an <see cref="ODataException"/> (400).</summary>
-    private ODataQuery<T> Bind<T>(HttpContext ctx, string entitySet, ODataRequestKind kind, string? key)
+    private (ODataQueryPlan Plan, ODataRequestInfo Request) Bind<T>(HttpContext ctx, string entitySet, ODataRequestKind kind, string? key)
         where T : IODataEntity<T>
     {
         var request = ctx.Request;
@@ -175,7 +175,7 @@ public sealed class ODataServiceBuilder<TSession> : IEndpointConventionBuilder
         }
 
         var root = Root(ctx);
-        return ODataQuery<T>.Create(raw, kind, key, _limits, new ODataRequestInfo
+        return (ODataSqlQuery<T>.Parse(raw, kind, key, _limits), new ODataRequestInfo
         {
             ServiceRoot = root,
             EntitySet = entitySet,

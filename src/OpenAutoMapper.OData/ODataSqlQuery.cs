@@ -13,29 +13,45 @@ using OpenAutoMapper.Sql.Composition;
 namespace OpenAutoMapper.OData;
 
 /// <summary>
-/// An OData request composed around a base query (<see cref="ODataQuery{T}.ApplyTo"/>): an OData service runs it (count,
-/// expanded children and page in one round trip).
+/// A validated OData request for the entity type <typeparamref name="T"/> (<c>$select $filter $orderby $top $skip
+/// $count $expand $apply</c> and parameter aliases, ADR 0004 D6), composed around a base query (ADR 0004 D3): an OData
+/// service runs it (count, expanded children and page in one round trip). Nothing runs until it executes.
 /// </summary>
 internal sealed class ODataSqlQuery<T>
     where T : IODataEntity<T>
 {
-    private readonly ODataQuery<T> _query;
+    private readonly ODataRequestInfo _request;
     private readonly SqlSource<T> _source;
     private readonly Func<ODataEntityType, NavigationSource> _navigations;
 
+    /// <param name="plan">The request's options, from <see cref="Parse"/>.</param>
+    /// <param name="request">What the response needs to know about the request.</param>
+    /// <param name="source">The base query.</param>
     /// <param name="navigations">The source of the entity set mapped for a navigation's target type, built for the request.</param>
-    internal ODataSqlQuery(ODataQuery<T> query, SqlSource<T> source, Func<ODataEntityType, NavigationSource> navigations)
+    internal ODataSqlQuery(ODataQueryPlan plan, ODataRequestInfo request, SqlSource<T> source, Func<ODataEntityType, NavigationSource> navigations)
     {
-        _query = query;
+        ArgumentNullException.ThrowIfNull(source);
+        Plan = plan;
+        _request = request;
         _source = source;
         _navigations = navigations;
     }
 
-    internal Language.ODataQueryPlan Plan => _query.Plan;
+    internal ODataQueryPlan Plan { get; }
+
+    /// <summary>
+    /// Parses a request's options against <typeparamref name="T"/>'s member table. Every client mistake is an
+    /// <see cref="ODataException"/>.
+    /// </summary>
+    internal static ODataQueryPlan Parse(IReadOnlyList<KeyValuePair<string, string>> raw, ODataRequestKind kind, string? key, ODataLimits limits)
+    {
+        var (options, aliases) = ODataParser.Collect(raw);
+        return ODataParser.Parse(T.EntityType, options, aliases, kind, key, limits);
+    }
 
     /// <summary>The statements of one round trip (tests and logs).</summary>
     internal ComposedBatch Compose(int take, bool fetchOneMore, CancellationToken cancellationToken = default) =>
-        new SqlComposer(_query.Plan, _source, new NavigationSources(_navigations, T.EntityType, NavigationSource.Of(_source))).Compose(take, fetchOneMore, cancellationToken);
+        new SqlComposer(Plan, _source, new NavigationSources(_navigations, T.EntityType, NavigationSource.Of(_source))).Compose(take, fetchOneMore, cancellationToken);
 
     /// <summary>
     /// Opens the session's connection unless it is open already (true when this opened it). No connection in time (the
@@ -75,8 +91,7 @@ internal sealed class ODataSqlQuery<T>
     /// </summary>
     internal async Task<ODataResponse> ExecuteAsync(Action<IReadOnlyList<ComposedStatement>>? log, CancellationToken cancellationToken)
     {
-        var plan = _query.Plan;
-        var request = _query.Request;
+        var plan = Plan;
         int take;
         bool fetchOneMore;
         if (plan.Kind == ODataRequestKind.Entity)
@@ -87,7 +102,7 @@ internal sealed class ODataSqlQuery<T>
         else
         {
             var limit = plan.Top ?? int.MaxValue;
-            take = Math.Min(limit, request.PageSize);
+            take = Math.Min(limit, _request.PageSize);
             fetchOneMore = limit > take;
         }
 
@@ -101,7 +116,7 @@ internal sealed class ODataSqlQuery<T>
             {
                 // $top=0 without $count: nothing to ask the database.
                 await WriteCollectionAsync(body, null, null, batch, [], new ResponseBudget(plan.Limits), cancellationToken).ConfigureAwait(false);
-                return new ODataResponse(200, ODataJson.ContentType, body);
+                return new ODataResponse(ODataJson.ContentType, body);
             }
 
             var connection = _source.Session.Connection;
@@ -139,7 +154,7 @@ internal sealed class ODataSqlQuery<T>
 
     private async Task<ODataResponse> ReadAsync(DbDataReader r, ComposedBatch batch, PooledBufferWriter body, CancellationToken ct)
     {
-        var plan = _query.Plan;
+        var plan = Plan;
         var first = true;
         async Task NextResultAsync()
         {
@@ -162,7 +177,7 @@ internal sealed class ODataSqlQuery<T>
         if (plan.Kind == ODataRequestKind.Count)
         {
             Encoding.UTF8.GetBytes(count!.Value.ToString(CultureInfo.InvariantCulture), body);
-            return new ODataResponse(200, "text/plain", body);
+            return new ODataResponse("text/plain", body);
         }
 
         var budget = new ResponseBudget(plan.Limits);
@@ -185,7 +200,7 @@ internal sealed class ODataSqlQuery<T>
         {
             if (!batch.HasPage || !await r.ReadAsync(ct).ConfigureAwait(false))
             {
-                throw new ODataException(404, "NotFound", $"No {_query.Request.EntitySet} entity has that key.");
+                throw new ODataException(404, "NotFound", $"No {_request.EntitySet} entity has that key.");
             }
 
             budget.Row(null);
@@ -196,16 +211,16 @@ internal sealed class ODataSqlQuery<T>
             w.WriteEndObject();
             w.Flush();
             budget.Bytes(body.WrittenCount);
-            return new ODataResponse(200, ODataJson.ContentType, body);
+            return new ODataResponse(ODataJson.ContentType, body);
         }
 
         await WriteCollectionAsync(body, batch.HasPage ? r : null, count, batch, roots, budget, ct).ConfigureAwait(false);
-        return new ODataResponse(200, ODataJson.ContentType, body);
+        return new ODataResponse(ODataJson.ContentType, body);
     }
 
     private async Task WriteCollectionAsync(PooledBufferWriter body, DbDataReader? r, long? count, ComposedBatch batch, ChildBuffer[] roots, ResponseBudget budget, CancellationToken ct)
     {
-        var plan = _query.Plan;
+        var plan = Plan;
         using var w = new Utf8JsonWriter(body);
         w.WriteStartObject();
         w.WriteString(ODataJson.Context, ContextUrl(entity: false));
@@ -248,7 +263,7 @@ internal sealed class ODataSqlQuery<T>
 
     private void WriteRow(Utf8JsonWriter w, DbDataReader r, ComposedBatch batch, ChildBuffer[] roots)
     {
-        if (_query.Plan.Apply is not null)
+        if (Plan.Apply is not null)
         {
             foreach (var (m, ordinal) in batch.Page.ApplyColumns)
             {
@@ -267,8 +282,8 @@ internal sealed class ODataSqlQuery<T>
 
     private string ContextUrl(bool entity)
     {
-        var plan = _query.Plan;
-        var sb = new StringBuilder(_query.Request.ServiceRoot).Append("/$metadata#").Append(_query.Request.EntitySet);
+        var plan = Plan;
+        var sb = new StringBuilder(_request.ServiceRoot).Append("/$metadata#").Append(_request.EntitySet);
         if (plan.SelectExplicit || plan.Apply is not null || plan.Expand.Length > 0)
         {
             sb.Append('(');
@@ -303,10 +318,10 @@ internal sealed class ODataSqlQuery<T>
     /// <summary>The same request with $skip advanced by the rows returned (and $top reduced by them, if given).</summary>
     private string NextLink(int returned)
     {
-        var plan = _query.Plan;
-        var sb = new StringBuilder(_query.Request.RequestUrl).Append('?');
+        var plan = Plan;
+        var sb = new StringBuilder(_request.RequestUrl).Append('?');
         var n = 0;
-        foreach (var (name, value) in _query.Request.RawQuery)
+        foreach (var (name, value) in _request.RawQuery)
         {
             if (!name.StartsWith('@') && ODataParser.Canonical(name) is "skip" or "top")
             {
@@ -326,14 +341,28 @@ internal sealed class ODataSqlQuery<T>
     }
 }
 
-/// <summary>A finished response: status, content type and the body in a pooled buffer (dispose to return it).</summary>
-internal sealed class ODataResponse(int status, string contentType, PooledBufferWriter body) : IDisposable
+/// <summary>A finished response (a 200): content type and the body in a pooled buffer (dispose to return it).</summary>
+internal sealed class ODataResponse(string contentType, PooledBufferWriter body) : IDisposable
 {
-    public int Status { get; } = status;
-
     public string ContentType { get; } = contentType;
 
     public ReadOnlyMemory<byte> Body => body.WrittenMemory;
 
     public void Dispose() => body.Dispose();
+}
+
+/// <summary>What the response needs to know about the request: URLs, the raw options (for nextLink), the page size.</summary>
+internal sealed class ODataRequestInfo
+{
+    /// <summary>The configured absolute service root, or /pathbase/prefix; without a trailing '/'.</summary>
+    public required string ServiceRoot { get; init; }
+
+    public required string EntitySet { get; init; }
+
+    /// <summary>The collection's URL without a query string (path-absolute unless a service root is configured).</summary>
+    public required string RequestUrl { get; init; }
+
+    public required IReadOnlyList<KeyValuePair<string, string>> RawQuery { get; init; }
+
+    public required int PageSize { get; init; }
 }
