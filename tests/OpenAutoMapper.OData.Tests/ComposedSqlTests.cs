@@ -1,4 +1,5 @@
 using FluentAssertions;
+using OpenAutoMapper.OData.Composition;
 using OpenAutoMapper.Sql;
 using OpenAutoMapper.Sql.Composition;
 using Xunit;
@@ -177,7 +178,7 @@ public class ComposedSqlTests
     public void Two_different_hoisted_WITH_lists_in_one_statement_are_refused_clearly()
     {
         var q = Composer.Query<TOrder>("$expand=Lines");
-        var query = q.ApplyTo(Sources.SqlServer.Orders(withCte: true)).Expand(o => o.Lines, Sources.SqlServer.Lines(withCte: true), o => o.Id, l => l.OrderId);
+        var query = q.ApplyTo(Sources.SqlServer.Orders(withCte: true), _ => NavigationSource.Of(Sources.SqlServer.Lines(withCte: true)));
         var e = Assert.Throws<ODataException>(() => Composer.Sql(query));
         e.Status.Should().Be(501);
 
@@ -199,24 +200,23 @@ public class ComposedSqlTests
         ps[2].Parameter.Value.Should().Be(SqlValue.Of(1));
     }
 
-    [Fact]
-    public void A_navigation_without_a_declared_source_is_a_501()
+    [Theory]
+    [InlineData("$expand=Customer")]
+    [InlineData("$filter=Lines/any(l: l/Qty gt 1)")]
+    public void Without_an_OData_service_a_navigation_is_not_supported(string query)
     {
-        var q = Composer.Query<TOrder>("$expand=Customer");
-        var e = Assert.Throws<ODataException>(() => Composer.Sql(q.ApplyTo(Sources.Postgres.Orders())));
-        (e.Status, e.Message).Should().Be((501, "Navigation 'Customer' has no child source on this endpoint."));
+        // Navigations read the entity set mapped for their target type, which only a service has.
+        var e = Assert.Throws<ODataException>(() => Composer.Sql(Composer.Query<TOrder>(query).ApplyTo(Sources.Postgres.Orders())));
+        (e.Status, e.Code).Should().Be((400, "NotSupported"));
     }
 
     [Fact]
-    public void Expand_declarations_are_checked_when_made()
+    public void Navigations_join_on_the_foreign_keys_of_the_view_models()
     {
-        var q = Composer.Query<TOrder>("").ApplyTo(Sources.Postgres.Orders());
-        Assert.Throws<InvalidOperationException>(() => q.Expand(o => o.Lines, Sources.Postgres.Lines(), o => o.Name, l => l.OrderId))
-            .Message.Should().Contain("must both be integers, strings or GUIDs");
-        Assert.Throws<InvalidOperationException>(() => q.Expand(o => o.Lines, Sources.SqlServer.Lines(), o => o.Id, l => l.OrderId))
-            .Message.Should().Contain("must use the same session");
-        Assert.Throws<InvalidOperationException>(() => q.Expand(o => o.Lines, Sources.Postgres.Lines(), o => o.Id + 1, l => l.OrderId))
-            .Message.Should().Contain("Expected a member of the lambda's parameter");
+        // TOrder.Lines: [ForeignKey(nameof(TLine.OrderId))]; TOrder.Customer: CustomerId by convention; TLine.Product: ProductId.
+        var sql = Composer.Sql(Sources.Postgres.All(Composer.Query<TOrder>("$select=Id&$expand=Lines($select=Id;$expand=Product($select=Name)),Customer($select=Name)"))).Sql;
+        sql.Should().Contain("ROW_NUMBER() OVER (PARTITION BY c1.\"order_id\"").And.Contain("WHERE c1.\"order_id\" IN (SELECT q.\"id\" FROM")
+            .And.Contain("WHERE c2.\"id\" IN (SELECT c1p.\"product_id\" FROM").And.Contain("WHERE c3.\"id\" IN (SELECT q.\"customer_id\" FROM");
     }
 
     [Fact]

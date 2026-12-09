@@ -6,17 +6,199 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using OpenAutoMapper.OData.Composition;
 using OpenAutoMapper.OData.Json;
 using OpenAutoMapper.OData.Language;
-using OpenAutoMapper.Sql.Composition;
+using OpenAutoMapper.Sql;
 
 namespace OpenAutoMapper.OData;
 
 /// <summary>
-/// An OData service under a route prefix (<c>app.MapODataService("/odata")</c>): the service document, <c>$metadata</c>
-/// and the entity sets mapped on it. Endpoint conventions (<c>RequireAuthorization</c>, …) apply to all of them.
+/// An OData service under a route prefix (<c>app.MapODataService&lt;PostgresSession&gt;("/odata")</c>): the service
+/// document, <c>$metadata</c> and the entity sets mapped on it, all read through one <typeparamref name="TSession"/> per
+/// request. Endpoint conventions (<c>RequireAuthorization</c>, …) apply to all of them.
 /// </summary>
-public sealed class ODataServiceBuilder : IEndpointConventionBuilder
+/// <remarks>
+/// Each view model type is mapped by one entity set of the service, and a navigation reads the entity set mapped for its
+/// target type. When the endpoints are built, a navigation whose target no entity set maps is an error, unless the
+/// navigation is <c>[ODataIgnore]</c>.
+/// </remarks>
+public sealed class ODataServiceBuilder<TSession> : IEndpointConventionBuilder
+    where TSession : notnull
+{
+    private readonly RouteGroupBuilder _group;
+    private readonly string _prefix;
+    private readonly ODataLimits _limits;
+    private readonly Uri? _serviceRoot;
+    private readonly List<EntitySet> _sets = [];
+    private string? _metadata;
+    private bool _checked;
+
+    internal ODataServiceBuilder(RouteGroupBuilder group, string prefix, ODataLimits limits, Uri? serviceRoot)
+    {
+        _group = group;
+        _prefix = prefix;
+        _limits = limits;
+        _serviceRoot = serviceRoot;
+        ((IEndpointConventionBuilder)_group).Finally(_ => CheckNavigations());
+    }
+
+    /// <summary>
+    /// Maps <c>/{name}</c>, <c>/{name}/$count</c> and <c>/{name}({key})</c> and lists the set in the service document
+    /// and <c>$metadata</c>. <paramref name="source"/> gives the base query for the request's session (from the request's
+    /// services) and user, e.g. <c>(session, user) => OrderData.Orders(session, user.TenantId())</c>. It is also what
+    /// <c>$expand</c> and <c>any</c>/<c>all</c> read when a navigation leads to <typeparamref name="T"/>.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The name, or the type <typeparamref name="T"/>, is mapped already.</exception>
+    public ODataServiceBuilder<TSession> MapEntitySet<T>(string name, Func<TSession, ClaimsPrincipal, SqlSource<T>> source)
+        where T : IODataEntity<T>
+    {
+        ArgumentException.ThrowIfNullOrEmpty(name);
+        ArgumentNullException.ThrowIfNull(source);
+        var type = T.EntityType;
+        if (_sets.Find(s => s.Name == name || s.Type.FullName == type.FullName) is { } mapped)
+        {
+            throw new InvalidOperationException(mapped.Name == name
+                ? $"Entity set '{name}' is mapped twice on the OData service at '{_prefix}'."
+                : $"{type.FullName} is mapped twice on the OData service at '{_prefix}', by entity sets '{mapped.Name}' and '{name}'. "
+                    + $"Navigations to {type.Name} read the one entity set mapped for it: map each view model once (for another view of the same rows, declare another view model).");
+        }
+
+        _sets.Add(new EntitySet(name, type, (session, user) => NavigationSource.Of(source(session, user))));
+        _metadata = null;
+        _group.MapGet("/" + name, Handle(ODataRequestKind.Collection));
+        _group.MapGet("/" + name + "/$count", Handle(ODataRequestKind.Count));
+        _group.MapGet("/" + name + "({key})", Handle(ODataRequestKind.Entity));
+        return this;
+
+        RequestDelegate Handle(ODataRequestKind kind) => ctx => ODataErrors.RunAsync(ctx, name, async () =>
+        {
+            var key = kind == ODataRequestKind.Entity ? ctx.Request.RouteValues["key"] as string : null;
+            var query = Bind<T>(ctx, name, kind, key);
+            var session = ctx.RequestServices.GetRequiredService<TSession>();
+            var user = ctx.User;
+            var composed = query.ApplyTo(source(session, user), target => Find(target).Source(session, user));
+            var logger = ODataErrors.Logger(ctx);
+            using var response = await composed.ExecuteAsync(logger.IsEnabled(LogLevel.Debug) ? s => ODataErrors.LogSql(logger, s) : null, ctx.RequestAborted).ConfigureAwait(false);
+            await ODataErrors.WriteAsync(ctx, response.Status, response.ContentType, response.Body, ctx.RequestAborted).ConfigureAwait(false);
+        });
+    }
+
+    private EntitySet Find(ODataEntityType type) =>
+        _sets.Find(s => s.Type.FullName == type.FullName) ?? throw new InvalidOperationException(Unmapped(type.Name));
+
+    private string Unmapped(string target) =>
+        $"No entity set of the OData service at '{_prefix}' maps {target}; map one, or mark the navigation [ODataIgnore].";
+
+    /// <summary>Every navigation of every mapped type leads to a mapped type; run once, when the endpoints are built.</summary>
+    private void CheckNavigations()
+    {
+        if (_checked)
+        {
+            return;
+        }
+
+        foreach (var set in _sets)
+        {
+            foreach (var navigation in set.Type.Navigations)
+            {
+                var target = navigation.Target;
+                if (!_sets.Exists(s => s.Type.FullName == target.FullName))
+                {
+                    throw new InvalidOperationException($"Navigation '{set.Type.Name}.{navigation.Name}' leads to {target.FullName}. " + Unmapped(target.Name));
+                }
+            }
+        }
+
+        _checked = true;
+    }
+
+    /// <summary>Reads and validates the request; every client mistake is an <see cref="ODataException"/> (400).</summary>
+    private ODataQuery<T> Bind<T>(HttpContext ctx, string entitySet, ODataRequestKind kind, string? key)
+        where T : IODataEntity<T>
+    {
+        var request = ctx.Request;
+        ODataQuery.CheckLength(request.QueryString.Value?.Length ?? 0, _limits);
+        var raw = new List<KeyValuePair<string, string>>();
+        foreach (var (name, values) in request.Query)
+        {
+            if (values.Count > 1)
+            {
+                throw new ODataException(400, "DuplicateQueryOption", $"Query option '{name.Replace("\0", "", StringComparison.Ordinal)}' appears more than once.", name.Replace("\0", "", StringComparison.Ordinal));
+            }
+
+            raw.Add(new(name, values.ToString()));
+        }
+
+        var pageSize = _limits.PageSize;
+        foreach (var prefer in request.Headers["Prefer"])
+        {
+            foreach (var part in (prefer ?? "").Split(','))
+            {
+                var p = part.Trim();
+                if (p.Length > 18 && System.Text.Ascii.EqualsIgnoreCase(p.AsSpan(0, 18), "odata.maxpagesize=")
+                    && int.TryParse(p.AsSpan(18), NumberStyles.None, CultureInfo.InvariantCulture, out var n) && n > 0)
+                {
+                    pageSize = Math.Min(n, _limits.PageSize);
+                }
+            }
+        }
+
+        if (pageSize != _limits.PageSize)
+        {
+            ctx.Response.Headers["Preference-Applied"] = "odata.maxpagesize=" + pageSize.ToString(CultureInfo.InvariantCulture);
+        }
+
+        var root = Root(ctx);
+        return ODataQuery<T>.Create(raw, kind, key, _limits, new ODataRequestInfo
+        {
+            ServiceRoot = root,
+            EntitySet = entitySet,
+            RequestUrl = _serviceRoot is null ? $"{request.PathBase}{request.Path}" : root + "/" + Uri.EscapeDataString(entitySet),
+            RawQuery = raw,
+            PageSize = pageSize,
+        });
+    }
+
+    /// <summary>The configured service root, or the path-absolute one; never built from the Host header.</summary>
+    private string Root(HttpContext ctx) =>
+        _serviceRoot is { } root ? root.AbsoluteUri.TrimEnd('/') : $"{ctx.Request.PathBase}{_prefix}";
+
+    internal Task WriteServiceDocumentAsync(HttpContext ctx)
+    {
+        var buffer = new PooledBufferWriter(1024);
+        ODataMetadata.WriteServiceDocument(buffer, Root(ctx), Sets());
+        return WriteAndReturnAsync(ctx, "application/json; odata.metadata=minimal", buffer);
+    }
+
+    internal Task WriteMetadataAsync(HttpContext ctx)
+    {
+        var xml = _metadata ??= ODataMetadata.ComposeCsdl(Sets());
+        var buffer = new PooledBufferWriter(Encoding.UTF8.GetMaxByteCount(xml.Length));
+        Encoding.UTF8.GetBytes(xml, buffer);
+        return WriteAndReturnAsync(ctx, "application/xml", buffer);
+    }
+
+    private List<(string Name, ODataEntityType Type)> Sets() => _sets.ConvertAll(s => (s.Name, s.Type));
+
+    private static async Task WriteAndReturnAsync(HttpContext ctx, string contentType, PooledBufferWriter buffer)
+    {
+        using (buffer)
+        {
+            await ODataErrors.WriteAsync(ctx, 200, contentType, buffer.WrittenMemory, ctx.RequestAborted).ConfigureAwait(false);
+        }
+    }
+
+    void IEndpointConventionBuilder.Add(Action<EndpointBuilder> convention) => ((IEndpointConventionBuilder)_group).Add(convention);
+
+    void IEndpointConventionBuilder.Finally(Action<EndpointBuilder> finallyConvention) => ((IEndpointConventionBuilder)_group).Finally(finallyConvention);
+
+    /// <summary>An entity set: its name, its type, and its base query for a request's session and user.</summary>
+    private sealed record EntitySet(string Name, ODataEntityType Type, Func<TSession, ClaimsPrincipal, NavigationSource> Source);
+}
+
+/// <summary>The error handling and response writing every OData endpoint shares, also offered to endpoints of your own.</summary>
+internal static class ODataErrors
 {
     private static readonly Action<ILogger, string, Exception?> _logFailure =
         LoggerMessage.Define<string>(LogLevel.Error, new EventId(1, "ODataFailure"), "OData request for {EntitySet} failed.");
@@ -29,166 +211,41 @@ public sealed class ODataServiceBuilder : IEndpointConventionBuilder
     private static readonly Action<ILogger, string, int, string, string, Exception?> _logUnserved =
         LoggerMessage.Define<string, int, string, string>(LogLevel.Warning, new EventId(3, "ODataUnserved"), "OData request for {EntitySet} answered {Status} {Code}: {Detail}");
 
-    private readonly RouteGroupBuilder _group;
-    private readonly string _prefix;
-    private readonly List<(string Name, ODataEntityType Type)> _sets = [];
-    private string? _metadata;
-    private Uri? _serviceRoot;
-
-    internal ODataServiceBuilder(RouteGroupBuilder group, string prefix)
-    {
-        _group = group;
-        _prefix = prefix;
-    }
-
-    /// <summary>Limits of the entity sets mapped after this is set (ADR 0004 D8 defaults).</summary>
-    public ODataLimits Limits { get; set; } = ODataLimits.Default;
-
     /// <summary>
-    /// The service's public absolute URL (<c>https://api.example.com/odata</c>), for <c>@odata.context</c>,
-    /// <c>@odata.nextLink</c> and the service document. When null (the default) those URLs are path-absolute
-    /// (<c>/odata/$metadata#Orders</c>), which OData's JSON format allows (relative URLs resolve against the request
-    /// URL): the request's Host header, which the client chooses, never reaches the payload. Set it for clients that
-    /// need absolute URLs, or when a proxy serves the service under another path.
+    /// Runs <paramref name="work"/>: an <see cref="ODataException"/> becomes its OData error (a 5xx logged with what the
+    /// client isn't told), nothing is written when the client has gone, and any other failure is logged and answered 500.
     /// </summary>
-    public Uri? ServiceRoot
+    public static async Task RunAsync(HttpContext ctx, string endpoint, Func<Task> work)
     {
-        get => _serviceRoot;
-        set
+        try
         {
-            if (value is not null && (!value.IsAbsoluteUri || (value.Scheme != Uri.UriSchemeHttps && value.Scheme != Uri.UriSchemeHttp)
-                || value.Query.Length > 0 || value.Fragment.Length > 0))
+            await work().ConfigureAwait(false);
+        }
+        catch (ODataException e)
+        {
+            if (e.Status >= 500)
             {
-                throw new ArgumentException("The service root must be an absolute http or https URL without a query or fragment.", nameof(value));
+                _logUnserved(Logger(ctx), endpoint, e.Status, e.Code, (e.InnerException?.Message ?? e.Message).ReplaceLineEndings(" "), null);
             }
 
-            _serviceRoot = value;
+            await WriteErrorAsync(ctx, e.Status, e.Code, e.Message, e.Target).ConfigureAwait(false);
+        }
+        catch (Exception) when (ctx.RequestAborted.IsCancellationRequested)
+        {
+            // The client went away; there is nobody to answer.
+        }
+        catch (Exception e) when (!ctx.Response.HasStarted)
+        {
+            // Anything else is the server's failure: logged, and answered with an OData error rather than a dropped connection.
+            _logFailure(Logger(ctx), endpoint, e);
+            await WriteErrorAsync(ctx, StatusCodes.Status500InternalServerError, "ServerError", "The request failed on the server.", null).ConfigureAwait(false);
         }
     }
 
-    /// <summary>
-    /// Maps <c>/{name}</c>, <c>/{name}/$count</c> and <c>/{name}({key})</c> and lists the set in the service document and
-    /// <c>$metadata</c>. The handler composes the validated request around a base query, e.g.
-    /// <c>(q, session, user) => q.ApplyTo(OrderData.Orders(session, user.TenantId()))</c>; the session is resolved from
-    /// the request's services.
-    /// </summary>
-    public ODataServiceBuilder MapEntitySet<T, TSession>(string name, Func<ODataQuery<T>, TSession, ClaimsPrincipal, ODataSqlQuery<T>> handler)
-        where T : IODataEntity<T>
-        where TSession : notnull
-    {
-        ArgumentException.ThrowIfNullOrEmpty(name);
-        ArgumentNullException.ThrowIfNull(handler);
-        if (_sets.Exists(s => s.Name == name))
-        {
-            throw new InvalidOperationException($"Entity set '{name}' is mapped twice.");
-        }
-
-        _sets.Add((name, T.EntityType));
-        _metadata = null;
-        var limits = Limits;
-        _group.MapGet("/" + name, Handle(ODataRequestKind.Collection));
-        _group.MapGet("/" + name + "/$count", Handle(ODataRequestKind.Count));
-        _group.MapGet("/" + name + "({key})", Handle(ODataRequestKind.Entity));
-        return this;
-
-        RequestDelegate Handle(ODataRequestKind kind) => async ctx =>
-        {
-            var ct = ctx.RequestAborted;
-            ODataResponse? response = null;
-            try
-            {
-                var key = kind == ODataRequestKind.Entity ? ctx.Request.RouteValues["key"] as string : null;
-                var query = Bind<T>(ctx, name, kind, key, limits);
-                var composed = handler(query, ctx.RequestServices.GetRequiredService<TSession>(), ctx.User);
-                var logger = Logger(ctx);
-                response = await composed.ExecuteAsync(logger.IsEnabled(LogLevel.Debug) ? s => LogSql(logger, s) : null, ct).ConfigureAwait(false);
-                await WriteAsync(ctx, response.Status, response.ContentType, response.Body, ct).ConfigureAwait(false);
-            }
-            catch (ODataException e)
-            {
-                if (e.Status >= 500)
-                {
-                    _logUnserved(Logger(ctx), name, e.Status, e.Code, (e.InnerException?.Message ?? e.Message).ReplaceLineEndings(" "), null);
-                }
-
-                await WriteErrorAsync(ctx, e.Status, e.Code, e.Message, e.Target).ConfigureAwait(false);
-            }
-            catch (Exception) when (ct.IsCancellationRequested)
-            {
-                // The client went away; there is nobody to answer.
-            }
-            catch (Exception e) when (!ctx.Response.HasStarted)
-            {
-                // Anything else is the server's failure: logged, and answered with an OData error rather than a dropped connection.
-                _logFailure(Logger(ctx), name, e);
-                await WriteErrorAsync(ctx, StatusCodes.Status500InternalServerError, "ServerError", "The request failed on the server.", null).ConfigureAwait(false);
-            }
-            finally
-            {
-                response?.Dispose();
-            }
-        };
-    }
-
-    /// <summary>Reads and validates the request; every client mistake is an <see cref="ODataException"/> (400).</summary>
-    private ODataQuery<T> Bind<T>(HttpContext ctx, string entitySet, ODataRequestKind kind, string? key, ODataLimits limits)
-        where T : IODataEntity<T>
-    {
-        var request = ctx.Request;
-        if (request.QueryString.Value is { Length: > 0 } qs && qs.Length > limits.MaxQueryLength)
-        {
-            throw new ODataException(400, "LimitExceeded", $"The query string is longer than {limits.MaxQueryLength.ToString(CultureInfo.InvariantCulture)} characters.");
-        }
-
-        var raw = new List<KeyValuePair<string, string>>();
-        foreach (var (name, values) in request.Query)
-        {
-            if (values.Count > 1)
-            {
-                throw new ODataException(400, "DuplicateQueryOption", $"Query option '{name.Replace("\0", "", StringComparison.Ordinal)}' appears more than once.", name.Replace("\0", "", StringComparison.Ordinal));
-            }
-
-            raw.Add(new(name, values.ToString()));
-        }
-
-        var pageSize = limits.PageSize;
-        foreach (var prefer in request.Headers["Prefer"])
-        {
-            foreach (var part in (prefer ?? "").Split(','))
-            {
-                var p = part.Trim();
-                if (p.Length > 18 && System.Text.Ascii.EqualsIgnoreCase(p.AsSpan(0, 18), "odata.maxpagesize=")
-                    && int.TryParse(p.AsSpan(18), NumberStyles.None, CultureInfo.InvariantCulture, out var n) && n > 0)
-                {
-                    pageSize = Math.Min(n, limits.PageSize);
-                }
-            }
-        }
-
-        if (pageSize != limits.PageSize)
-        {
-            ctx.Response.Headers["Preference-Applied"] = "odata.maxpagesize=" + pageSize.ToString(CultureInfo.InvariantCulture);
-        }
-
-        var root = Root(ctx);
-        return ODataQuery<T>.Create(raw, kind, key, limits, new ODataRequestInfo
-        {
-            ServiceRoot = root,
-            EntitySet = entitySet,
-            RequestUrl = _serviceRoot is null ? $"{request.PathBase}{request.Path}" : root + "/" + Uri.EscapeDataString(entitySet),
-            RawQuery = raw,
-            PageSize = pageSize,
-        });
-    }
-
-    /// <summary>The configured <see cref="ServiceRoot"/>, or the path-absolute one; never built from the Host header.</summary>
-    private string Root(HttpContext ctx) =>
-        _serviceRoot is { } root ? root.AbsoluteUri.TrimEnd('/') : $"{ctx.Request.PathBase}{_prefix}";
-
-    private static ILogger Logger(HttpContext ctx) =>
+    public static ILogger Logger(HttpContext ctx) =>
         ctx.RequestServices.GetService<ILoggerFactory>()?.CreateLogger("OpenAutoMapper.OData") ?? Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance;
 
-    private static void LogSql(ILogger logger, IReadOnlyList<ComposedStatement> statements)
+    public static void LogSql(ILogger logger, IReadOnlyList<Sql.Composition.ComposedStatement> statements)
     {
         foreach (var s in statements)
         {
@@ -204,7 +261,7 @@ public sealed class ODataServiceBuilder : IEndpointConventionBuilder
         }
     }
 
-    private static async Task WriteAsync(HttpContext ctx, int status, string contentType, ReadOnlyMemory<byte> body, CancellationToken ct)
+    public static async Task WriteAsync(HttpContext ctx, int status, string contentType, ReadOnlyMemory<byte> body, CancellationToken ct)
     {
         var response = ctx.Response;
         response.StatusCode = status;
@@ -225,31 +282,4 @@ public sealed class ODataServiceBuilder : IEndpointConventionBuilder
         ODataJson.WriteError(buffer, code, message, target);
         await WriteAsync(ctx, status, ODataJson.ErrorContentType, buffer.WrittenMemory, ctx.RequestAborted).ConfigureAwait(false);
     }
-
-    internal Task WriteServiceDocumentAsync(HttpContext ctx)
-    {
-        var buffer = new PooledBufferWriter(1024);
-        ODataMetadata.WriteServiceDocument(buffer, Root(ctx), _sets);
-        return WriteAndReturnAsync(ctx, "application/json; odata.metadata=minimal", buffer);
-    }
-
-    internal Task WriteMetadataAsync(HttpContext ctx)
-    {
-        var xml = _metadata ??= ODataMetadata.ComposeCsdl(_sets);
-        var buffer = new PooledBufferWriter(Encoding.UTF8.GetMaxByteCount(xml.Length));
-        Encoding.UTF8.GetBytes(xml, buffer);
-        return WriteAndReturnAsync(ctx, "application/xml", buffer);
-    }
-
-    private static async Task WriteAndReturnAsync(HttpContext ctx, string contentType, PooledBufferWriter buffer)
-    {
-        using (buffer)
-        {
-            await WriteAsync(ctx, 200, contentType, buffer.WrittenMemory, ctx.RequestAborted).ConfigureAwait(false);
-        }
-    }
-
-    void IEndpointConventionBuilder.Add(Action<EndpointBuilder> convention) => ((IEndpointConventionBuilder)_group).Add(convention);
-
-    void IEndpointConventionBuilder.Finally(Action<EndpointBuilder> finallyConvention) => ((IEndpointConventionBuilder)_group).Finally(finallyConvention);
 }

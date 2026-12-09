@@ -1,10 +1,14 @@
 using System.Data;
+using System.Globalization;
 using System.Net;
+using System.Security.Claims;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using FluentAssertions;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -24,7 +28,6 @@ public sealed class HostingTests : IAsyncLifetime
     private HttpClient _client = null!;
     private Func<IReadOnlyList<ComposedStatement>, DataTable[]> _results = _ => [];
     private CannedDialect _dialect = null!;
-    private ODataServiceBuilder _rooted = null!;
     private readonly List<(LogLevel Level, string Message, Exception? Exception)> _logs = [];
 
     public async Task InitializeAsync()
@@ -35,24 +38,20 @@ public sealed class HostingTests : IAsyncLifetime
         builder.Logging.AddProvider(new ListLogger(_logs));
         builder.Services.AddScoped<FakeSession>();
         _app = builder.Build();
+        _app.Use(WithTenantHeader);
         _dialect = new CannedDialect(PostgresDialect.Instance, s => _results(s));
-        var odata = _app.MapODataService("/odata/");
-        odata.MapEntitySet<TOrder, FakeSession>("Orders", (q, s, _) =>
+        MapAll(_app.MapODataService<FakeSession>("/odata/"));
+        MapAll(_app.MapODataService<FakeSession>("/rooted", serviceRoot: new Uri("https://api.example.com/v1/odata/")));
+        MapAll(_app.MapODataService<FakeSession>("/ctes"), withCte: true);
+        _app.MapODataService<FakeSession>("/tenantless").MapEntitySet("Tenantless", (s, user) =>
+            user.FindFirst("tenant") is null ? throw new ODataException(400, "MissingTenant", "No tenant.") : SourcesFor(s, user).Products());
+
+        // An endpoint of one's own, without the OData envelope.
+        _app.MapGetWithODataErrors("/rows", async ctx =>
         {
-            var src = new Sources(s, _dialect);
-            return src.All(q, src.Orders());
-        });
-        odata.MapEntitySet<TOrder, FakeSession>("Bare", (q, s, _) => q.ApplyTo(new Sources(s, _dialect).Orders()));
-        odata.MapEntitySet<TProduct, FakeSession>("Products", (q, s, _) => q.ApplyTo(new Sources(s, _dialect).Products()));
-        odata.MapEntitySet<TCustomer, FakeSession>("Tenantless", (q, s, user) =>
-            throw new ODataException(400, "MissingTenant", "No tenant."));
-        _rooted = _app.MapODataService("/rooted");
-        _rooted.ServiceRoot = new Uri("https://api.example.com/v1/odata/");
-        _rooted.MapEntitySet<TOrder, FakeSession>("Orders", (q, s, _) => q.ApplyTo(new Sources(s, _dialect).Orders()));
-        _rooted.MapEntitySet<TOrder, FakeSession>("Ctes", (q, s, _) =>
-        {
-            var src = new Sources(s, _dialect);
-            return q.ApplyTo(src.Orders(withCte: true)).Expand(o => o.Lines, src.Lines(withCte: true), o => o.Id, l => l.OrderId);
+            var query = ODataQuery.Parse<TOrder>(ctx.Request.QueryString.Value);
+            var rows = await query.ApplyTo(SourcesFor(ctx.RequestServices.GetRequiredService<FakeSession>(), ctx.User).Orders()).ToListAsync(ctx.RequestAborted);
+            await ctx.Response.WriteAsync(string.Join(",", rows.Select(r => r.Id)), ctx.RequestAborted);
         });
         await _app.StartAsync();
         _client = _app.GetTestClient();
@@ -64,15 +63,41 @@ public sealed class HostingTests : IAsyncLifetime
         await _app.DisposeAsync();
     }
 
+    /// <summary>Every view model of the tests, each the source of its navigations, with the tenant of the request's user.</summary>
+    private void MapAll(ODataServiceBuilder<FakeSession> odata, bool withCte = false) => odata
+        .MapEntitySet("Orders", (s, user) => SourcesFor(s, user).Orders(withCte: withCte))
+        .MapEntitySet("Lines", (s, user) => SourcesFor(s, user).Lines(withCte: withCte))
+        .MapEntitySet("Products", (s, user) => SourcesFor(s, user).Products())
+        .MapEntitySet("Customers", (s, user) => SourcesFor(s, user).Customers());
+
+    private Sources SourcesFor(FakeSession session, ClaimsPrincipal user) =>
+        new(session, _dialect, int.Parse(user.FindFirst("tenant")?.Value ?? "1", CultureInfo.InvariantCulture));
+
+    /// <summary>As the sample in development: an X-Tenant header becomes the user's tenant claim.</summary>
+    private static Task WithTenantHeader(HttpContext ctx, RequestDelegate next)
+    {
+        if (ctx.Request.Headers["X-Tenant"] is [{ } tenant])
+        {
+            ctx.User = new ClaimsPrincipal(new ClaimsIdentity([new Claim("tenant", tenant)], "X-Tenant"));
+        }
+
+        return next(ctx);
+    }
+
     private static DataTable Page(params (int Id, string Name)[] rows) =>
         Table.Of(["id", "name"], [typeof(int), typeof(string)], rows.Select(r => new object?[] { r.Id, r.Name }).ToArray());
 
-    private async Task<(HttpStatusCode Status, string ContentType, JsonElement Json, HttpResponseMessage Response)> GetAsync(string url, string? prefer = null)
+    private async Task<(HttpStatusCode Status, string ContentType, JsonElement Json, HttpResponseMessage Response)> GetAsync(string url, string? prefer = null, string? tenant = null)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
         if (prefer is not null)
         {
             request.Headers.Add("Prefer", prefer);
+        }
+
+        if (tenant is not null)
+        {
+            request.Headers.Add("X-Tenant", tenant);
         }
 
         var response = await _client.SendAsync(request);
@@ -90,7 +115,7 @@ public sealed class HostingTests : IAsyncLifetime
         type.Should().StartWith("application/json");
         response.Headers.GetValues("OData-Version").Should().Equal("4.0");
         json.GetProperty("@odata.context").GetString().Should().Be("/odata/$metadata");
-        json.GetProperty("value").EnumerateArray().Select(v => v.GetProperty("name").GetString()).Should().Equal("Orders", "Bare", "Products", "Tenantless");
+        json.GetProperty("value").EnumerateArray().Select(v => v.GetProperty("name").GetString()).Should().Equal("Orders", "Lines", "Products", "Customers");
     }
 
     [Fact]
@@ -105,8 +130,8 @@ public sealed class HostingTests : IAsyncLifetime
         schema.Elements(edm + "EnumType").Select(e => e.Attribute("Name")!.Value).Should().Equal("TStatus", "TTags");
         schema.Elements(edm + "EntityType").Select(e => e.Attribute("Name")!.Value).Should().Equal("TOrder", "TLine", "TProduct", "TCustomer");
         var sets = schema.Element(edm + "EntityContainer")!.Elements(edm + "EntitySet").ToList();
-        sets.Select(s => s.Attribute("Name")!.Value).Should().Equal("Orders", "Bare", "Products", "Tenantless");
-        sets[0].Elements(edm + "NavigationPropertyBinding").Select(b => (b.Attribute("Path")!.Value, b.Attribute("Target")!.Value)).Should().Equal(("Customer", "Tenantless"));
+        sets.Select(s => s.Attribute("Name")!.Value).Should().Equal("Orders", "Lines", "Products", "Customers");
+        sets[0].Elements(edm + "NavigationPropertyBinding").Select(b => (b.Attribute("Path")!.Value, b.Attribute("Target")!.Value)).Should().Equal(("Lines", "Lines"), ("Customer", "Customers"));
     }
 
     [Fact]
@@ -159,10 +184,9 @@ public sealed class HostingTests : IAsyncLifetime
         (_, _, json, _) = await GetAsync("http://attacker.example/rooted");
         json.GetProperty("@odata.context").GetString().Should().Be("https://api.example.com/v1/odata/$metadata");
 
-        Assert.Throws<ArgumentException>(() => _rooted.ServiceRoot = new Uri("/odata", UriKind.Relative));
-        Assert.Throws<ArgumentException>(() => _rooted.ServiceRoot = new Uri("ftp://example.com/odata"));
-        Assert.Throws<ArgumentException>(() => _rooted.ServiceRoot = new Uri("https://example.com/odata?x=1"));
-        _rooted.ServiceRoot.Should().Be(new Uri("https://api.example.com/v1/odata/"));
+        Assert.Throws<ArgumentException>(() => _app.MapODataService<FakeSession>("/x", serviceRoot: new Uri("/odata", UriKind.Relative)));
+        Assert.Throws<ArgumentException>(() => _app.MapODataService<FakeSession>("/x", serviceRoot: new Uri("ftp://example.com/odata")));
+        Assert.Throws<ArgumentException>(() => _app.MapODataService<FakeSession>("/x", serviceRoot: new Uri("https://example.com/odata?x=1")));
     }
 
     [Fact]
@@ -174,7 +198,7 @@ public sealed class HostingTests : IAsyncLifetime
         builder.Logging.ClearProviders();
         builder.Configuration["AllowedHosts"] = "localhost;127.0.0.1";
         await using var app = builder.Build();
-        app.MapODataService("/odata");
+        app.MapODataService<FakeSession>("/odata");
         await app.StartAsync();
         using var client = app.GetTestClient();
         (await client.GetAsync("http://localhost/odata")).StatusCode.Should().Be(HttpStatusCode.OK);
@@ -242,8 +266,7 @@ public sealed class HostingTests : IAsyncLifetime
     [InlineData("/odata/Orders?$filter=Name%20eq%20'a%00b'", 400, "InvalidLiteral", "$filter")]
     [InlineData("/odata/Orders?$search=x", 400, "NotSupported", "$search")]
     [InlineData("/odata/Orders(abc)", 400, "InvalidKey", "key")]
-    [InlineData("/odata/Bare?$expand=Lines", 501, "NotImplemented", "Lines")]
-    [InlineData("/odata/Tenantless", 400, "MissingTenant", null)]
+    [InlineData("/tenantless/Tenantless", 400, "MissingTenant", null)]
     public async Task Client_mistakes_are_OData_errors_with_their_status(string url, int status, string code, string? target)
     {
         var (actual, type, json, _) = await GetAsync(url);
@@ -301,7 +324,7 @@ public sealed class HostingTests : IAsyncLifetime
         entry.Exception.Should().BeNull("no stack trace");
         entry.Message.Should().Be("OData request for Orders answered 503 QueryTimeout: Execution Timeout Expired.");
 
-        var rows = Assert.ThrowsAsync<ODataException>(() => new Sources(new FakeSession(), _dialect).All(ODataQuery.Parse<TOrder>("$select=Id")).ToListAsync());
+        var rows = Assert.ThrowsAsync<ODataException>(() => ODataQuery.Parse<TOrder>("$select=Id").ApplyTo(new Sources(new FakeSession(), _dialect).Orders()).ToListAsync());
         (await rows).Status.Should().Be(503);
     }
 
@@ -309,13 +332,13 @@ public sealed class HostingTests : IAsyncLifetime
     public async Task A_501_tells_the_client_no_base_query_name_and_logs_the_details()
     {
         // 210f450 answered "Test.Data.Orders and Test.Data.Lines both start with WITH …": internal method names.
-        var (status, _, json, _) = await GetAsync("/rooted/Ctes?$expand=Lines");
+        var (status, _, json, _) = await GetAsync("/ctes/Orders?$expand=Lines");
         status.Should().Be(HttpStatusCode.NotImplemented);
         var message = json.GetProperty("error").GetProperty("message").GetString();
         message.Should().Be("This endpoint can't compose this request; the service's log has the details.");
         var entry = _logs.Where(l => l.Level >= LogLevel.Warning).Should().ContainSingle("one line, and nothing at Error").Subject;
         (entry.Level, entry.Exception).Should().Be((LogLevel.Warning, (Exception?)null));
-        entry.Message.Should().StartWith("OData request for Ctes answered 501 NotImplemented: Test.Data.").And.ContainAll("Test.Data.Orders", "Test.Data.Lines", "both start with WITH");
+        entry.Message.Should().StartWith("OData request for Orders answered 501 NotImplemented: Test.Data.").And.ContainAll("Test.Data.Orders", "Test.Data.Lines", "both start with WITH");
     }
 
     [Fact]
@@ -342,13 +365,13 @@ public sealed class HostingTests : IAsyncLifetime
     {
         _results = s => [Page((1, "a"), (2, "b"))];
         var q = ODataQuery.Parse<TOrder>("?$select=Id,Name&$filter=Name ne 'x'&$top=2");
-        var rows = await new Sources(new FakeSession(), _dialect).All(q).ToListAsync();
+        var rows = await q.ApplyTo(new Sources(new FakeSession(), _dialect).Orders()).ToListAsync();
         rows.Select(r => (r.Id, r.Name, r.Total)).Should().Equal((1, "a", 0m), (2, "b", 0m));
         _dialect.Executed.Last().Should().ContainSingle().Which.Sql.Should().EndWith("LIMIT $3");
 
-        foreach (var (query, target) in new[] { ("$expand=Lines", "$expand"), ("$count=true", "$count"), ("$apply=aggregate($count as C)", "$apply") })
+        foreach (var (query, target) in new[] { ("$expand=Lines", "$expand"), ("$count=true", "$count"), ("$apply=aggregate($count as C)", "$apply"), ("$filter=Lines/any()", "$filter") })
         {
-            var e = await Assert.ThrowsAsync<ODataException>(() => new Sources(new FakeSession(), _dialect).All(ODataQuery.Parse<TOrder>(query)).ToListAsync());
+            var e = await Assert.ThrowsAsync<ODataException>(() => ODataQuery.Parse<TOrder>(query).ApplyTo(new Sources(new FakeSession(), _dialect).Orders()).ToListAsync());
             (e.Code, e.Target).Should().Be(("NotSupported", target));
         }
     }
@@ -362,5 +385,89 @@ public sealed class HostingTests : IAsyncLifetime
         ];
         var (_, _, json, _) = await GetAsync("/odata/Orders?$apply=groupby((Status,Flags),aggregate(Total with sum as S,$count as C))");
         json.GetProperty("value").GetRawText().Should().Be("""[{"Status":"Paid","Flags":"Gift,Fragile","S":10.5,"C":2},{"Status":"Cancelled","Flags":"None","S":null,"C":1}]""");
+    }
+
+    [Theory]
+    [InlineData("7")]
+    [InlineData("8")]
+    public async Task Every_base_query_of_a_nested_expand_and_of_nested_any_all_filters_by_the_users_tenant(string tenant)
+    {
+        // Navigations read their target type's entity set, built for the request's session and user: the customers'
+        // orders and the orders' lines (nested $expand), and orders and lines again inside any/all.
+        _results = s => s.Select(_ => Table.Of(["id"], [typeof(int)])).ToArray();
+        var (status, _, _, _) = await GetAsync(
+            "/odata/Customers?$select=Id&$expand=Orders($select=Id;$expand=Lines($select=Id))&$filter=Orders/any(o: o/Lines/any(l: l/Qty gt 1))", tenant: tenant);
+        status.Should().Be(HttpStatusCode.OK);
+
+        var statements = _dialect.Executed.Last();
+        var all = string.Join("\n", statements.Select(s => s.Sql));
+        Regex.Count(all, "FROM orders o ").Should().BeGreaterThanOrEqualTo(2, "orders are expanded and filtered through any");
+        Regex.Count(all, "FROM lines l ").Should().BeGreaterThanOrEqualTo(2, "lines are expanded and filtered through any");
+        foreach (var statement in statements)
+        {
+            var bases = Regex.Matches(statement.Sql, @"FROM (orders o|lines l|customers c) WHERE \w\.tenant_id = \$(\d+)");
+            bases.Should().HaveCount(Regex.Count(statement.Sql, "FROM (orders|lines|customers) "), "every base query of a tenant's table keeps its filter");
+            foreach (Match b in bases)
+            {
+                var parameter = (Npgsql.NpgsqlParameter<int>)statement.Scope.Parameters[int.Parse(b.Groups[2].Value, CultureInfo.InvariantCulture) - 1];
+                parameter.TypedValue.ToString(CultureInfo.InvariantCulture).Should().Be(tenant, b.Value);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task A_view_model_or_a_name_mapped_twice_is_refused_when_it_is_mapped()
+    {
+        await using var app = NewApp();
+        var odata = app.MapODataService<FakeSession>("/odata");
+        odata.MapEntitySet("Products", (s, user) => SourcesFor(s, user).Products());
+
+        Assert.Throws<InvalidOperationException>(() => odata.MapEntitySet("Catalog", (s, user) => SourcesFor(s, user).Products())).Message.Should().Be(
+            "Test.TProduct is mapped twice on the OData service at '/odata', by entity sets 'Products' and 'Catalog'. Navigations to TProduct read the one "
+            + "entity set mapped for it: map each view model once (for another view of the same rows, declare another view model).");
+        Assert.Throws<InvalidOperationException>(() => odata.MapEntitySet("Products", (s, user) => SourcesFor(s, user).Orders()))
+            .Message.Should().Be("Entity set 'Products' is mapped twice on the OData service at '/odata'.");
+    }
+
+    [Fact]
+    public async Task A_navigation_to_a_type_no_entity_set_maps_stops_the_service_when_its_endpoints_are_built()
+    {
+        await using var app = NewApp();
+        app.MapODataService<FakeSession>("/odata").MapEntitySet("Orders", (s, user) => SourcesFor(s, user).Orders());
+
+        var e = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+        {
+            await app.StartAsync();
+            using var client = app.GetTestClient();
+            await client.GetAsync(new Uri("/odata", UriKind.Relative));
+        });
+        e.Message.Should().Be("Navigation 'TOrder.Lines' leads to Test.TLine. No entity set of the OData service at '/odata' maps TLine; map one, or mark the navigation [ODataIgnore].");
+    }
+
+    [Fact]
+    public async Task An_endpoint_of_ones_own_gets_the_OData_error_handling()
+    {
+        _results = s => [Page((1, "a"), (2, "b"))];
+        using (var response = await _client.GetAsync(new Uri("/rows?$select=Id,Name&$top=2", UriKind.Relative)))
+        {
+            (await response.Content.ReadAsStringAsync()).Should().Be("1,2");
+        }
+
+        var (status, type, json, _) = await GetAsync("/rows?$expand=Lines");
+        ((int)status, type, json.GetProperty("error").GetProperty("code").GetString()).Should().Be((400, "application/json; odata.metadata=minimal", "NotSupported"));
+
+        _results = s => throw new InvalidOperationException("the database went away");
+        (status, _, json, _) = await GetAsync("/rows");
+        ((int)status, json.GetProperty("error").GetProperty("code").GetString()).Should().Be((500, "ServerError"));
+        _logs.Should().Contain(l => l.Level == LogLevel.Error && l.Message == "OData request for /rows failed." && l.Exception is InvalidOperationException);
+    }
+
+    private static WebApplication NewApp()
+    {
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Logging.ClearProviders();
+        builder.Services.AddScoped<FakeSession>();
+        return builder.Build();
     }
 }

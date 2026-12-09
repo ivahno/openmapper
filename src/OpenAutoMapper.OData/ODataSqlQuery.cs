@@ -1,7 +1,6 @@
 using System.Data;
 using System.Data.Common;
 using System.Globalization;
-using System.Linq.Expressions;
 using System.Text;
 using System.Text.Json;
 using OpenAutoMapper.OData.Composition;
@@ -13,129 +12,38 @@ using OpenAutoMapper.Sql.Composition;
 namespace OpenAutoMapper.OData;
 
 /// <summary>
-/// An OData request composed around a base query (<see cref="ODataQuery{T}.ApplyTo"/>). Declare the child source of
-/// each navigation the request may name with <c>Expand</c>; hosting runs it (one round trip: count, children, page),
-/// or <see cref="ToListAsync"/> materializes the page without HTTP.
+/// An OData request composed around a base query (<see cref="ODataQuery{T}.ApplyTo"/>). An OData service runs it
+/// (count, expanded children and page in one round trip); without one, <see cref="ToListAsync"/> materializes the page.
 /// </summary>
 public sealed class ODataSqlQuery<T>
     where T : IODataEntity<T>
 {
     private readonly ODataQuery<T> _query;
     private readonly SqlSource<T> _source;
-    // Keyed by the navigation's declaring type and name, so nothing depends on generated code caching one instance.
-    private readonly Dictionary<(string Type, string Navigation), Expansion> _expansions = [];
+    private readonly Func<ODataEntityType, NavigationSource>? _navigations;
 
-    internal ODataSqlQuery(ODataQuery<T> query, SqlSource<T> source)
+    /// <param name="navigations">
+    /// The source of the entity set mapped for a navigation's target type, built for the request (hosting); null
+    /// without an OData service, where a request that names a navigation is refused.
+    /// </param>
+    internal ODataSqlQuery(ODataQuery<T> query, SqlSource<T> source, Func<ODataEntityType, NavigationSource>? navigations)
     {
         _query = query;
         _source = source;
-    }
-
-    /// <summary>
-    /// Declares the child source of a collection navigation of <typeparamref name="T"/>: used for <c>$expand</c> and
-    /// for <c>any</c>/<c>all</c>, only when the request names the navigation. Children match on
-    /// <paramref name="parentKey"/> = <paramref name="childKey"/>. The lambdas are only read (member names), never compiled.
-    /// </summary>
-    public ODataSqlQuery<T> Expand<TChild, TParentKey, TChildKey>(
-        Expression<Func<T, IEnumerable<TChild>>> navigation,
-        SqlSource<TChild> source,
-        Expression<Func<T, TParentKey>> parentKey,
-        Expression<Func<TChild, TChildKey>> childKey)
-        where TChild : IODataEntity<TChild> =>
-        Add<T, TChild>(navigation, source, parentKey, childKey, collection: true);
-
-    /// <summary>Declares the child source of a single-valued navigation of <typeparamref name="T"/> (<c>"Customer": {…}</c> or null).</summary>
-    public ODataSqlQuery<T> Expand<TChild, TParentKey, TChildKey>(
-        Expression<Func<T, TChild?>> navigation,
-        SqlSource<TChild> source,
-        Expression<Func<T, TParentKey>> parentKey,
-        Expression<Func<TChild, TChildKey>> childKey)
-        where TChild : IODataEntity<TChild> =>
-        Add<T, TChild>(navigation, source, parentKey, childKey, collection: false);
-
-    /// <summary>
-    /// Declares the child source of a collection navigation of another entity type, for nested <c>$expand</c>:
-    /// <c>.Expand((OrderLineDto l) => l.Parts, …)</c>.
-    /// </summary>
-    public ODataSqlQuery<T> Expand<TParent, TChild, TParentKey, TChildKey>(
-        Expression<Func<TParent, IEnumerable<TChild>>> navigation,
-        SqlSource<TChild> source,
-        Expression<Func<TParent, TParentKey>> parentKey,
-        Expression<Func<TChild, TChildKey>> childKey)
-        where TParent : IODataEntity<TParent>
-        where TChild : IODataEntity<TChild> =>
-        Add<TParent, TChild>(navigation, source, parentKey, childKey, collection: true);
-
-    /// <summary>Declares the child source of a single-valued navigation of another entity type, for nested <c>$expand</c>.</summary>
-    public ODataSqlQuery<T> Expand<TParent, TChild, TParentKey, TChildKey>(
-        Expression<Func<TParent, TChild?>> navigation,
-        SqlSource<TChild> source,
-        Expression<Func<TParent, TParentKey>> parentKey,
-        Expression<Func<TChild, TChildKey>> childKey)
-        where TParent : IODataEntity<TParent>
-        where TChild : IODataEntity<TChild> =>
-        Add<TParent, TChild>(navigation, source, parentKey, childKey, collection: false);
-
-    private ODataSqlQuery<T> Add<TParent, TChild>(LambdaExpression navigation, SqlSource<TChild> source, LambdaExpression parentKey, LambdaExpression childKey, bool collection)
-        where TParent : IODataEntity<TParent>
-        where TChild : IODataEntity<TChild>
-    {
-        ArgumentNullException.ThrowIfNull(navigation);
-        ArgumentNullException.ThrowIfNull(source);
-        ArgumentNullException.ThrowIfNull(parentKey);
-        ArgumentNullException.ThrowIfNull(childKey);
-        var parentType = TParent.EntityType;
-        var childType = TChild.EntityType;
-        var navName = MemberName(navigation);
-        var nav = Array.Find(parentType.Navigations, n => n.ClrName == navName)
-            ?? throw new InvalidOperationException($"'{navName}' is not a navigation of {parentType.Name}.");
-        if (nav.IsCollection != collection || nav.Target.FullName != childType.FullName)
-        {
-            throw new InvalidOperationException($"'{navName}' of {parentType.Name} navigates to {(nav.IsCollection ? "a collection of " : "")}{nav.Target.Name}.");
-        }
-
-        var pk = ByClrName(parentType, MemberName(parentKey));
-        var ck = ByClrName(childType, MemberName(childKey));
-        var keysMatch = RowKey.IsSupported(pk.Kind) && RowKey.IsSupported(ck.Kind)
-            && (ValueKinds.IsIntegral(pk.Kind) ? ValueKinds.IsIntegral(ck.Kind) : pk.Kind == ck.Kind)
-            && pk.Enum is null && ck.Enum is null;
-        if (!keysMatch)
-        {
-            throw new InvalidOperationException($"The keys of '{navName}' must both be integers, strings or GUIDs ({pk.Name} is {pk.EdmType}, {ck.Name} is {ck.EdmType}).");
-        }
-
-        if (source.Session != _source.Session || source.Dialect != _source.Dialect)
-        {
-            throw new InvalidOperationException($"The source of '{navName}' must use the same session as the entity set's source (one round trip on one connection).");
-        }
-
-        _expansions[(parentType.FullName, nav.Name)] = new Expansion(nav, source, pk, ck, collection
-            ? static (node, layout, nested) => new CollectionBuffer<TChild>(node, layout, nested)
-            : static (node, layout, nested) => new SingleBuffer<TChild>(node, layout, nested));
-        return this;
+        _navigations = navigations;
     }
 
     internal Language.ODataQueryPlan Plan => _query.Plan;
 
     /// <summary>The statements of one round trip (tests and logs).</summary>
     internal ComposedBatch Compose(int take, bool fetchOneMore, CancellationToken cancellationToken = default) =>
-        new SqlComposer(_query.Plan, _source, _expansions).Compose(take, fetchOneMore, cancellationToken);
-
-    private static ODataMember ByClrName(ODataEntityType type, string clrName) =>
-        Array.Find(type.Members, m => m.ClrName == clrName)
-        ?? throw new InvalidOperationException($"'{clrName}' is not a scalar member of {type.Name}.");
-
-    private static string MemberName(LambdaExpression e)
-    {
-        var body = e.Body is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked } u ? u.Operand : e.Body;
-        return body is MemberExpression { Expression: ParameterExpression } m
-            ? m.Member.Name
-            : throw new InvalidOperationException($"Expected a member of the lambda's parameter, like o => o.Id; got {e.Body}.");
-    }
+        new SqlComposer(_query.Plan, _source, new NavigationSources(_navigations, T.EntityType, NavigationSource.Of(_source))).Compose(take, fetchOneMore, cancellationToken);
 
     /// <summary>
     /// Runs the page (at most the page size, or <c>$top</c>) and materializes view models with <c>T.Read</c>: members
-    /// outside <c>$select</c> keep their defaults. <c>$expand</c>, <c>$apply</c> and <c>$count</c> need the HTTP result.
+    /// outside <c>$select</c> keep their defaults. <c>$expand</c>, <c>$apply</c>, <c>$count</c> and <c>any</c>/<c>all</c>
+    /// need an OData service (navigations read the entity sets it maps); here they are an <see cref="ODataException"/>
+    /// (400 NotSupported).
     /// </summary>
     public async Task<List<T>> ToListAsync(CancellationToken cancellationToken = default)
     {
@@ -319,7 +227,7 @@ public sealed class ODataSqlQuery<T>
         foreach (var (node, layout) in batch.Children)
         {
             await NextResultAsync().ConfigureAwait(false);
-            var buffer = node.Expansion.CreateBuffer(node, layout, node.Children.Select(c => buffers[c]).ToArray());
+            var buffer = node.Source.CreateBuffer(node, layout, node.Children.Select(c => buffers[c]).ToArray());
             await buffer.ReadAsync(r, budget, ct).ConfigureAwait(false);
             buffers[node] = buffer;
         }

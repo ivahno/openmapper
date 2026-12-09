@@ -5,7 +5,6 @@ var builder = WebApplication.CreateSlimBuilder(args);
 var provider = builder.Configuration["Database:Provider"] ?? "postgres";
 var connectionString = builder.Configuration.GetConnectionString(provider)
     ?? throw new InvalidOperationException($"Set ConnectionStrings__{provider}.");
-
 switch (provider)
 {
     case "postgres": builder.Services.AddPostgresSessions(connectionString); break;
@@ -22,10 +21,12 @@ if (authEnabled)
 }
 
 var app = builder.Build();
+var api = app.MapGroup("");   // the OData service and /rows/Orders
 if (authEnabled)
 {
     app.UseAuthentication();
     app.UseAuthorization();
+    api.RequireAuthorization(Auth.TenantPolicy);
 }
 else
 {
@@ -33,35 +34,17 @@ else
 }
 
 // @odata.context and @odata.nextLink are path-absolute (/odata/...), never built from the Host header; OData:ServiceRoot
-// makes them absolute (behind a proxy, or for clients that want absolute URLs). AllowedHosts (appsettings.json) also
-// turns away requests for other hosts.
-var odata = app.MapODataService("/odata");
-if (builder.Configuration["OData:ServiceRoot"] is { Length: > 0 } serviceRoot)
-{
-    odata.ServiceRoot = new Uri(serviceRoot);
-}
-
-if (authEnabled)
-{
-    odata.RequireAuthorization(Auth.TenantPolicy);
-}
-
+// makes them absolute (behind a proxy). AllowedHosts (appsettings.json) also turns away requests for other hosts.
+var serviceRoot = builder.Configuration["OData:ServiceRoot"] is { Length: > 0 } root ? new Uri(root) : null;
 #if SQLSERVER
 if (provider == "sqlserver")
 {
-    ODataEndpoints.MapSqlServer(odata);
+    api.MapSqlServer(serviceRoot);
 }
 else
 #endif
 {
-    ODataEndpoints.MapPostgres(odata);
-}
-
-// ToListAsync without the OData envelope (Endpoints/RowsEndpoints.cs), under the same policy as the OData service.
-var rows = app.MapRows(provider);
-if (authEnabled)
-{
-    rows.RequireAuthorization(Auth.TenantPolicy);
+    api.MapPostgres(serviceRoot);
 }
 
 app.Run();

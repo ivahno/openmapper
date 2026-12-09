@@ -238,7 +238,7 @@ public class ParserTests
     public void Select_keeps_declaration_order_and_star_selects_every_member()
     {
         Plan("$select=Total,Id").Select.Select(m => m.Name).Should().Equal("Id", "Total");
-        Plan("$select=*").Select.Should().HaveCount(TOrder.EntityType.Members.Length);
+        Plan("$select=*").Select.Should().HaveCount(ODataEntityType.Of<TOrder>().Members.Length);
         Error("$select=Lines").Code.Should().Be("NotSupported");   // a navigation needs $expand
         Plan("$select=Id,Lines&$expand=Lines").Select.Should().ContainSingle();
     }
