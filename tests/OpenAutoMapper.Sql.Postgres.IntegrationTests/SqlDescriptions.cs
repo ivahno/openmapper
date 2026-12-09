@@ -89,3 +89,11 @@ using OpenAutoMapper.Sql;
     ColumnNames = new string[] { @"item_id", @"version" },
     ColumnTypes = new string[] { @"bigint", @"xid" },
     ColumnNullability = new string[] { @"not null", @"not null" })]
+[assembly: SqlDescribed(@"OpenAutoMapper.Sql.Postgres.IntegrationTests.Data.Sources.Items", @"69f031361273d4ec",
+    ColumnNames = new string[] { @"item_id", @"sku", @"name", @"price", @"tags", @"grade" },
+    ColumnTypes = new string[] { @"bigint", @"character varying", @"text", @"numeric", @"text[]", @"smallint" },
+    ColumnNullability = new string[] { @"not null", @"not null", @"null", @"not null", @"not null", @"not null" })]
+[assembly: SqlDescribed(@"OpenAutoMapper.Sql.Postgres.IntegrationTests.Data.Sources.Notes", @"1470199c266f5ed3",
+    ColumnNames = new string[] { @"item_id", @"body" },
+    ColumnTypes = new string[] { @"bigint", @"text" },
+    ColumnNullability = new string[] { @"not null", @"not null" })]

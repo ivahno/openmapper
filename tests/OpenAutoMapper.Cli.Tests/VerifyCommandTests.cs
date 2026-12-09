@@ -76,6 +76,40 @@ public sealed class VerifyCommandTests : IDisposable
         target.Notes.Should().BeEmpty();
     }
 
+    // ADR 0004 D3: a [Sql] method returning SqlSource<T> registers its query as a row result, so oam sql verify (and, for
+    // PostgreSQL, oam sql prepare) check its columns by name like any other.
+    [Fact]
+    public void A_source_is_registered_as_rows_and_found()
+    {
+        var app = Emit("Sources", [], """
+            using System.Collections.Generic;
+            using OpenAutoMapper.Sql;
+            using OpenAutoMapper.Sql.SqlServer;
+
+            [assembly: SqlMetadata]
+            [assembly: SqlColumn("dbo", "Item", "ItemId", "int", IsKey = true)]
+            [assembly: SqlColumn("dbo", "Item", "Sku", "varchar(20)")]
+            [assembly: SqlColumn("dbo", "Item", "Owner", "int")]
+
+            namespace Shop.Data;
+
+            public sealed record ItemDto(int ItemId, string Sku, List<ItemDto> Related);
+
+            public static partial class Sources
+            {
+                [Sql("SELECT ItemId, Sku FROM dbo.Item WHERE Owner = @owner;")]
+                public static partial SqlSource<ItemDto> Items(SqlServerSession session, int owner);
+            }
+            """);
+
+        var query = VerifyCommand.Collect(new BuildOutput(app, [])).Queries.Should().ContainSingle().Subject;
+
+        query.Name.Should().Be("Shop.Data.Sources.Items");
+        query.Returns.Should().Be("rows");
+        query.Parameters.Should().Equal(new RegisteredParameter("@owner", "int", false, false));
+        query.Columns.Should().Equal(new RegisteredColumn("ItemId", "int", "Int32", "not null"), new RegisteredColumn("Sku", "varchar(20)", "String", "not null"));
+    }
+
     [Fact]
     public void With_the_builds_references_an_unrelated_metadata_assembly_beside_it_is_not_read()
     {
