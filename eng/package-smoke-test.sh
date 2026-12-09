@@ -379,12 +379,166 @@ EOF
   printf '%s\n' 'using OpenAutoMapper.Sql; namespace App; public static partial class Q { [Sql("SELECT 1 AS One;")] public static partial Task<int> OneAsync(this ISqlSession s, CancellationToken ct); }' > "$dir/App/Q.cs"
 }
 
+# Consumer 4: OData. Installs only OpenAutoMapper.OData.AspNetCore (it must bring the OData generator through its
+# dependency on OpenAutoMapper.OData), with the mapper and the SQL Server provider in the same compilation: each of the
+# three generators an analyzer exactly once, generated code warning-free at each framework's default C# version. It runs
+# the generated code without a database: the [ODataEntity] member table through ODataQuery.Parse, and the SqlSource<T>
+# the SQL Server generator writes for a base query. Hosting (MapODataService, MapEntitySet) isn't exercised here yet.
+# With "odata-only", the consumer references the hosting package alone (the too-old SDK check below).
+write_odata_consumer() {
+  local dir="$1" tfms="$2" mode="${3:-full}"
+  mkdir -p "$dir"
+  local refs='    <PackageReference Include="OpenAutoMapper.OData.AspNetCore" Version="'"$PKG_VERSION"'" />'
+  if [ "$mode" = full ]; then
+    refs="$refs
+    <PackageReference Include=\"OpenAutoMapper\" Version=\"$PKG_VERSION\" />
+    <PackageReference Include=\"OpenAutoMapper.Sql.SqlServer\" Version=\"$PKG_VERSION\" />"
+  fi
+  cat > "$dir/odata-consumer.csproj" <<EOF
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFrameworks>$tfms</TargetFrameworks>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <WarningsNotAsErrors>NU1901;NU1902;NU1903;NU1904</WarningsNotAsErrors>
+  </PropertyGroup>
+  <ItemGroup>
+$refs
+  </ItemGroup>
+</Project>
+EOF
+  if [ "$mode" != full ]; then
+    cat > "$dir/Program.cs" <<'EOF'
+using System.ComponentModel.DataAnnotations;
+using OpenAutoMapper.OData;
+
+[ODataEntity]
+public sealed partial record ItemDto
+{
+    [Key] public int Id { get; init; }
+}
+
+public static class Program
+{
+    public static int Main() => 0;
+}
+EOF
+    return
+  fi
+  cat > "$dir/SqlMetadata.cs" <<'EOF'
+using OpenAutoMapper.Sql;
+
+[assembly: SqlMetadata]
+[assembly: SqlDefaultSchema("dbo")]
+
+[assembly: SqlTable("dbo", "odata_item")]
+[assembly: SqlColumn("dbo", "odata_item", "id", "int", IsKey = true)]
+[assembly: SqlColumn("dbo", "odata_item", "sku", "varchar(20)")]
+[assembly: SqlColumn("dbo", "odata_item", "price", "decimal(10,2)")]
+[assembly: SqlColumn("dbo", "odata_item", "kind", "int")]
+[assembly: SqlColumn("dbo", "odata_item", "added_at", "datetimeoffset(7)", IsNullable = true)]
+EOF
+  cat > "$dir/Program.cs" <<'EOF'
+using System.ComponentModel.DataAnnotations;
+using Microsoft.Data.SqlClient;
+using OpenAutoMapper;
+using OpenAutoMapper.OData;
+using OpenAutoMapper.Sql;
+using OpenAutoMapper.Sql.SqlServer;
+
+namespace ODataSmoke;
+
+public enum ItemKind
+{
+    Part,
+    Tool,
+}
+
+[ODataEntity]
+public sealed partial record ItemDto
+{
+    [Key] public int Id { get; init; }
+    public string Sku { get; init; } = "";
+    public decimal Price { get; init; }
+    public ItemKind Kind { get; init; }
+    public DateTimeOffset? AddedAt { get; init; }
+}
+
+public sealed class ItemSummary
+{
+    public string Sku { get; set; } = "";
+
+    public decimal Price { get; set; }
+}
+
+public sealed class SmokeProfile : Profile
+{
+    public SmokeProfile() => CreateMap<ItemDto, ItemSummary>();
+}
+
+public static partial class ItemData
+{
+    [Sql("SELECT i.id, i.sku, i.price, i.kind, i.added_at FROM dbo.odata_item i WHERE i.price >= @minPrice")]
+    public static partial SqlSource<ItemDto> Items(SqlServerSession session, decimal minPrice);
+}
+
+public static class Program
+{
+    private static int MemberCount<T>() where T : IODataEntity<T> => T.EntityType.Members.Length;
+
+    private static string ErrorOf(string query)
+    {
+        try
+        {
+            ODataQuery.Parse<ItemDto>(query);
+            return "none";
+        }
+        catch (ODataException e)
+        {
+            return $"{e.Status} {e.Code}";
+        }
+    }
+
+    public static int Main()
+    {
+        // The OData generator's member table: a valid query parses, and mistakes are 400s.
+        ODataQuery.Parse<ItemDto>("$filter=Price gt 5 and Kind eq 'Tool' and AddedAt ne null&$orderby=Price desc&$top=10&$select=Sku,Price&$count=true");
+        var unknown = ErrorOf("$filter=Nope eq 1");
+        var limit = ErrorOf("$top=101");
+
+        // The SQL Server generator's SqlSource<T>: the base query's columns bound to the members, and its parameter.
+        var source = ItemData.Items(new SqlServerSession(new SqlConnection()), 5m);
+        var columns = string.Join(",", source.Description.Columns.Select(c => c.Member + "=" + c.Name));
+
+        // The mapper's generator, in the same compilation.
+        var mapper = new MapperConfiguration(cfg => cfg.AddProfile<SmokeProfile>()).CreateMapper();
+        var summary = mapper.Map<ItemSummary>(new ItemDto { Sku = "S-1", Price = 2.5m });
+
+        if (MemberCount<ItemDto>() != 5 || unknown != "400 UnknownProperty" || limit != "400 LimitExceeded"
+            || columns != "Id=id,Sku=sku,Price=price,Kind=kind,AddedAt=added_at" || source.Parameters.Length != 1
+            || summary.Sku != "S-1" || summary.Price != 2.5m)
+        {
+            Console.Error.WriteLine($"FAIL: {MemberCount<ItemDto>()} members, '{unknown}', '{limit}', columns '{columns}', {source.Parameters.Length} parameter(s), mapped {summary.Sku} {summary.Price}");
+            return 1;
+        }
+
+        Console.WriteLine($"ODATA SMOKE OK (built, {AppContext.TargetFrameworkName}): OData, SQL Server and mapper generators ran");
+        return 0;
+    }
+}
+EOF
+}
+
 MAPPER="$WORK/mapper"
 SQL="$WORK/sql"
 PG="$WORK/pg"
+ODATA="$WORK/odata"
 write_mapper_consumer "$MAPPER"
 write_sql_consumer "$SQL" "$FRAMEWORKS"
 write_pg_consumer "$PG" "$FRAMEWORKS"
+write_odata_consumer "$ODATA" "$FRAMEWORKS"
 write_routing_consumers "$WORK/routing-both" ""
 write_routing_consumers "$WORK/routing-private" 'PrivateAssets="all"'
 
@@ -466,6 +620,19 @@ EOF
 (cd "$PG_CRLF" && dotnet build -c "$CONFIG" -f "$tfm") >"$WORK/pg-crlf.log" 2>&1 \
   || fail "a CRLF multi-line query failed to match its LF description under warnings-as-errors" "$WORK/pg-crlf.log"
 echo "    OK: CRLF multi-line SQL matches LF-prepared description cleanly"
+
+echo "==> OData consumer: the hosting package brings the OData generator; three generators once each, build and run ($FRAMEWORKS)"
+for tfm in $(frameworks "$FRAMEWORKS"); do
+  (cd "$ODATA" && dotnet build -c "$CONFIG" -f "$tfm" -t:Build -getItem:Analyzer) >"$WORK/odata-analyzers-$tfm.json" 2>&1 \
+    || fail "OData consumer build failed ($tfm)" "$WORK/odata-analyzers-$tfm.json"
+  for generator in OpenAutoMapper.OData.Generator OpenAutoMapper.Generator OpenAutoMapper.Sql.SqlServer.Generator; do
+    count="$(grep -c "\"Filename\": \"$generator\"," "$WORK/odata-analyzers-$tfm.json" || true)"
+    [ "$count" = "1" ] || fail "$generator.dll is an analyzer $count times for $tfm (expected exactly once)" "$WORK/odata-analyzers-$tfm.json"
+  done
+  (cd "$ODATA" && dotnet run -c "$CONFIG" -f "$tfm" --no-build) >"$WORK/odata-run-$tfm.log" 2>&1 || fail "OData consumer run failed ($tfm)" "$WORK/odata-run-$tfm.log"
+  grep -q "ODATA SMOKE OK (built" "$WORK/odata-run-$tfm.log" || fail "OData consumer did not print its success marker ($tfm)" "$WORK/odata-run-$tfm.log"
+done
+echo "    OK: the OData generator arrives through OpenAutoMapper.OData.AspNetCore; OData, SQL Server and mapper generators once each, warning-free, run on $FRAMEWORKS"
 
 echo "==> Both SQL generators: a library on one provider, an app on the other"
 if (cd "$WORK/routing-both/App" && dotnet build -c "$CONFIG") >"$WORK/routing-both.log" 2>&1; then
@@ -574,7 +741,7 @@ fi
 
 # ---------------------------------------------------------------------------------------------------------------
 if [ -n "${SMOKE_OLDEST_SDK:-}" ]; then
-  echo "==> The oldest supported SDK, $SMOKE_OLDEST_SDK: build and run both consumers ($OLDEST_FRAMEWORKS)"
+  echo "==> The oldest supported SDK, $SMOKE_OLDEST_SDK: build and run the mapper, SQL and OData consumers ($OLDEST_FRAMEWORKS)"
   OLD="$WORK/oldest-sdk"
   mkdir -p "$OLD"
   printf '{ "sdk": { "version": "%s", "rollForward": "disable" } }\n' "$SMOKE_OLDEST_SDK" > "$OLD/global.json"
@@ -582,13 +749,16 @@ if [ -n "${SMOKE_OLDEST_SDK:-}" ]; then
   [ "$ACTUAL_SDK" = "$SMOKE_OLDEST_SDK" ] || fail "the SDK in $OLD is $ACTUAL_SDK, not $SMOKE_OLDEST_SDK (is it installed?)"
   write_mapper_consumer "$OLD/mapper"
   write_sql_consumer "$OLD/sql" "$OLDEST_FRAMEWORKS"
+  write_odata_consumer "$OLD/odata" "$OLDEST_FRAMEWORKS"
   (cd "$OLD/mapper" && dotnet run -c "$CONFIG") >"$WORK/old-mapper.log" 2>&1 || fail "mapper consumer failed on SDK $SMOKE_OLDEST_SDK" "$WORK/old-mapper.log"
   grep -q "SMOKE OK" "$WORK/old-mapper.log" || fail "mapper consumer printed no success marker on SDK $SMOKE_OLDEST_SDK" "$WORK/old-mapper.log"
   for tfm in $(frameworks "$OLDEST_FRAMEWORKS"); do
     (cd "$OLD/sql" && dotnet run -c "$CONFIG" -f "$tfm") >"$WORK/old-sql-$tfm.log" 2>&1 || fail "SQL consumer failed on SDK $SMOKE_OLDEST_SDK ($tfm)" "$WORK/old-sql-$tfm.log"
     grep -q "SQL SMOKE OK (built" "$WORK/old-sql-$tfm.log" || fail "SQL consumer printed no success marker on SDK $SMOKE_OLDEST_SDK ($tfm)" "$WORK/old-sql-$tfm.log"
+    (cd "$OLD/odata" && dotnet run -c "$CONFIG" -f "$tfm") >"$WORK/old-odata-$tfm.log" 2>&1 || fail "OData consumer failed on SDK $SMOKE_OLDEST_SDK ($tfm)" "$WORK/old-odata-$tfm.log"
+    grep -q "ODATA SMOKE OK (built" "$WORK/old-odata-$tfm.log" || fail "OData consumer printed no success marker on SDK $SMOKE_OLDEST_SDK ($tfm)" "$WORK/old-odata-$tfm.log"
   done
-  echo "    OK: both consumers build warning-free and run with SDK $SMOKE_OLDEST_SDK"
+  echo "    OK: the mapper, SQL and OData consumers build warning-free and run with SDK $SMOKE_OLDEST_SDK"
 fi
 
 if [ -n "${SMOKE_TOO_OLD_SDK:-}" ]; then
@@ -602,13 +772,15 @@ if [ -n "${SMOKE_TOO_OLD_SDK:-}" ]; then
   [ "$ACTUAL_SDK" = "$SMOKE_TOO_OLD_SDK" ] || fail "the SDK in $OLDER is $ACTUAL_SDK, not $SMOKE_TOO_OLD_SDK (is it installed?)"
   write_mapper_consumer "$OLDER/mapper" net8.0
   write_sql_consumer "$OLDER/sql" net8.0
-  for consumer in mapper sql; do
+  # Only the OData hosting package: OM0001 must reach it through OpenAutoMapper.OData's buildTransitive targets.
+  write_odata_consumer "$OLDER/odata" net8.0 odata-only
+  for consumer in mapper sql odata; do
     if (cd "$OLDER/$consumer" && dotnet build -c "$CONFIG") >"$WORK/too-old-$consumer.log" 2>&1; then
       fail "the $consumer consumer built on SDK $SMOKE_TOO_OLD_SDK, which can't load the generators" "$WORK/too-old-$consumer.log"
     fi
     grep -q "error OM0001" "$WORK/too-old-$consumer.log" || fail "the $consumer consumer failed on SDK $SMOKE_TOO_OLD_SDK without OM0001" "$WORK/too-old-$consumer.log"
   done
-  echo "    OK: SDK $SMOKE_TOO_OLD_SDK stops both consumers with OM0001 instead of building without generated code"
+  echo "    OK: SDK $SMOKE_TOO_OLD_SDK stops the mapper, SQL and OData consumers with OM0001 instead of building without generated code"
 fi
 
 echo "==> PASS: packaged-consumer smoke test succeeded ($PKG_VERSION)"
