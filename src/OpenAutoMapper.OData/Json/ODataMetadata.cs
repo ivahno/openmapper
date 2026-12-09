@@ -63,7 +63,7 @@ internal static class ODataMetadata
             {
                 if (e.FullName == ns + "." + e.Name)
                 {
-                    sb.Append(e.Csdl);
+                    AppendFragment(sb, e.Csdl);
                 }
             }
 
@@ -71,7 +71,7 @@ internal static class ODataMetadata
             {
                 if (t.Namespace == ns)
                 {
-                    sb.Append(t.Csdl);
+                    AppendFragment(sb, t.Csdl);
                 }
             }
 
@@ -85,6 +85,31 @@ internal static class ODataMetadata
 
         sb.Append("  </edmx:DataServices>\n</edmx:Edmx>\n");
         return sb.ToString();
+    }
+
+    /// <summary>
+    /// A type's CSDL element on lines of its own, at the schema's indentation. The generator writes it unindented and
+    /// without a final line break; any indentation all its lines share is replaced, so nested lines keep theirs.
+    /// </summary>
+    private static void AppendFragment(StringBuilder sb, string csdl)
+    {
+        var lines = csdl.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
+        var common = int.MaxValue;
+        foreach (var line in lines)
+        {
+            if (!string.IsNullOrWhiteSpace(line))
+            {
+                common = Math.Min(common, line.Length - line.TrimStart().Length);
+            }
+        }
+
+        foreach (var line in lines)
+        {
+            if (!string.IsNullOrWhiteSpace(line))
+            {
+                sb.Append("      ").Append(line, common, line.Length - common).Append('\n');
+            }
+        }
     }
 
     private static void AppendContainer(StringBuilder sb, IReadOnlyList<(string Name, ODataEntityType Type)> sets)
