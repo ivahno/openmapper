@@ -327,8 +327,8 @@ internal static class PostgresEmitter
         var clauses = new List<string>();
         for (var i = 0; i < words.Count; i++)
         {
-            // "AS limit" names a column.
-            var clause = i > 0 && words[i - 1] == "as" ? null : words[i] switch
+            // "AS limit" names a column, and so does "o.limit".
+            var clause = i > 0 && words[i - 1] == "as" || statement.TopLevelWordQualified[i] ? null : words[i] switch
             {
                 "order" when i + 1 < words.Count && words[i + 1] == "by" => "ORDER BY",
                 "limit" or "offset" or "fetch" or "into" => words[i].ToUpperInvariant(),

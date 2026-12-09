@@ -143,6 +143,7 @@ public sealed class SourceTests
     [InlineData("select o.id from (select id from shop.orders order by id limit 5) o")]
     [InlineData("select o.id, row_number() over (order by o.id) as limit from shop.orders o")]
     [InlineData("with recent as (select id from shop.orders order by id desc limit 10) select r.id from recent r")]
+    [InlineData("select o.id from shop.quotas o where o.limit > 5 and o . offset < 2")]
     public void Sorting_and_paging_inside_parentheses_or_a_cte_are_allowed(string sql)
     {
         Run(Source(IdSource(sql))).Ids().Should().Equal("OMSQL021");

@@ -40,6 +40,9 @@ internal static class PgSqlText
 
         public List<string> TopLevelWords { get; } = new();
 
+        /// <summary>For each of <see cref="TopLevelWords"/>, whether it follows a '.' (a qualified name such as <c>o.limit</c>, not a keyword).</summary>
+        public List<bool> TopLevelWordQualified { get; } = new();
+
         /// <summary>Where the statement is in the SQL: from <see cref="Start"/> up to (not including) <see cref="End"/>, its ';'.</summary>
         public int Start { get; internal set; }
 
@@ -692,7 +695,14 @@ internal static class PgSqlText
 
                 if (depth == 0)
                 {
+                    var before = start - 1;
+                    while (before >= from && char.IsWhiteSpace(code[before]))
+                    {
+                        before--;
+                    }
+
                     statement.TopLevelWords.Add(word);
+                    statement.TopLevelWordQualified.Add(before >= from && code[before] == '.');
                 }
 
                 previous = word;
