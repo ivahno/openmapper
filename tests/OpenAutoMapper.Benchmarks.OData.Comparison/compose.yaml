@@ -1,0 +1,21 @@
+# PostgreSQL 18 for the OData comparison benchmark (docs/odata-benchmarks.md), on its own loopback port so it never
+# shares a database with the sample's CI (oam-odata-sample, 25432). No volume: the data directory is a tmpfs, seeded
+# from samples/OpenAutoMapper.Samples.OData/harness/db/postgres/init.sql by eng/odata-bench.sh; `down -v` drops it all.
+name: oam-odata-bench
+
+services:
+  postgres:
+    image: postgres:18
+    container_name: oam-bench-pg
+    environment:
+      POSTGRES_PASSWORD: odata
+      POSTGRES_DB: odata_sample
+    ports:
+      - "127.0.0.1:35432:5432"
+    tmpfs:
+      - /var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d odata_sample"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
