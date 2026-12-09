@@ -52,7 +52,8 @@ internal sealed record ElementModel(
     ClrKind ScalarKind,
     bool ScalarNullable);
 
-internal sealed record MemberModel(string Name, ClrKind Kind, string TypeName, bool IsNullable, bool NullableKnown, bool IsIgnored = false, bool HasDefaultValue = false, ClrKind ElementKind = ClrKind.Unsupported);
+/// <summary>A member of a result row. <see cref="IsComputed"/>: a SqlSource&lt;T&gt; member with no setter (<c>Display => …</c>).</summary>
+internal sealed record MemberModel(string Name, ClrKind Kind, string TypeName, bool IsNullable, bool NullableKnown, bool IsIgnored = false, bool HasDefaultValue = false, ClrKind ElementKind = ClrKind.Unsupported, bool IsComputed = false);
 
 /// <summary>A method parameter. <see cref="ElementKind"/> is the element kind of a collection (array) parameter.</summary>
 internal sealed record ParameterModel(string Name, ClrKind Kind, string TypeName, bool IsNullable, string? SqlParamStoreType, bool IsTableType, string? EnumUnderlying, ClrKind ElementKind = ClrKind.Unsupported);

@@ -208,7 +208,7 @@ public sealed class SourceTests
             """);
 
         run.GeneratorDiagnostics.Should().ContainSingle().Which.GetMessage(CultureInfo.InvariantCulture).Should().Be(
-            "Member 'global::Shop.ItemData.LabelDto.Label' is not returned by the SQL of 'Shop.ItemData.Labels'; select it or mark the member [ODataIgnore]");
+            "Member 'Shop.ItemData.LabelDto.Label' is not returned by the SQL of 'Shop.ItemData.Labels'; select it or mark the member [ODataIgnore]; a computed member needs the query to compute the column");
     }
 
     [Fact]

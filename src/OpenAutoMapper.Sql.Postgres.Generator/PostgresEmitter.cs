@@ -465,7 +465,7 @@ internal static class PostgresEmitter
             {
                 if (!described.Columns.Any(c => SqlColumnNames.Match(c.Name, member.Name)))
                 {
-                    report(SqlDiagnostics.MemberWithoutColumn, new[] { method.QueryName, member.Name, element.TypeName, IgnoreAttributeFor(method) });
+                    report(SqlDiagnostics.MemberWithoutColumn, MemberWithoutColumnArguments(method, element, member));
                 }
             }
         }

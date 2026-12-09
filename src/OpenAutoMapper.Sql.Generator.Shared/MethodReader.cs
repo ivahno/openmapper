@@ -358,7 +358,7 @@ internal static class MethodReader
                 sqlIgnored.Add(property.Name);
             }
 
-            members.Add(Member(property.Name, property.Type, rules));
+            members.Add(Member(property.Name, property.Type, rules) with { IsComputed = property.SetMethod is null });
         }
 
         return new ElementModel(row.WithNullableAnnotation(NullableAnnotation.NotAnnotated).ToDisplayString(SqlNames.TypeFormat), true, false, EquatableArray<MemberModel>.From(members), ClrKind.Unsupported, false);

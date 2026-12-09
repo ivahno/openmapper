@@ -147,6 +147,14 @@ internal static class EmitText
     /// </summary>
     public static string IgnoreAttributeFor(MethodModel method) => method.ReturnKind == ReturnKind.Source ? "[ODataIgnore]" : "[SqlIgnore]";
 
+    /// <summary>The arguments of OMSQL011: the type without <c>global::</c>, and a hint for a computed member.</summary>
+    public static string[] MemberWithoutColumnArguments(MethodModel method, ElementModel element, MemberModel member) =>
+        new[]
+        {
+            method.QueryName, member.Name, element.TypeName.Replace("global::", ""), IgnoreAttributeFor(method),
+            member.IsComputed ? "; a computed member needs the query to compute the column" : "",
+        };
+
     /// <summary>A text line ending in '\n' on every OS, so generated code (and its snapshots) is the same everywhere.</summary>
     public static void Line(StringBuilder sb, string text) => sb.Append(text).Append('\n');
 

@@ -202,7 +202,7 @@ public sealed class SourceTests
         var run = RunDescribed(People("public sealed record PersonDto(int Id, string First, string Last) { public string Display => First + \" \" + Last; }"), _peopleDescription);
 
         run.GeneratorDiagnostics.Should().ContainSingle().Which.GetMessage(CultureInfo.InvariantCulture).Should().Be(
-            "Member 'global::Shop.OrderData.PersonDto.Display' is not returned by the SQL of 'Shop.OrderData.People'; select it or mark the member [ODataIgnore]");
+            "Member 'Shop.OrderData.PersonDto.Display' is not returned by the SQL of 'Shop.OrderData.People'; select it or mark the member [ODataIgnore]; a computed member needs the query to compute the column");
     }
 
     [Fact]
@@ -269,8 +269,8 @@ public sealed class SourceTests
         var run = RunDescribed(People(type), _peopleDescription);
 
         run.GeneratorDiagnostics.Where(d => d.Id == "OMSQL011").Select(d => d.GetMessage(CultureInfo.InvariantCulture)).Should().BeEquivalentTo(
-            "Member 'global::Shop.OrderData.PersonDto.Nick' is not returned by the SQL of 'Shop.OrderData.People'; select it or mark the member [ODataIgnore]",
-            "Member 'global::Shop.OrderData.PersonDto.Addresses' is not returned by the SQL of 'Shop.OrderData.People'; select it or mark the member [ODataIgnore]");
+            "Member 'Shop.OrderData.PersonDto.Nick' is not returned by the SQL of 'Shop.OrderData.People'; select it or mark the member [ODataIgnore]",
+            "Member 'Shop.OrderData.PersonDto.Addresses' is not returned by the SQL of 'Shop.OrderData.People'; select it or mark the member [ODataIgnore]");
     }
 
     [Fact]

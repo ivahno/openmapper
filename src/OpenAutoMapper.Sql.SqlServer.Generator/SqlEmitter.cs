@@ -377,7 +377,7 @@ internal static class SqlEmitter
                     || ambiguous.Contains(member.Name);
                 if (!covered)
                 {
-                    report(SqlDiagnostics.MemberWithoutColumn, new[] { method.QueryName, member.Name, element.TypeName, IgnoreAttributeFor(method) });
+                    report(SqlDiagnostics.MemberWithoutColumn, MemberWithoutColumnArguments(method, element, member));
                 }
             }
         }

@@ -38,7 +38,7 @@ internal static class SqlDiagnostics
         "Result column '{1}' of '{0}' has no member on '{2}'");
 
     public static readonly DiagnosticDescriptor MemberWithoutColumn = Error("OMSQL011", "Member without a result column",
-        "Member '{2}.{1}' is not returned by the SQL of '{0}'; select it or mark the member {3}");
+        "Member '{2}.{1}' is not returned by the SQL of '{0}'; select it or mark the member {3}{4}");
 
     public static readonly DiagnosticDescriptor TypeMismatch = Error("OMSQL012", "Column type or nullability doesn't fit the member",
         "'{1}' ({2}) in the SQL of '{0}' doesn't fit '{3}' ({4})");
