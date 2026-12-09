@@ -225,28 +225,23 @@ internal static class EntityReader
     }
 
     /// <summary>
-    /// The constructor with the most parameters that all match a public property by name (case-insensitively); members
-    /// it doesn't take go to the object initializer when they have a setter or init accessor the type can call.
+    /// The parameterless constructor, else the one with the most parameters that all match a public property by name
+    /// (case-insensitively). Members it doesn't take go to the object initializer when they have a setter or init
+    /// accessor the type can call. Sets <see cref="MemberModel.InInitializer"/>.
     /// </summary>
     private static ReaderModel? Reader(Compilation compilation, INamedTypeSymbol type, List<IPropertySymbol> properties, List<IPropertySymbol> memberSymbols, List<MemberModel> members)
     {
         IMethodSymbol? constructor = null;
         int[]? arguments = null;
-        foreach (var candidate in type.InstanceConstructors)
+        foreach (var candidate in type.InstanceConstructors.OrderBy(c => c.Parameters.Length == 0 ? 0 : 1).ThenByDescending(c => c.Parameters.Length))
         {
-            if (constructor is not null && candidate.Parameters.Length <= constructor.Parameters.Length)
-            {
-                continue;
-            }
-
             var matched = candidate.Parameters.Select(p => p.RefKind == RefKind.None ? Match(properties, p.Name) : null).ToList();
-            if (matched.Any(m => m is null) || candidate.Parameters.Any(p => SymbolEqualityComparer.Default.Equals(p.Type, type)))
+            if (matched.All(m => m is not null) && !candidate.Parameters.Any(p => SymbolEqualityComparer.Default.Equals(p.Type, type)))
             {
-                continue;
+                constructor = candidate;
+                arguments = matched.Select(m => memberSymbols.IndexOf(m!)).ToArray();
+                break;
             }
-
-            constructor = candidate;
-            arguments = matched.Select(m => memberSymbols.IndexOf(m!)).ToArray();
         }
 
         if (constructor is null)

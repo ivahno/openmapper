@@ -13,7 +13,7 @@ internal static class ODataDiagnostics
         "'{0}' is generic or nested in a generic type; an OData entity type can't be generic");
 
     public static readonly DiagnosticDescriptor NoKey = Error("OMODATA003", "[ODataEntity] type has no key",
-        "'{0}' has no key; mark a member [Key] (System.ComponentModel.DataAnnotations) or name it Id");
+        "'{0}' has no key; mark a non-nullable member [Key] (System.ComponentModel.DataAnnotations) or name it Id");
 
     public static readonly DiagnosticDescriptor UnsupportedMember = Error("OMODATA004", "Member type not supported by OData",
         "Member '{0}.{1}' has type '{2}', which OData can't expose; mark it [ODataIgnore] (complex types are not supported yet)");

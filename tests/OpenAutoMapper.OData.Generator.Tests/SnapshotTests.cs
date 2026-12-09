@@ -131,6 +131,43 @@ public sealed class SnapshotTests
         """, "Dog");
 
     [Fact]
+    public void A_parameterless_constructor_is_preferred_and_a_constructor_only_type_uses_its_constructor()
+    {
+        var run = GeneratorHarness.Run(GeneratorHarness.Usings + """
+
+            [ODataEntity]
+            public partial class Both
+            {
+                public Both() { }
+                public Both(int id, string name) { Id = id; Name = name; }
+                public int Id { get; set; }
+                public string Name { get; set; } = "none";
+            }
+
+            [ODataEntity]
+            public partial class CtorOnly
+            {
+                public CtorOnly(string name, int ID) { Id = ID; Name = name; }
+                public int Id { get; }
+                public string Name { get; }
+                public string? Note { get; set; }
+            }
+            """);
+
+        run.CompilationErrors.Should().BeEmpty();
+        run.GeneratedCodeWarnings.Should().BeEmpty();
+        run.Source("Both").Should().Contain("return new global::Both\n").And.Contain("Name = (i = o[1]) >= 0 ? r.GetString(i) : __odata_defaults.Name,");
+        run.Source("CtorOnly").Should().Contain("""
+                    return new global::CtorOnly(
+                        (i = o[1]) >= 0 ? r.GetString(i) : default!,
+                        (i = o[0]) >= 0 ? r.GetInt32(i) : default!)
+                    {
+                        Note = (i = o[2]) >= 0 ? (r.IsDBNull(i) ? null : r.GetString(i)) : default!,
+                    };
+            """);
+    }
+
+    [Fact]
     public void A_reference_type_in_a_nullable_oblivious_context_counts_as_nullable()
     {
         var run = GeneratorHarness.Run(GeneratorHarness.Usings + """
