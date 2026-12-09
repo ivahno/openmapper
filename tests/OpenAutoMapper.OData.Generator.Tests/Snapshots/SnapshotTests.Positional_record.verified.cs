@@ -27,10 +27,10 @@ partial record ProductDto : global::OpenAutoMapper.OData.IODataEntity<global::Ca
     static void global::OpenAutoMapper.OData.IODataEntity<global::Catalog.ProductDto>.WriteSelected(global::System.Text.Json.Utf8JsonWriter w, global::System.Data.Common.DbDataReader r, global::System.ReadOnlySpan<int> o)
     {
         int i;
-        if ((i = o[0]) >= 0) w.WriteNumber(__odata_members[0].JsonName, r.GetInt32(i));
-        if ((i = o[1]) >= 0) w.WriteString(__odata_members[1].JsonName, r.GetString(i));
-        if ((i = o[2]) >= 0) w.WriteNumber(__odata_members[2].JsonName, r.GetDecimal(i));
+        if ((i = o[0]) >= 0) { if (r.IsDBNull(i)) w.WriteNull(__odata_members[0].JsonName); else w.WriteNumber(__odata_members[0].JsonName, r.GetInt32(i)); }
+        if ((i = o[1]) >= 0) { if (r.IsDBNull(i)) w.WriteNull(__odata_members[1].JsonName); else w.WriteString(__odata_members[1].JsonName, r.GetString(i)); }
+        if ((i = o[2]) >= 0) { if (r.IsDBNull(i)) w.WriteNull(__odata_members[2].JsonName); else w.WriteNumber(__odata_members[2].JsonName, r.GetDecimal(i)); }
         if ((i = o[3]) >= 0) { if (r.IsDBNull(i)) w.WriteNull(__odata_members[3].JsonName); else global::OpenAutoMapper.OData.GeneratedCodeSupport.WriteDate(w, __odata_members[3].JsonName, r.GetFieldValue<global::System.DateOnly>(i)); }
-        if ((i = o[4]) >= 0) w.WriteString(__odata_members[4].JsonName, r.GetString(i));
+        if ((i = o[4]) >= 0) { if (r.IsDBNull(i)) w.WriteNull(__odata_members[4].JsonName); else w.WriteString(__odata_members[4].JsonName, r.GetString(i)); }
     }
 }

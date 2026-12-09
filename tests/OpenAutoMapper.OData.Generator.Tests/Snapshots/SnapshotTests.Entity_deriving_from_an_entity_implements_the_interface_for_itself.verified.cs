@@ -23,8 +23,8 @@ partial class Dog : global::OpenAutoMapper.OData.IODataEntity<global::Dog>
     static void global::OpenAutoMapper.OData.IODataEntity<global::Dog>.WriteSelected(global::System.Text.Json.Utf8JsonWriter w, global::System.Data.Common.DbDataReader r, global::System.ReadOnlySpan<int> o)
     {
         int i;
-        if ((i = o[0]) >= 0) w.WriteNumber(__odata_members[0].JsonName, r.GetInt32(i));
-        if ((i = o[1]) >= 0) w.WriteString(__odata_members[1].JsonName, r.GetString(i));
-        if ((i = o[2]) >= 0) w.WriteBoolean(__odata_members[2].JsonName, r.GetBoolean(i));
+        if ((i = o[0]) >= 0) { if (r.IsDBNull(i)) w.WriteNull(__odata_members[0].JsonName); else w.WriteNumber(__odata_members[0].JsonName, r.GetInt32(i)); }
+        if ((i = o[1]) >= 0) { if (r.IsDBNull(i)) w.WriteNull(__odata_members[1].JsonName); else w.WriteString(__odata_members[1].JsonName, r.GetString(i)); }
+        if ((i = o[2]) >= 0) { if (r.IsDBNull(i)) w.WriteNull(__odata_members[2].JsonName); else w.WriteBoolean(__odata_members[2].JsonName, r.GetBoolean(i)); }
     }
 }

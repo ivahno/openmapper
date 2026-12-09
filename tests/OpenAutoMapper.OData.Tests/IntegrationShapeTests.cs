@@ -1,4 +1,5 @@
 using System.Data.Common;
+using System.Text;
 using System.Text.Json;
 using FluentAssertions;
 using Npgsql;
@@ -13,7 +14,8 @@ namespace OpenAutoMapper.OData.Tests;
 
 /// <summary>
 /// Shapes the real generators produce that the sample's stand-ins don't: template slots in order of first appearance (a
-/// parameter used twice, one used only in the hoisted WITH), and an entity type built anew on each access.
+/// parameter used twice, one used only in the hoisted WITH), an entity type built anew on each access, and a column of
+/// unknown nullability under a non-nullable member.
 /// </summary>
 public class IntegrationShapeTests
 {
@@ -53,6 +55,27 @@ public class IntegrationShapeTests
         sql.Should().Be(
             "WITH recent AS (SELECT * FROM products WHERE since > @c)\nSELECT COUNT_BIG(*) FROM (\nSELECT p.id, p.name FROM recent p WHERE p.a = @a OR p.b = @b OR p.c = @a\n-- trailing comment\n\n) AS q;\n" +
             "WITH recent AS (SELECT * FROM products WHERE since > @c)\nSELECT q.[id] FROM (\nSELECT p.id, p.name FROM recent p WHERE p.a = @a OR p.b = @b OR p.c = @a\n-- trailing comment\n\n) AS q ORDER BY q.[id] OFFSET 0 ROWS FETCH NEXT @p1 ROWS ONLY");
+    }
+
+    [Theory]
+    [InlineData("postgres")]
+    [InlineData("sqlserver")]
+    public async Task A_NULL_is_written_as_null_whatever_the_members_nullability(string dialect)
+    {
+        // SQL Server describes a column read through a CTE or an expression as of unknown nullability, and binds it to a
+        // non-nullable member: a NULL can arrive there. The entity path's generated writer read it with the typed getter
+        // (a 500), where $apply wrote null.
+        var row = Table.Of(
+            ["id", "name", "total", "status", "flags", "created_at", "uid", "small", "big"],
+            [typeof(int), typeof(string), typeof(decimal), typeof(int), typeof(short), typeof(DateTimeOffset), typeof(Guid), typeof(byte), typeof(long)],
+            [1, null, null, null, null, null, null, null, null]);
+        var src = new Sources(new FakeSession(), new CannedDialect(dialect == "postgres" ? PostgresDialect.Instance : SqlServerDialect.Instance, _ => [row]));
+        var query = Composer.Query<TOrder>("$select=Id,Name,Total,Status,Flags,Created,Uid,Small,Big", Language.ODataRequestKind.Entity, "1");
+
+        using var response = await src.All(query, src.Orders(unknownTypes: true)).ExecuteAsync(null, default);
+
+        Encoding.UTF8.GetString(response.Body.Span).Should().EndWith(
+            "/$entity\",\"Id\":1,\"Name\":null,\"Total\":null,\"Status\":null,\"Flags\":null,\"Created\":null,\"Uid\":null,\"Small\":null,\"Big\":null}");
     }
 
     [Theory]
