@@ -4,11 +4,13 @@
   check  SETUPS.json          correctness first: the same rows (ids, counts, values) from the native sample and the
                               standard stack for every benchmark URL, on both tenants
   report OUT.json             the tables of docs/odata-benchmarks.md from a bench run
+  alloc  SETUPS.json OUT.json  only the allocation pass, merged into OUT.json
   bench  SETUPS.json OUT.json [--rounds N]
                               per setup and round: cold start (spawn -> first DB-backed 200, 5 spawns), an unmeasured
                               k6 warm-up, throughput (k6, concurrent keep-alive), sequential keep-alive latency
-                              (p50/p95/p99), RSS; then allocations per request on the JIT servers (startup hook,
-                              GC.GetTotalAllocatedBytes)
+                              (p50/p95/p99), RSS; then allocations per request (a startup hook reading
+                              GC.GetTotalAllocatedBytes on the JIT servers; the EventPipe allocation counter on every
+                              server when DOTNET_COUNTERS names dotnet-counters)
 
 SETUPS.json: {"name": {"label": ..., "argv": [...], "cwd": ..., "env": {...}, "probe": "path to the hook assembly or null"}}.
 Rounds interleave the setups (rotating the order), so noise from other work on the machine spreads over all of them.
@@ -49,7 +51,7 @@ WARM_S = 4               # unmeasured k6 load per URL before measuring, seconds:
 SEQ_WARM_S = 0.5         # sequential requests per URL right before its latency run, seconds
 LOAD_VUS = 16            # k6 virtual users (keep-alive connections)
 LOAD_S = 8               # k6 duration per URL, seconds
-ALLOC_N = 2000           # requests per allocation reading
+ALLOC_N = 3000           # requests per URL in the allocation run
 if os.environ.get("OAM_BENCH_QUICK"):   # a smoke test of the driver itself, not a measurement
     LAT_N, WARM_S, SEQ_WARM_S, LOAD_S, ALLOC_N = 50, 1, 0.2, 1, 100
 K6_SCRIPT = os.path.join(HERE, "load.js")
@@ -224,13 +226,20 @@ def measure_round(name, setup, work):
     return res
 
 
-def measure_allocations(name, setup, repeats=3):
-    """Bytes allocated per request (all threads, GC.GetTotalAllocatedBytes(precise)), median of `repeats` readings."""
-    p = spawn(setup, probe=True)
+def measure_allocations(name, setup, counters=None):
+    """
+    Bytes allocated per request, all threads, over ALLOC_N sequential requests per URL after a k6 warm-up, two ways:
+    - "hook": GC.GetTotalAllocatedBytes(precise: true) read through the startup hook before and after (JIT only);
+    - "counters": the runtime's dotnet.gc.heap.total_allocated counter through EventPipe (dotnet-counters), which also
+      works in a native binary: the per-second rates are summed over the window with idle gaps on both sides, minus
+      the idle rate measured first. With both on a JIT server, the two must agree (the driver prints the difference).
+    """
+    hook = bool(setup.get("probe"))
+    p = spawn(setup, probe=hook)
     t0 = time.perf_counter()
     while True:
         if p.poll() is not None:
-            raise SystemExit(f"FAIL: {name} exited with the allocation probe: {p.stderr.read().decode(errors='replace')[:500]}")
+            raise SystemExit(f"FAIL: {name} exited during the allocation run: {p.stderr.read().decode(errors='replace')[:500]}")
         try:
             c = http.client.HTTPConnection("127.0.0.1", PORT, timeout=10)
             if get(c, TYPICAL)[0] == 200:
@@ -238,29 +247,66 @@ def measure_allocations(name, setup, repeats=3):
         except OSError:
             time.sleep(0.01)
         if time.perf_counter() - t0 > 30:
-            raise SystemExit(f"FAIL: {name} did not start with the allocation probe")
-    try:
-        probe_read()
-    except OSError as e:
-        stop(p)
-        raise SystemExit(f"FAIL: the allocation probe of {name} does not answer on :{PROBE_PORT} ({e})")
+            raise SystemExit(f"FAIL: {name} did not start for the allocation run")
+    if hook:
+        try:
+            probe_read()
+        except OSError as e:
+            stop(p)
+            raise SystemExit(f"FAIL: the allocation probe of {name} does not answer on :{PROBE_PORT} ({e})")
+    work = os.environ.get("TMPDIR", "/tmp")
     for k, u in URLS.items():
-        throughput(u, os.path.join(os.environ.get("TMPDIR", "/tmp"), f"k6-alloc-{name}-{k}.json"), WARM_S)
-    out = {}
+        throughput(u, os.path.join(work, f"k6-alloc-{name}-{k}.json"), WARM_S)
+    gap = 3.5 if counters else 0
+    collector, trace = None, os.path.join(work, f"counters-{name}-{os.getpid()}.json")
+    if counters:
+        duration = int(12 + len(URLS) * (2 * gap + 1 + ALLOC_N * 0.003))   # dotnet-counters stops only at --duration
+        collector = subprocess.Popen([counters, "collect", "-p", str(p.pid), "--counters", "System.Runtime[dotnet.gc.heap.total_allocated]",
+                                      "--refresh-interval", "1", "--format", "json", "-o", trace,
+                                      "--duration", time.strftime("%H:%M:%S", time.gmtime(duration))],
+                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        time.sleep(2)
+    idle = (time.time(), None)
+    time.sleep(6 if counters else 0)
+    idle = (idle[0], time.time())
+    windows, out = {}, {}
     for k, u in URLS.items():
         warm(c, u, SEQ_WARM_S)
-        readings = []
-        for _ in range(repeats):
-            before = probe_read()
-            for _ in range(ALLOC_N):
-                status, _body = get(c, u)
-                if status != 200:
-                    raise SystemExit(f"FAIL: {status} during the allocation run of {u}")
-            readings.append((probe_read() - before) / ALLOC_N)
-        out[k] = statistics.median(readings)
+        time.sleep(gap)
+        before = probe_read() if hook else 0
+        ts = time.time()
+        for _ in range(ALLOC_N):
+            status, _body = get(c, u)
+            if status != 200:
+                raise SystemExit(f"FAIL: {status} during the allocation run of {u}")
+        windows[k] = (ts, time.time())
+        out[k] = {"hook": (probe_read() - before) / ALLOC_N} if hook else {}
+        time.sleep(gap)
     c.close()
+    if collector:
+        if collector.wait() != 0 or not os.path.exists(trace):
+            stop(p)
+            raise SystemExit(f"FAIL: dotnet-counters did not record {name}")
+        with open(trace) as f:
+            events = json.load(f)["Events"]
+        os.remove(trace)
+        from datetime import datetime
+        rates = [(datetime.fromisoformat(e["timestamp"]).timestamp(), e["value"]) for e in events
+                 if e["name"].startswith("dotnet.gc.heap.total_allocated")]
+        idle_rates = sorted(v for t, v in rates if idle[0] + 1 < t <= idle[1])
+        if not idle_rates:
+            stop(p)
+            raise SystemExit(f"FAIL: no counter values for {name} (is EventPipe available in this build?)")
+        if max(t for t, _ in rates) < windows[list(URLS)[-1]][1] + 2.5:
+            stop(p)
+            raise SystemExit(f"FAIL: the counter recording of {name} ended before the last window (raise its --duration)")
+        base = idle_rates[len(idle_rates) // 2]
+        for k, (ts, te) in windows.items():
+            sel = [v for t, v in rates if ts - 1.5 < t <= te + 2.5]
+            out[k]["counters"] = (sum(sel) - base * len(sel)) / ALLOC_N
     stop(p)
-    log(f"  {name}: bytes/request " + ", ".join(f"{k} {v:,.0f}" for k, v in out.items()))
+    log(f"  {name}: bytes/request " + ", ".join(
+        f"{k} " + " / ".join(f"{v:,.0f} ({m})" for m, v in r.items()) for k, r in out.items()))
     return out
 
 
@@ -435,11 +481,18 @@ def report(results):
                                      for n in names) + " |")
     if results["allocations"]:
         alloc = results["allocations"]
-        log(f"\nAllocated bytes per request (GC.GetTotalAllocatedBytes, all threads, {results['params']['alloc_requests']} requests, median of 3)\n")
-        log("| URL | " + " | ".join(label[n] for n in alloc) + " |")
-        log("|---|" + "---|" * len(alloc))
+        cols = [(n, m) for n in alloc for m in ("counters", "hook") if all(m in alloc[n][k] for k in results["urls"])]
+        log(f"\nAllocated bytes per request ({results['params']['alloc_requests']} sequential requests per URL after a k6 warm-up; "
+            "hook = GC.GetTotalAllocatedBytes(precise) through a startup hook, JIT only; counter = the runtime's "
+            "dotnet.gc.heap.total_allocated through EventPipe)\n")
+        log("| URL | " + " | ".join(f"{label[n]}, {'counter' if m == 'counters' else 'hook'}" for n, m in cols) + " |")
+        log("|---|" + "---|" * len(cols))
         for k in results["urls"]:
-            log(f"| {k} | " + " | ".join(f"{alloc[n][k]:,.0f}" for n in alloc) + " |")
+            log(f"| {k} | " + " | ".join(f"{alloc[n][k][m]:,.0f}" for n, m in cols) + " |")
+        both = [n for n in alloc if all("hook" in alloc[n][k] and "counters" in alloc[n][k] for k in results["urls"])]
+        for n in both:
+            worst = max(abs(alloc[n][k]["counters"] - alloc[n][k]["hook"]) / alloc[n][k]["hook"] for k in results["urls"])
+            log(f"\nCounter against hook on {label[n]}: largest difference {worst * 100:.1f}%")
     log("\nStationarity (p50 of the second half of each latency run against the first half; largest drift per setup):")
     for n in names:
         drift = max(abs(r[n]["latency"][k]["p50_second_half"] - r[n]["latency"][k]["p50_first_half"]) / r[n]["latency"][k]["p50_first_half"]
@@ -462,6 +515,15 @@ def main():
     if cmd == "check":
         sys.exit(0 if check(setups) else 1)
     out_path = sys.argv[3]
+    if cmd == "alloc":   # only the allocation pass, merged into an existing results file
+        with open(out_path) as f:
+            results = json.load(f)
+        results["allocations"] = {}
+        results["params"]["alloc_requests"] = ALLOC_N
+        allocations(setups, [n for n in setups if setups[n].get("argv")], results)
+        with open(out_path, "w") as f:
+            json.dump(results, f, indent=1)
+        return
     rounds = int(sys.argv[sys.argv.index("--rounds") + 1]) if "--rounds" in sys.argv else 3
     work = os.path.dirname(os.path.abspath(out_path))
     runnable = [n for n in setups if setups[n].get("argv")]
@@ -473,12 +535,18 @@ def main():
         results["rounds"].append({n: measure_round(n, setups[n], work) for n in order})
         with open(out_path, "w") as f:
             json.dump(results, f, indent=1)
-    log("allocations per request (JIT servers, startup hook):")
-    for n in runnable:
-        if setups[n].get("probe") and "error" not in results["rounds"][0][n]:
-            results["allocations"][n] = measure_allocations(n, setups[n])
+    allocations(setups, runnable, results)
     with open(out_path, "w") as f:
         json.dump(results, f, indent=1)
+
+
+def allocations(setups, names, results):
+    counters = os.environ.get("DOTNET_COUNTERS")
+    log("allocations per request (startup hook on the JIT servers; EventPipe counter " +
+        ("on every server)" if counters else "skipped: set DOTNET_COUNTERS to dotnet-counters)"))
+    for n in names:
+        if setups[n].get("probe") or counters:
+            results["allocations"][n] = measure_allocations(n, setups[n], counters)
 
 
 if __name__ == "__main__":

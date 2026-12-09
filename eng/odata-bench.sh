@@ -12,6 +12,8 @@
 # Database: its own PostgreSQL 18 (compose project oam-odata-bench, container oam-bench-pg, 127.0.0.1:35432), seeded
 # from the sample's harness/db/postgres/init.sql, removed at the end unless --keep.
 # Output: validation-screenshots/odata/logs/bench-comparison.txt (git-ignored) and the logs next to it.
+# Needs Docker, k6 and the .NET 11 SDK; macOS (sysctl, stat -f), as the dev machine. Installs dotnet-counters in a
+# temporary folder.
 # Usage: eng/odata-bench.sh [--rounds N] [--keep]
 set -euo pipefail
 
@@ -145,6 +147,11 @@ EOF
 
 echo "==> Correctness: the same rows from (a) and (c) for every benchmark URL (and (b) identical to (a))"
 "${PY[@]}" "$APP/bench/compare.py" check "$WORK/setups.json" || { echo "FAIL: the services disagree; not measuring"; exit 1; }
+
+echo "==> dotnet-counters (allocations through EventPipe, which the native binary supports too)"
+dotnet tool install dotnet-counters --tool-path "$WORK/tools" >"$LOGS/bench-tools.log" 2>&1 || { echo "FAIL: installing dotnet-counters"; cat "$LOGS/bench-tools.log"; exit 1; }
+export DOTNET_COUNTERS="$WORK/tools/dotnet-counters"
+echo "    dotnet-counters $("$DOTNET_COUNTERS" --version)"
 
 echo "==> Measuring: $ROUNDS rounds, setups interleaved"
 "${PY[@]}" "$APP/bench/compare.py" bench "$WORK/setups.json" "$WORK/results.json" --rounds "$ROUNDS"
