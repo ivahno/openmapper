@@ -73,8 +73,12 @@ public interface ISqlDialect
     /// <summary>The ESCAPE clause matching <see cref="EscapeLike"/>.</summary>
     string LikeEscapeClause { get; }
 
-    /// <summary>Appends a canonical function call; each argument writes itself.</summary>
-    void AppendFunction(SqlWriter writer, ScalarFunction scalarFunction, ReadOnlySpan<Action<SqlWriter>> arguments);
+    /// <summary>
+    /// Appends a canonical function call; each argument writes itself. <paramref name="argumentKind"/> is the kind of
+    /// the first argument (date parts of a DateTimeOffset are taken in UTC; of a DateTime, as stored). The call must
+    /// return null when an argument is null.
+    /// </summary>
+    void AppendFunction(SqlWriter writer, ScalarFunction scalarFunction, ValueKind argumentKind, ReadOnlySpan<Action<SqlWriter>> arguments);
 
     /// <summary>
     /// Appends an aggregate call; <paramref name="argument"/> is null for <c>$count</c>. The result has the kind
@@ -90,6 +94,12 @@ public interface ISqlDialect
 
     /// <summary>Runs the statements in one round trip; result sets come back in statement order.</summary>
     Task<ComposedReader> ExecuteReaderAsync(ISqlSession session, IReadOnlyList<ComposedStatement> statements, ParameterScope batchScope, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Whether the database rejected the data the composed expressions met (division by zero, an arithmetic overflow, an
+    /// invalid function argument): a client error, reported as 400, not a server failure.
+    /// </summary>
+    bool IsDataError(DbException exception);
 }
 
 /// <summary>Allocates placeholders for <see cref="SqlParam"/> instances and creates the typed provider parameters.</summary>
