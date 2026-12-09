@@ -7,7 +7,7 @@ nav_order: 12
 # OData Benchmarks
 
 **Status: preliminary.** These numbers come from a machine that was busy with other builds and test runs at the same
-time (load average 18 to 24 on 10 cores during the run). Each setup was measured in 3 interleaved rounds and the
+time: the load average on its 10 cores was 18 to 24 when the run started and 66 when it ended. Each setup was measured in 3 interleaved rounds and the
 tables show the median; the spread is in brackets. The coordinator will re-run `eng/odata-bench.sh` on a quiet
 machine before these numbers are quoted anywhere.
 
@@ -23,7 +23,9 @@ Microsoft.AspNetCore.OData + EF Core?
 - **On the simplest queries the gap is small, and on `$count` there is none.** `/$count` with a filter: p50 0.97 ms
   natively against 0.98 ms, which is equal within noise. `$apply=groupby`: 1.00 ms against 1.13 ms. `$top=10`,
   `$select` and `$orderby`+`$skip`: 25 to 30% slower on the standard stack. Under load it serves 77 to 86% of the
-  native throughput on these. The standard stack did not beat the native sample on any measurement here.
+  native throughput on these. In the medians of latency, throughput, allocations, startup and memory, the standard
+  stack did not beat the native sample anywhere. Its one smaller figure is on disk: 11.6 MiB of framework-dependent
+  app against the 18.2 MiB native binary, where the .NET runtime (113.6 MiB) is already installed.
 - **Allocations: the standard stack allocates 5 to 8 times more per request** (154 to 436 KB against 28 to 59 KB).
 - **Startup and memory are where Native AOT pays:** first database-backed 200 after 74 ms against 1,173 ms; 37 to
   42 MiB resident against 263 to 270 MiB.
@@ -31,7 +33,7 @@ Microsoft.AspNetCore.OData + EF Core?
   slightly faster: p50 1 to 8% lower, throughput 1 to 9% higher. AOT buys startup (74 ms against 311 ms) and memory
   (37 MiB against 126 MiB).
 - **The standard stack cannot be published with Native AOT.** With the repository's settings the build fails. With
-  warnings allowed it publishes with 99 trim/AOT warnings, then aborts at startup in Microsoft.OData.ModelBuilder.
+  warnings allowed it publishes, with 99 trim/AOT warning lines, then aborts at startup in Microsoft.OData.ModelBuilder.
 - **Check K4 (PLAN-odata.md), native sample, on this noisy machine:**
 
   | Check | Measured | Target | Result |
@@ -137,7 +139,7 @@ allocation counter, read with dotnet-counters: a native binary cannot load the h
 | orderby-skip | **33,149** | 33,247 | 185,976 | 5.6 |
 | groupby | **28,759** | 28,839 | 154,207 | 5.4 |
 
-The native sample allocates the same on the JIT as with AOT (within 0.5%).
+The native sample allocates the same on the JIT as with AOT (within 1%).
 
 ## Setups
 
@@ -261,8 +263,9 @@ Data/AppDb.cs(10,62): error IL3050: Using member 'Microsoft.EntityFrameworkCore.
 Program.cs(16,1): error IL2026: Using member 'Microsoft.Extensions.DependencyInjection.MvcServiceCollectionExtensions.AddControllers(IServiceCollection)' which has 'RequiresUnreferencedCodeAttribute' can break functionality when trimming application code. MVC does not currently support trimming or native AOT. https://aka.ms/aspnet/trimming
 ```
 
-**2. With `-p:TreatWarningsAsErrors=false` (the default of a new project), it publishes** a 45.0 MiB binary with 99
-distinct IL warning lines: 80 × IL2026, 2 × IL3050, 1 × IL3000, 9 × IL2104 and 7 × IL3053. Most IL2026 lines come
+**2. With `-p:TreatWarningsAsErrors=false` (the default of a new project), it publishes** a 45.0 MiB binary. The
+publish log has 99 distinct IL warning lines; three of them are the analyzer's copies of ILC warnings for the same call
+sites. By code: 80 × IL2026, 2 × IL3050, 1 × IL3000, 9 × IL2104 and 7 × IL3053. Most IL2026 lines come
 from MVC (model binding, application parts, diagnostics). These assemblies report trim (IL2104) or AOT (IL3053)
 warnings of their own: Microsoft.AspNetCore.Mvc, .Mvc.ApiExplorer, .Mvc.Core, .Mvc.DataAnnotations,
 **Microsoft.AspNetCore.OData**, **Microsoft.OData.Edm**, **Microsoft.OData.ModelBuilder**,
@@ -283,8 +286,8 @@ Unhandled exception. System.InvalidOperationException: The entity set 'Orders' i
 ```
 
 **A manual diagnostic probe, not part of the script or the measurements.** To see which layer fails next, the app's own
-assembly was rooted (`<TrimmerRootAssembly>`, through a targets file outside the repository; log
-`validation-screenshots/odata/logs/bench-publish-d3-rooted.log`). The binary then fails one step later, still in the
+assembly was rooted (`<TrimmerRootAssembly>`, through a targets file outside the repository; logs
+`validation-screenshots/odata/logs/bench-publish-d3-rooted.log` and `bench-run-d-rooted.log`). The binary then fails one step later, still in the
 OData model builder: `Enum.GetValues` needs an array type that AOT did not generate.
 
 ```text
@@ -310,8 +313,9 @@ For the same reason there is no (d) row in the results.
   it. The k6 figures are the most exposed, because the server, k6 and Docker's VM compete for the same cores. **Re-run
   `eng/odata-bench.sh` on a quiet machine before quoting these numbers.**
 - **Warm-up.** Each setup gets 4 s of k6 load per URL before anything is measured (4,700 to 32,000 requests per URL).
-  The latency runs are stationary for every setup: the median change of p50 from the first half of a run to the second
-  is +0.1% for (a), -1.3% for (b) and -1.7% for (c). So the JIT setups were measured at tier 1.
+  The median change of p50 from the first half of a latency run to the second is +0.1% for (a), -1.3% for (b) and
+  -1.7% for (c). The native binary cannot tier, so its figure is the noise level, and the JIT setups show no sign of
+  still warming up (`report` prints these).
 - **Versions.** The standard stack is EF Core 10.0.15 with Npgsql.EntityFrameworkCore.PostgreSQL 10.0.4 (Npgsql
   10.0.4), Microsoft.AspNetCore.OData 9.7.0, Microsoft.OData.Core 8.5.0 and Microsoft.OData.ModelBuilder 2.0.0, running
   on .NET 11.0.0 like the sample. These are the versions pinned in `Directory.Packages.props`. EF Core 11.0.1 and
@@ -323,14 +327,14 @@ For the same reason there is no (d) row in the results.
   differs: MVC controllers and `CreateBuilder` against minimal APIs and `CreateSlimBuilder`. Both are part of what each
   stack is.
 - **The dataset is small** (60 orders). Every query is dominated by fixed per-request costs (HTTP, parsing,
-  composition, the round trip, serialization), not by the database. With large tables both stacks would spend
-  relatively more time in PostgreSQL and the ratios would shrink.
+  composition, the round trip, serialization), not by the database. With large tables both stacks would spend more of
+  each request in PostgreSQL, so the ratios should shrink; that was not measured.
 - **Allocations** count everything the process allocates during the requests, Kestrel included. For (a) they come from
   the runtime's EventPipe counter: on (b) that counter agrees with the exact `GC.GetTotalAllocatedBytes` reading within
-  0.2%. The allocation pass ran right after the timed run on builds of the same commit, with the database
+  0.2%. The allocation pass ran right after the timed run, on builds of the same sources, with the database
   re-seeded identically.
-- **Cold start** is with warm OS file caches, after the first of 5 spawns. A first start after a reboot is slower for
-  every setup.
+- **Cold start** is measured with warm OS file caches: the binaries were just published, and every round spawns each
+  server 5 times. A first start after a reboot is slower for every setup.
 - **One machine, one OS:** Apple M1 Max (10 cores, 64 GiB), macOS 26.5.2, PostgreSQL 18.7 in Docker 29.8.2 (an arm64
   Linux VM), .NET SDK 11.0.100, k6 1.6.0, Python 3.11.5. The script is written for macOS (`sysctl`, `stat -f`).
 
