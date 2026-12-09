@@ -38,8 +38,13 @@
     <PackageVersion Include="Npgsql" Version="9.0.4" Condition="'$(TargetFramework)' == 'net8.0'" />
     <PackageVersion Include="Npgsql" Version="10.0.3" Condition="'$(TargetFramework)' != 'net8.0'" />
     <PackageVersion Include="Testcontainers.PostgreSql" Version="4.17.0" />
-    <!-- Benchmarks only (tests/OpenAutoMapper.Benchmarks.Sql). -->
+    <!-- Benchmarks only (tests/OpenAutoMapper.Benchmarks.Sql, tests/OpenAutoMapper.Benchmarks.OData.Comparison). -->
     <PackageVersion Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.4" />
+    <!-- OData comparison benchmark only (tests/OpenAutoMapper.Benchmarks.OData.Comparison): the standard stack the native
+         path is measured against (docs/odata-benchmarks.md). 9.7.0 is the latest stable (net8.0+, Microsoft.OData.Core 8.x);
+         Microsoft.OData.Core is pinned to the Microsoft.OData.Edm version above. -->
+    <PackageVersion Include="Microsoft.AspNetCore.OData" Version="9.7.0" />
+    <PackageVersion Include="Microsoft.OData.Core" Version="8.5.0" />
     <!-- T-SQL parser used by the SQL Server generator; merged into the generator assembly (ADR 0001 D2). -->
     <PackageVersion Include="Microsoft.SqlServer.TransactSql.ScriptDom" Version="180.154.0" />
     <PackageVersion Include="ILRepack.Lib.MSBuild.Task" Version="2.0.48" />

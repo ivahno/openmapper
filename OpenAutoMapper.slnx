@@ -24,6 +24,7 @@
     <Project Path="tests/OpenAutoMapper.Benchmarks/OpenAutoMapper.Benchmarks.csproj" />
     <Project Path="tests/OpenAutoMapper.Benchmarks.Aot/OpenAutoMapper.Benchmarks.Aot.csproj" />
     <Project Path="tests/OpenAutoMapper.Benchmarks.Sql/OpenAutoMapper.Benchmarks.Sql.csproj" />
+    <Project Path="tests/OpenAutoMapper.Benchmarks.OData.Comparison/OpenAutoMapper.Benchmarks.OData.Comparison.csproj" />
     <Project Path="tests/OpenAutoMapper.Projection.Tests/OpenAutoMapper.Projection.Tests.csproj" />
     <Project Path="tests/OpenAutoMapper.Runtime.Tests/OpenAutoMapper.Runtime.Tests.csproj" />
     <Project Path="tests/OpenAutoMapper.Sql.Tests/OpenAutoMapper.Sql.Tests.csproj" />
