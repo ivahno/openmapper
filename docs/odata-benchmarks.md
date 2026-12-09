@@ -6,10 +6,10 @@ nav_order: 12
 
 # OData Benchmarks
 
-**Status: preliminary.** These numbers come from a machine that was busy with other builds and test runs at the same
-time: the load average on its 10 cores was 18 to 24 when the run started and 66 when it ended. Each setup was measured in 3 interleaved rounds and the
-tables show the median; the spread is in brackets. The coordinator will re-run `eng/odata-bench.sh` on a quiet
-machine before these numbers are quoted anywhere.
+**Status: final.** Measured on commit 179e1f6, on an Apple M1 Max (10 cores, 64 GiB) with macOS 26.5.2. No other
+builds or agents ran during the run; desktop applications kept the 1-minute load average at 6 to 10 (6.35 at the start,
+8.00 at the end). Each setup was measured in 3 interleaved rounds; the tables show the median, with the range of the 3
+round values in brackets.
 
 The question: on the same data and the same URLs, how does the native OData path (the sample
 `samples/OpenAutoMapper.Samples.OData`, published with Native AOT) compare with the standard stack,
@@ -17,36 +17,37 @@ Microsoft.AspNetCore.OData + EF Core?
 
 ## Summary
 
-- **The native sample is about twice as fast as the standard stack on the sample's own queries.** Typical: p50
-  1.10 ms against 2.15 ms, and 7,097 against 3,448 requests/s. `$expand`: p50 1.42 ms against 2.44 ms. The typical and
-  expand URLs ask for `$count=true`, which costs the standard stack a second round trip.
-- **On the simplest queries the gap is small, and on `$count` there is none.** `/$count` with a filter: p50 0.97 ms
-  natively against 0.98 ms, which is equal within noise. `$apply=groupby`: 1.00 ms against 1.13 ms. `$top=10`,
-  `$select` and `$orderby`+`$skip`: 25 to 30% slower on the standard stack. Under load it serves 77 to 86% of the
-  native throughput on these. In the medians of latency, throughput, allocations, startup and memory, the standard
-  stack did not beat the native sample anywhere. Its one smaller figure is on disk: 11.6 MiB of framework-dependent
-  app against the 18.2 MiB native binary, where the .NET runtime (113.6 MiB) is already installed.
-- **Allocations: the standard stack allocates 5 to 8 times more per request** (154 to 436 KB against 28 to 59 KB).
-- **Startup and memory are where Native AOT pays:** first database-backed 200 after 74 ms against 1,173 ms; 37 to
-  42 MiB resident against 263 to 270 MiB.
-- **Native AOT is not what makes the sample fast once it is warm.** The same sample on the JIT (b) is as fast or
-  slightly faster: p50 1 to 8% lower, throughput 1 to 9% higher. AOT buys startup (74 ms against 311 ms) and memory
-  (37 MiB against 126 MiB).
+- **On the sample's own queries the native sample is 1.5 to 2 times as fast as the standard stack.** Typical: p50
+  0.99 ms against 1.98 ms, and 6,763 against 3,595 requests/s. `$expand`: p50 1.51 ms against 2.31 ms, and 5,369
+  against 2,953 requests/s. The typical and expand URLs ask for `$count=true`, which costs the standard stack a second
+  round trip.
+- **On the simplest queries the gap is small, and on `$count` the standard stack ties.** `/$count` with a filter: p50
+  0.95 ms on the standard stack against 1.01 ms natively, and under load it served more, 6,838 against 6,071
+  requests/s (the native rounds ranged from 5,897 to 8,033). `$apply=groupby`: 1.04 ms natively against 1.09 ms.
+  `$top=10`, `$select` and `$orderby`+`$skip`: 13 to 16% slower on the standard stack. Under load it serves 76 to 86% of
+  the native throughput on these and on groupby.
+- **Where else the standard stack is ahead: some tails, and the size on disk.** At p99 its `$expand` tail is shorter: 5.07 ms against 6.20 ms
+  natively (5.53 ms on the JIT). So is its `$select` p99 (2.44 against 2.58 ms), and its p95 on `$count` and `$select`
+  is level with the native one or slightly lower. On the typical URL its tail is twice the native one (p99 4.61
+  against 2.24 ms). On disk the framework-dependent app is smaller: 11.6 MiB against the 17.6 MiB native binary, where
+  the .NET runtime (113.6 MiB) is already installed.
+- **Allocations: the standard stack allocates 9 to 13 times more per request** (154 to 435 KB against 16 to 49 KB).
+- **Startup and memory are where Native AOT pays:** first database-backed 200 after 79 ms against 1,142 ms; 35 to
+  39 MiB resident against 251 to 270 MiB.
+- **Native AOT does not make warm requests faster.** The same sample on the JIT (b) has a p50 within 8% of (a) either
+  way (lower on five URLs, higher on typical and expand) and more throughput on every URL (2 to 13%, and 30% on
+  `$count`). What AOT buys is startup (79 ms against 292 ms) and memory (35 to 39 MiB against 120 to 124 MiB).
 - **The standard stack cannot be published with Native AOT.** With the repository's settings the build fails. With
   warnings allowed it publishes, with 99 trim/AOT warning lines, then aborts at startup in Microsoft.OData.ModelBuilder.
-- **Native sample, on this noisy machine:**
+- **Native sample:**
 
   | Check | Measured | Target | Result |
   |---|---|---|---|
-  | typical p50 | 1.10 ms | ≤ 1.5 ms | pass |
-  | `$expand` p50 | 1.42 ms | ≤ 2 ms | pass |
-  | cold start | 74 ms | ≤ 250 ms | pass |
-  | allocations | 28 to 59 KB per request | recorded | done |
+  | typical p50 | 0.99 ms | ≤ 1.5 ms | pass |
+  | `$expand` p50 | 1.51 ms | ≤ 2 ms | pass |
+  | cold start | 79 ms | ≤ 250 ms | pass |
+  | allocations | 16 to 49 KB per request | recorded | done |
   | comparison with Microsoft.AspNetCore.OData + EF Core | this page | done | done |
-
-  The same binary's earlier `eng/odata-harness/bench.py` figures were 79 ms, 1.10 ms and 1.41 ms. That this run matches them
-  suggests the sequential latencies were not badly distorted by the load on the machine. Throughput (k6, the server and
-  Docker's VM share the CPUs) is more exposed to it.
 
 ## Results
 
@@ -58,14 +59,14 @@ every setup. (d) does not appear: it does not start.
 
 | Setup | Cold start to first DB-backed 200 | RSS after the k6 load | RSS after the latency runs | On disk |
 |---|---|---|---|---|
-| (a) native sample, AOT | **74 ms** (51-90) | **42 MiB** (41-42) | **37 MiB** (36-38) | **18.2 MiB** (one file) |
-| (b) native sample, JIT | 311 ms (297-315) | 130 MiB (129-131) | 126 MiB (124-128) | 2.8 MiB + shared runtime 113.6 MiB |
-| (c) AspNetCore.OData + EF Core, JIT | 1,173 ms (1,162-1,186) | 270 MiB (266-274) | 263 MiB (260-265) | 11.6 MiB + shared runtime 113.6 MiB |
+| (a) native sample, AOT | **79 ms** (75-81) | **39 MiB** (39-40) | **35 MiB** (35-36) | **17.6 MiB** (one file) |
+| (b) native sample, JIT | 292 ms (274-300) | 124 MiB (124-124) | 120 MiB (120-121) | 2.8 MiB + shared runtime 113.6 MiB |
+| (c) AspNetCore.OData + EF Core, JIT | 1,142 ms (1,073-1,159) | 270 MiB (266-270) | 251 MiB (247-255) | 11.6 MiB + shared runtime 113.6 MiB |
 | (d) AspNetCore.OData + EF Core, AOT | does not start | | | 45.0 MiB (one file) |
 
-Cold start is the median of 15 spawns, 5 per round, with warm OS file caches. The RSS figures come after 16
-concurrent connections of load, so they are not comparable with `bench.py`'s 45 MiB, which it takes after 440
-sequential requests.
+Cold start is the median of 15 spawns, 5 per round (the range is that of the 3 round medians), with warm OS file
+caches. The RSS figures come after 16 concurrent connections of load, so they are not comparable with `bench.py`'s RSS,
+which it takes after 440 sequential requests.
 
 ### Sequential keep-alive latency, p50 (ms)
 
@@ -73,28 +74,28 @@ sequential requests.
 
 | URL | (a) native, AOT | (b) native, JIT | (c) AspNetCore.OData + EF Core | (c) / (a) |
 |---|---|---|---|---|
-| typical | **1.10** (1.07-1.13) | 1.08 (1.03-1.08) | 2.15 (1.81-2.19) | 1.95 |
-| expand | **1.42** (1.40-1.72) | 1.41 (1.37-1.42) | 2.44 (2.40-2.50) | 1.72 |
-| top10 | **1.05** (1.03-1.06) | 0.97 (0.97-1.03) | 1.33 (1.32-1.41) | 1.27 |
-| count | **0.97** (0.95-0.99) | 0.91 (0.91-0.97) | 0.98 (0.93-1.13) | 1.01 |
-| select3 | **0.98** (0.97-1.00) | 0.94 (0.91-0.97) | 1.23 (1.18-1.57) | 1.26 |
-| orderby-skip | **1.05** (1.05-1.22) | 1.00 (0.98-1.00) | 1.37 (1.32-1.80) | 1.30 |
-| groupby | **1.00** (1.00-1.17) | 0.95 (0.92-0.95) | 1.13 (1.13-1.36) | 1.13 |
+| typical | **0.99** (0.96-1.20) | 1.00 (0.99-1.22) | 1.98 (1.94-2.01) | 2.00 |
+| expand | **1.51** (1.47-1.58) | 1.63 (1.35-1.72) | 2.31 (2.22-2.43) | 1.53 |
+| top10 | **1.10** (0.90-1.17) | 1.01 (0.99-1.08) | 1.25 (1.18-1.34) | 1.13 |
+| count | **1.01** (0.93-1.06) | 1.00 (0.96-1.01) | 0.95 (0.93-0.97) | 0.94 |
+| select3 | **1.01** (0.94-1.08) | 0.98 (0.96-1.01) | 1.17 (1.14-1.19) | 1.16 |
+| orderby-skip | **1.13** (0.96-1.13) | 1.08 (1.03-1.11) | 1.30 (1.23-1.31) | 1.16 |
+| groupby | **1.04** (0.94-1.09) | 1.00 (0.99-1.05) | 1.09 (0.99-1.13) | 1.04 |
 
 ### Sequential keep-alive latency, p95 and p99 (ms)
 
 | URL | (a) p95 | (b) p95 | (c) p95 | (a) p99 | (b) p99 | (c) p99 |
 |---|---|---|---|---|---|---|
-| typical | 1.55 | 1.36 | 3.15 | 2.52 | 2.38 | 6.59 |
-| expand | 3.20 | 3.17 | 4.85 | 7.42 | 8.15 | 7.65 |
-| top10 | 1.76 | 1.65 | 2.60 | 4.04 | 4.28 | 5.37 |
-| count | 1.35 | 1.54 | 1.60 | 2.56 | 2.68 | 3.36 |
-| select3 | 1.24 | 1.69 | 1.83 | 2.06 | 3.46 | 4.39 |
-| orderby-skip | 1.52 | 1.45 | 2.51 | 3.22 | 2.95 | 6.08 |
-| groupby | 1.44 | 1.59 | 1.56 | 2.92 | 2.74 | 3.01 |
+| typical | 1.47 | 1.78 | 2.71 | 2.24 | 2.99 | 4.61 |
+| expand | 2.85 | 3.53 | 3.62 | 6.20 | 5.53 | 5.07 |
+| top10 | 1.51 | 1.65 | 1.57 | 2.38 | 2.60 | 2.81 |
+| count | 1.39 | 1.49 | 1.35 | 2.14 | 2.71 | 2.89 |
+| select3 | 1.58 | 1.50 | 1.52 | 2.58 | 2.86 | 2.44 |
+| orderby-skip | 1.58 | 1.88 | 1.70 | 2.11 | 4.14 | 2.60 |
+| groupby | 1.40 | 1.75 | 1.48 | 2.11 | 3.58 | 2.26 |
 
-The tails are where the busy machine shows most (the full ranges are in the raw log). At p99 the expand URL is a
-tie: 7.42, 8.15 and 7.65 ms. So is groupby, at 2.92, 2.74 and 3.01 ms.
+The tails vary most between rounds (the ranges are in the raw log). At p99 the standard stack has the shortest
+`$expand` tail of the three setups: 5.07 ms, against 6.20 ms natively and 5.53 ms on the JIT.
 
 ### Throughput (requests/s)
 
@@ -102,44 +103,44 @@ k6, 16 keep-alive connections, 8 s per URL. Every response was a 200.
 
 | URL | (a) native, AOT | (b) native, JIT | (c) AspNetCore.OData + EF Core | (c) / (a) |
 |---|---|---|---|---|
-| typical | 7,097 (5,003-7,189) | 7,287 (6,986-7,306) | 3,448 (3,129-3,542) | 0.49 |
-| expand | 5,285 (2,162-5,587) | 5,641 (5,478-5,721) | 2,791 (1,561-2,836) | 0.53 |
-| top10 | 7,078 (4,176-7,159) | 7,455 (6,020-7,480) | 5,504 (4,667-5,545) | 0.78 |
-| count | 8,269 (8,211-8,503) | 8,379 (8,231-8,499) | 6,851 (6,826-7,248) | 0.83 |
-| select3 | 7,396 (7,232-7,723) | 8,070 (7,857-8,108) | 5,689 (5,577-5,750) | 0.77 |
-| orderby-skip | 6,958 (5,948-7,204) | 7,484 (7,404-7,492) | 5,367 (5,010-5,405) | 0.77 |
-| groupby | 7,470 (7,129-8,033) | 8,052 (7,712-8,156) | 6,450 (6,371-6,586) | 0.86 |
+| typical | 6,763 (5,477-6,836) | 6,891 (6,838-6,991) | 3,595 (3,261-3,652) | 0.53 |
+| expand | 5,369 (4,164-5,628) | 5,545 (5,392-5,641) | 2,953 (2,660-3,026) | 0.55 |
+| top10 | 6,418 (5,516-6,888) | 7,058 (7,003-7,078) | 5,538 (5,154-5,735) | 0.86 |
+| count | 6,071 (5,897-8,033) | 7,921 (7,877-8,070) | 6,838 (6,423-6,956) | 1.13 |
+| select3 | 6,643 (5,524-7,352) | 7,511 (7,440-7,586) | 5,737 (5,430-5,930) | 0.86 |
+| orderby-skip | 6,775 (4,941-6,806) | 7,019 (6,880-7,239) | 5,182 (4,670-5,203) | 0.76 |
+| groupby | 7,247 (5,597-7,482) | 7,431 (7,379-8,252) | 6,089 (5,662-6,379) | 0.84 |
 
 Latency under that load, p50 / p99 (ms):
 
 | URL | (a) native, AOT | (b) native, JIT | (c) AspNetCore.OData + EF Core |
 |---|---|---|---|
-| typical | 2.05 / 4.92 | 1.98 / 4.92 | 3.94 / 10.25 |
-| expand | 2.70 / 6.90 | 2.56 / 6.42 | 4.93 / 12.05 |
-| top10 | 2.00 / 6.26 | 1.92 / 5.19 | 2.38 / 7.74 |
-| count | 1.73 / 3.94 | 1.71 / 4.19 | 1.79 / 6.41 |
-| select3 | 1.89 / 5.34 | 1.77 / 4.83 | 2.19 / 8.03 |
-| orderby-skip | 2.04 / 5.70 | 1.92 / 5.05 | 2.46 / 7.58 |
-| groupby | 1.90 / 5.14 | 1.78 / 4.61 | 2.00 / 6.83 |
+| typical | 2.15 / 5.26 | 2.11 / 4.99 | 3.94 / 10.07 |
+| expand | 2.71 / 6.67 | 2.60 / 6.62 | 4.77 / 11.56 |
+| top10 | 2.12 / 6.44 | 2.04 / 5.44 | 2.44 / 7.28 |
+| count | 2.20 / 5.80 | 1.84 / 4.10 | 1.91 / 6.07 |
+| select3 | 2.05 / 6.87 | 1.91 / 4.69 | 2.25 / 7.55 |
+| orderby-skip | 2.13 / 5.55 | 2.06 / 5.20 | 2.53 / 8.86 |
+| groupby | 2.00 / 4.83 | 1.95 / 4.68 | 2.17 / 7.02 |
 
 ### Allocations per request (bytes)
 
 3,000 sequential requests per URL, after a k6 warm-up. Everything the process allocates during the requests is
 counted, Kestrel included. (b) and (c) are the exact reading through the startup hook. (a) is the runtime's EventPipe
 allocation counter, read with dotnet-counters: a native binary cannot load the hook. Measured both ways on (b) and
-(c), the counter agrees with the hook within 0.2% on every URL.
+(c), the counter agrees with the hook within 0.6% on (b) and 0.8% on (c), on every URL.
 
 | URL | (a) native, AOT | (b) native, JIT | (c) AspNetCore.OData + EF Core | (c) / (a) |
 |---|---|---|---|---|
-| typical | **37,948** | 37,795 | 256,607 | 6.8 |
-| expand | **58,953** | 58,591 | 435,523 | 7.4 |
-| top10 | **31,540** | 31,613 | 161,959 | 5.1 |
-| count | **27,755** | 27,725 | 181,395 | 6.5 |
-| select3 | **28,238** | 28,213 | 220,539 | 7.8 |
-| orderby-skip | **33,149** | 33,247 | 185,976 | 5.6 |
-| groupby | **28,759** | 28,839 | 154,207 | 5.4 |
+| typical | **26,587** | 25,980 | 256,579 | 9.7 |
+| expand | **48,753** | 47,786 | 435,485 | 8.9 |
+| top10 | **18,872** | 18,461 | 161,851 | 8.6 |
+| count | **16,346** | 15,848 | 181,245 | 11.1 |
+| select3 | **16,884** | 16,376 | 220,148 | 13.0 |
+| orderby-skip | **20,563** | 20,099 | 185,979 | 9.0 |
+| groupby | **17,347** | 16,957 | 153,999 | 8.9 |
 
-The native sample allocates the same on the JIT as with AOT (within 1%).
+The native sample allocates 2 to 3% less on the JIT than with AOT (counter against counter, 1.6 to 3.3%).
 
 ## Setups
 
@@ -241,7 +242,7 @@ gaps between URLs. On the JIT setups the app's assembly is loaded into the serve
 that reports `GC.GetTotalAllocatedBytes(precise: true)` on a local port, and the driver reads it before and after. On
 every setup, the native binary included (it has EventPipe), dotnet-counters records the runtime's
 `dotnet.gc.heap.total_allocated` counter each second, and the driver sums it over each window minus the idle rate. Where
-both exist they agree within 0.2%. The count includes everything the process allocates in the window: Kestrel, the
+both exist they agree within 0.8%. The count includes everything the process allocates in the window: Kestrel, the
 OData layer, EF Core or the native composer, Npgsql, and the JSON writer.
 
 **Sizes:** the native binary (symbols excluded); for the JIT setups the framework-dependent publish folder, which also
@@ -286,9 +287,8 @@ Unhandled exception. System.InvalidOperationException: The entity set 'Orders' i
 ```
 
 **A manual diagnostic probe, not part of the script or the measurements.** To see which layer fails next, the app's own
-assembly was rooted (`<TrimmerRootAssembly>`, through a targets file outside the repository; logs
-`validation-screenshots/odata/logs/bench-publish-d3-rooted.log` and `bench-run-d-rooted.log`). The binary then fails one step later, still in the
-OData model builder: `Enum.GetValues` needs an array type that AOT did not generate.
+assembly was rooted (`<TrimmerRootAssembly>`, through a targets file outside the repository), once, before this run; its
+logs are not among this run's. The binary then fails one step later, still in the OData model builder: `Enum.GetValues` needs an array type that AOT did not generate.
 
 ```text
 Unhandled exception. System.NotSupportedException: 'OpenAutoMapper.Benchmarks.OData.Comparison.OrderStatus[]' is missing native code or metadata. This can happen for code that is not compatible with trimming or AOT. ...
@@ -308,13 +308,17 @@ For the same reason there is no (d) row in the results.
 
 ## Caveats
 
-- **The machine was busy.** Other agents were building and running tests on it at the same time: the load average was
-  18 to 24 at the start and 66 at the end, on 10 cores. Interleaved rounds and medians soften this, they don't remove
-  it. The k6 figures are the most exposed, because the server, k6 and Docker's VM compete for the same cores. **Re-run
-  `eng/odata-bench.sh` on a quiet machine before quoting these numbers.**
-- **Warm-up.** Each setup gets 4 s of k6 load per URL before anything is measured (4,700 to 32,000 requests per URL).
-  The median change of p50 from the first half of a latency run to the second is +0.1% for (a), -1.3% for (b) and
-  -1.7% for (c). The native binary cannot tier, so its figure is the noise level, and the JIT setups show no sign of
+- **Conditions.** No other builds, test runs or agents ran during the run; desktop applications did. The 1-minute load
+  average was 6.35 at the start and 8.00 at the end, on 10 cores (`uptime`'s 5- and 15-minute averages read 11 to 15;
+  at the end they also cover the benchmark's own processes). Interleaved rounds and medians soften such load, they
+  don't remove it. The k6 figures are the most exposed, because the server, k6 and Docker's VM share the cores: (a)'s
+  throughput varied most between rounds (5,897 to 8,033 requests/s on `$count`).
+- **Code.** Measured on commit 179e1f6. The commits after it change the measured code in two small ways, not measured:
+  the generated writer checks every member for NULL (one `IsDBNull` call more per non-nullable member and row), and a
+  request allocates one small object fewer.
+- **Warm-up.** Each setup gets 4 s of k6 load per URL before anything is measured (5,100 to 32,800 requests per URL).
+  The median change of p50 from the first half of a latency run to the second is -0.2% for (a), +0.8% for (b) and
+  -0.2% for (c). The native binary cannot tier, so its figure is the noise level, and the JIT setups show no sign of
   still warming up (`report` prints these).
 - **Versions.** The standard stack is EF Core 10.0.15 with Npgsql.EntityFrameworkCore.PostgreSQL 10.0.4 (Npgsql
   10.0.4), Microsoft.AspNetCore.OData 9.7.0, Microsoft.OData.Core 8.5.0 and Microsoft.OData.ModelBuilder 2.0.0, running
@@ -331,8 +335,7 @@ For the same reason there is no (d) row in the results.
   each request in PostgreSQL, so the ratios should shrink; that was not measured.
 - **Allocations** count everything the process allocates during the requests, Kestrel included. For (a) they come from
   the runtime's EventPipe counter: on (b) that counter agrees with the exact `GC.GetTotalAllocatedBytes` reading within
-  0.2%. The allocation pass ran right after the timed run, on builds of the same sources, with the database
-  re-seeded identically.
+  0.6%. The allocation pass ran in the same run, right after the timed rounds, on the same binaries and database.
 - **Cold start** is measured with warm OS file caches: the binaries were just published, and every round spawns each
   server 5 times. A first start after a reboot is slower for every setup.
 - **One machine, one OS:** Apple M1 Max (10 cores, 64 GiB), macOS 26.5.2, PostgreSQL 18.7 in Docker 29.8.2 (an arm64
@@ -340,7 +343,7 @@ For the same reason there is no (d) row in the results.
 
 ## Reproduce
 
-Docker, k6 and the .NET 11 SDK; about 30 minutes:
+Docker, k6 and the .NET 11 SDK; about 40 minutes:
 
 ```sh
 eng/odata-bench.sh               # 3 rounds; --rounds N, --keep (leave the database running)
