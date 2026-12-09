@@ -6,7 +6,9 @@ namespace OpenAutoMapper.OData.Language;
 /// <summary>
 /// One request's expression budget (ADR 0004 D8): nodes (<see cref="ODataLimits.MaxNodeCount"/>) and any/all operators
 /// (<see cref="ODataLimits.MaxAnyAllCount"/>) are counted over $filter, every $apply step, every $expand option at every
-/// level and every expansion of a parameter alias together, so spreading an expression over options asks no more.
+/// level and every expansion of a parameter alias together, so spreading an expression over options asks no more. An
+/// $apply aggregate costs two nodes (its expression and its alias) and a $orderby key one: after $apply the client names
+/// the output members, so the member table alone doesn't bound the sort keys.
 /// </summary>
 internal sealed class ExpressionBudget(ODataLimits limits)
 {
@@ -15,6 +17,15 @@ internal sealed class ExpressionBudget(ODataLimits limits)
     public int Nodes { get; set; }
 
     public int AnyAll { get; set; }
+
+    /// <summary>Counts one node, or throws a 400 (LimitExceeded) at the lexer's position.</summary>
+    public void Count(Lexer lx)
+    {
+        if (++Nodes > Limits.MaxNodeCount)
+        {
+            throw lx.Error("LimitExceeded", $"The request's expressions have more than {Limits.MaxNodeCount.ToString(CultureInfo.InvariantCulture)} nodes in all (MaxNodeCount covers $filter, $apply, $orderby, $expand and parameter aliases together)");
+        }
+    }
 }
 
 /// <summary>
@@ -102,13 +113,7 @@ internal sealed class FilterParser
 
     public Expr ParseBoolExpr() => Bool(ParseOr());
 
-    private void Count()
-    {
-        if (++_budget.Nodes > _limits.MaxNodeCount)
-        {
-            throw _lx.Error("LimitExceeded", $"The request's expressions have more than {_limits.MaxNodeCount.ToString(CultureInfo.InvariantCulture)} nodes in all (MaxNodeCount covers $filter, $apply, $expand and parameter aliases together)");
-        }
-    }
+    private void Count() => _budget.Count(_lx);
 
     private void Enter()
     {

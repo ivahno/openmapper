@@ -1025,3 +1025,20 @@ CASES += [
          check=lambda b, c: expect([r["Id"] for r in b["value"]] == [cu["id"] for cu in customers_of(c) if any(
              o["customer_id"] == cu["id"] and o["priority"] == "Urgent" for o in c.orders())], f"{b}")),
 ]
+
+
+def _aggregates(n):
+    return "groupby((Id),aggregate(" + ",".join(f"$count as a{i}" for i in range(n)) + "))"
+
+
+S13 = 13
+CASES += [
+    # Security review round 3, F4: after $apply the client names the members, so each aggregate (expression and alias,
+    # two nodes) and each $orderby key (one) counts toward MaxNodeCount (100); 125 aliases sorted on was 126 ORDER BY keys.
+    Case("err-apply-aggregate-aliases-over-node-budget", "/odata/Orders", {"$apply": _aggregates(125), "$orderby": ",".join(f"a{i}" for i in range(125))},
+         status=400, stage=S13),
+    Case("apply-aggregates-and-orderby-keys-within-node-budget", "/odata/Orders", {"$apply": _aggregates(34), "$orderby": ",".join(f"a{i}" for i in range(31)) + ",Id"},
+         stage=S13, check=lambda b, c: expect([r["Id"] for r in b["value"]] == sorted(o["id"] for o in c.orders()) and all(r["a33"] == 1 for r in b["value"]), f"{b['value'][:2]}")),
+    Case("err-apply-aggregates-and-orderby-keys-over-node-budget", "/odata/Orders", {"$apply": _aggregates(34), "$orderby": ",".join(f"a{i}" for i in range(33))},
+         status=400, stage=S13),
+]

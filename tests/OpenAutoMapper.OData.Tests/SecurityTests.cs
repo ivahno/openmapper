@@ -127,6 +127,28 @@ public class SecurityTests
     }
 
     [Fact]
+    public void Apply_aggregates_their_aliases_and_orderby_keys_count_against_the_node_budget()
+    {
+        // Security review round 3, F4: after $apply the client names the output members, so one key per member didn't bound
+        // $orderby: groupby((Id),aggregate($count as a0,…,a124))&$orderby=a0,…,a124 sorted on 126 keys (2 s on 1M rows).
+        var aliases = Enumerable.Range(0, 125).Select(i => "a" + i.ToString(System.Globalization.CultureInfo.InvariantCulture)).ToArray();
+        string Apply(int n) => "$apply=groupby((Id),aggregate(" + string.Join(",", aliases.Take(n).Select(a => "$count as " + a)) + "))";
+        string OrderBy(int n) => "&$orderby=" + string.Join(",", aliases.Take(n));
+
+        var e = Assert.Throws<ODataException>(() => Composer.Query<TOrder>(Apply(125) + OrderBy(125)));
+        (e.Status, e.Code, e.Target).Should().Be((400, "LimitExceeded", "$apply"));
+        e.Message.Should().StartWith("The request's expressions have more than 100 nodes in all (MaxNodeCount covers $filter, $apply, $orderby, $expand and parameter aliases together)");
+
+        // An aggregate is two nodes (its expression and its alias), a $orderby key one: 34 aggregates and 32 keys are 100.
+        Composer.Query<TOrder>(Apply(34) + OrderBy(32)).Plan.OrderBy.Should().HaveCount(32);
+        Assert.Throws<ODataException>(() => Composer.Query<TOrder>(Apply(34) + OrderBy(33))).Target.Should().Be("$orderby");
+        Assert.Throws<ODataException>(() => Composer.Query<TOrder>(Apply(51))).Target.Should().Be("$apply");
+
+        // A member named again is still free (it adds no key), so an entity set's $orderby stays bounded by its members.
+        Composer.Query<TOrder>(Apply(34) + OrderBy(32) + "," + string.Join(",", Enumerable.Repeat("a0", 50))).Plan.OrderBy.Should().HaveCount(32);
+    }
+
+    [Fact]
     public void Expression_size_and_nesting_are_bounded()
     {
         var wide = "$filter=" + string.Join(" or ", Enumerable.Range(0, 60).Select(i => "Id eq " + i));

@@ -384,12 +384,15 @@ The Npgsql 42601 result, OMSQL022 and the numbers come from the author's logs.
     MaxInItems (it couldn't fire while at least MaxNodeCount: each item is a node) and MaxApplyTransformations (each
     `filter` step is at least one node) are removed; MaxNodeCount bounds both, and tests keep the reviewer's inputs
     400s. *Final review:* MaxOrderByKeys is removed. A member named again in `$orderby` is ignored, so the member
-    table bounds the keys (a test sorts on every member 40 times and gets one key each; an unknown member stays a
-    400).
+    table bounds the keys of an entity set (a test sorts on every member 40 times and gets one key each; an unknown
+    member stays a 400). *Security review round 3 (F4):* that holds for an entity set, not after `$apply`, whose output
+    members the client names: `groupby((Id),aggregate($count as a0,…,a124))&$orderby=a0,…,a124` sorted on 126 keys.
+    Each aggregate now costs two nodes of MaxNodeCount (its expression and its alias) and each `$orderby` key one, so
+    MaxNodeCount bounds them too (a member named again still adds no key and costs nothing).
   - **Limits added by the 1.3.0 security review** (overridable unless marked fixed):
-    - MaxNodeCount and MaxAnyAllCount (10) are budgets of the whole request: `$filter`, every `$apply` step, every
-      `$expand` option at every level and every expansion of a parameter alias count together. MaxAnyAllDepth stays a
-      nesting limit within one expression.
+    - MaxNodeCount and MaxAnyAllCount (10) are budgets of the whole request: `$filter`, every `$apply` step (its
+      aggregates and their aliases included), `$orderby` keys, every `$expand` option at every level and every
+      expansion of a parameter alias count together. MaxAnyAllDepth stays a nesting limit within one expression.
     - Function calls nest at most 8 deep in an expression (fixed since review round 2: a higher value only brought back
       SQL Server's 32-nested-subquery errors); MaxApplyTransformations 10 (removed in round 2, see above).
     - MaxSqlLength 256 KiB: the SQL of one round trip, checked while it is written. Every dialect template writes each

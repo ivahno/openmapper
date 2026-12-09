@@ -29,8 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   input yields a 400 that names the reason, never a 500. SQL Server's `indexof` no longer writes its arguments twice
   (nested calls doubled the SQL per level), and new limits cap function nesting (fixed at 8), composed SQL
   (`MaxSqlLength`), any/all operators and parameters per round trip, and the rows and bytes of a response
-  (`MaxResponseRows`, `MaxResponseBytes`). `MaxNodeCount` covers the whole request, `in` lists and `$apply` steps
-  included. `@odata.context` and `@odata.nextLink` no longer come from the `Host` header: they are path-absolute unless
+  (`MaxResponseRows`, `MaxResponseBytes`). `MaxNodeCount` covers the whole request, `in` lists, `$apply` steps and
+  aggregates (with their aliases) and `$orderby` keys included. `@odata.context` and `@odata.nextLink` no longer come from the `Host` header: they are path-absolute unless
   `MapODataService` is given a `serviceRoot`, which may hold no user information. Timeouts are a 503, and so is a
   connection pool with no free connection in time (with `Retry-After`, logged as one warning line, not a 500 with a
   stack trace). Option names compare ignoring ASCII case only. LIKE escapes with `!`. PostgreSQL sends the CLR's date

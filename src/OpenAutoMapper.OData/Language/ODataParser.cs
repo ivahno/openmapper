@@ -173,7 +173,7 @@ internal static class ODataParser
     {
         var limits = budget.Limits;
         var filter = get("filter") is { } f ? ParseFilter(f, scope, prefix + "$filter", budget, aliases) : null;
-        var orderBy = get("orderby") is { } ob ? ParseOrderBy(ob, scope, prefix + "$orderby") : [];
+        var orderBy = get("orderby") is { } ob ? ParseOrderBy(ob, scope, prefix + "$orderby", budget) : [];
         var expand = get("expand") is { } ex ? ParseExpand(ex, scope.Entity!, budget, aliases, depth) : [];
         var (select, explicitSelect) = get("select") is { } s ? ParseSelect(s, scope, expand, prefix + "$select") : (scope.Members, false);
         return new QueryOptions
@@ -319,7 +319,7 @@ internal static class ODataParser
 
     // ---------------- $orderby ----------------
 
-    private static OrderKey[] ParseOrderBy(string text, Scope scope, string target)
+    private static OrderKey[] ParseOrderBy(string text, Scope scope, string target, ExpressionBudget budget)
     {
         var lx = new Lexer(text, target);
         var keys = new List<OrderKey>();
@@ -343,9 +343,11 @@ internal static class ODataParser
                 lx.Next();
             }
 
-            // A member already sorted on is ignored (the first key decides), so a $orderby has at most one key per member.
+            // A member already sorted on is ignored (the first key decides), so a $orderby has at most one key per member;
+            // each key costs a node of the request's budget, which bounds them after $apply, whose members the client names.
             if (!keys.Exists(k => k.Member == m))
             {
+                budget.Count(lx);
                 keys.Add(new OrderKey(m, desc));
             }
 
@@ -596,7 +598,7 @@ internal static class ODataParser
                 {
                     lx.Next();
                     lx.ExpectWord("aggregate");
-                    ParseAggregates(lx, root, aggs);
+                    ParseAggregates(lx, root, aggs, budget);
                 }
 
                 lx.Expect(Tok.RParen, "')'");
@@ -606,7 +608,7 @@ internal static class ODataParser
             else if (lx.IsWord("aggregate"))
             {
                 lx.Next();
-                ParseAggregates(lx, root, aggs);
+                ParseAggregates(lx, root, aggs, budget);
                 groups = [];
                 grouped = true;
             }
@@ -655,11 +657,13 @@ internal static class ODataParser
         return (new ApplySpec(preFilter, groups, [.. specs], new Scope(null, [.. outMembers])), null);
     }
 
-    private static void ParseAggregates(Lexer lx, Scope root, List<(AggregateKind, ODataMember?, string)> aggs)
+    /// <summary>Each aggregate costs two nodes of the request's budget, its expression and its alias.</summary>
+    private static void ParseAggregates(Lexer lx, Scope root, List<(AggregateKind, ODataMember?, string)> aggs, ExpressionBudget budget)
     {
         lx.Expect(Tok.LParen, "'('");
         while (true)
         {
+            budget.Count(lx);
             AggregateKind kind;
             ODataMember? source = null;
             if (lx.IsWord("$count"))
@@ -701,6 +705,7 @@ internal static class ODataParser
             }
 
             lx.ExpectWord("as");
+            budget.Count(lx);
             if (lx.Kind != Tok.Ident || lx.Span[0] == '$' || lx.Length > 128 || lx.Span.Contains('.'))
             {
                 throw lx.Error("SyntaxError", "Expected an alias");

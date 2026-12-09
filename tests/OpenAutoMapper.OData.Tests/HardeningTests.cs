@@ -189,7 +189,7 @@ public class HardeningTests(ITestOutputHelper output)
     {
         var e = Assert.Throws<ODataException>(() => Composer.Query<TOrder>(query));
         (e.Status, e.Code).Should().Be((400, "LimitExceeded"));
-        e.Message.Should().StartWith("The request's expressions have more than 100 nodes in all (MaxNodeCount covers $filter, $apply, $expand and parameter aliases together)");
+        e.Message.Should().StartWith("The request's expressions have more than 100 nodes in all (MaxNodeCount covers $filter, $apply, $orderby, $expand and parameter aliases together)");
     }
 
     [Fact]

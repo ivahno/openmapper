@@ -382,7 +382,8 @@ $expand=Lines($select=Id;$expand=Product($select=Name)),Customer($select=Name)
 ```
 
 **`$apply`.** `filter(…)` steps (each counts toward `MaxNodeCount`), then at most one `groupby((…))` or `aggregate(…)`,
-chained with `/`. Nothing may follow `groupby` or `aggregate`.
+chained with `/`. Nothing may follow `groupby` or `aggregate`. Each aggregate counts as two nodes toward `MaxNodeCount`
+(its expression and its alias), and each `$orderby` key as one.
 
 ```
 $apply=groupby((Status),aggregate(Total with sum as Sum,$count as Count))
@@ -506,7 +507,7 @@ The limits of a service, as `ODataLimits` names them, with their defaults:
 |---|---|---|
 | `PageSize` | 100 | Rows per response; beyond them, `@odata.nextLink`. |
 | `MaxTop` | 100 | `$top`, also inside `$expand`; and the children per parent of an expansion without its own `$top`. |
-| `MaxNodeCount` | 100 | Operators, operands and calls of the whole request: `$filter`, every `$apply` step, every `$expand` option at every level and every use of a parameter alias count together. It also bounds the items of an `in` list and the `filter(…)` steps of `$apply`, each at least one node. |
+| `MaxNodeCount` | 100 | Operators, operands and calls of the whole request: `$filter`, every `$apply` step, `$orderby`, every `$expand` option at every level and every use of a parameter alias count together. It also bounds the items of an `in` list and the `filter(…)` steps of `$apply`, each at least one node, the aggregates of `$apply` (two nodes each, with the alias) and the keys of `$orderby` (one each; a member named again adds no key). |
 | `MaxExpansionDepth` | 2 | `$expand` levels. |
 | `MaxAnyAllDepth` | 2 | Nesting of `any`/`all` within one expression. |
 | `MaxAnyAllCount` | 10 | `any`/`all` operators in the whole request (each is a correlated subquery). |

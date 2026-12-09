@@ -18,9 +18,10 @@ public sealed class ODataLimits
     public int MaxTop { get; init; } = 100;
 
     /// <summary>
-    /// Operators, operands and calls per request: $filter, every $apply step, every $expand option at every level and
-    /// every expansion of a parameter alias count together. It also bounds what has no limit of its own: an <c>in</c> list
-    /// (each item is a node) and the <c>filter(…)</c> steps of <c>$apply</c> (each has at least one).
+    /// Operators, operands and calls per request: $filter, every $apply step, $orderby, every $expand option at every level
+    /// and every expansion of a parameter alias count together. It also bounds what has no limit of its own: an <c>in</c>
+    /// list (each item is a node), the <c>filter(…)</c> steps of <c>$apply</c> (each has at least one), its aggregates (two
+    /// each: the expression and the alias) and the keys of <c>$orderby</c> (one each).
     /// </summary>
     public int MaxNodeCount { get; init; } = 100;
 
