@@ -114,6 +114,9 @@ public sealed class ODataSqlQuery<T>
         return this;
     }
 
+    /// <summary>The statements of one round trip (tests and logs).</summary>
+    internal ComposedBatch Compose(int take, bool fetchOneMore) => new SqlComposer(_query.Plan, _source, _expansions).Compose(take, fetchOneMore);
+
     private static ODataMember ByClrName(ODataEntityType type, string clrName) =>
         Array.Find(type.Members, m => m.ClrName == clrName)
         ?? throw new InvalidOperationException($"'{clrName}' is not a scalar member of {type.Name}.");
@@ -149,7 +152,7 @@ public sealed class ODataSqlQuery<T>
         }
 
         var take = Math.Min(plan.Top ?? int.MaxValue, _query.Request.PageSize);
-        var batch = new SqlComposer(plan, _source, _expansions).Compose(take, fetchOneMore: false);
+        var batch = Compose(take, fetchOneMore: false);
         var list = new List<T>();
         if (batch.Statements.Count == 0)
         {
@@ -222,7 +225,7 @@ public sealed class ODataSqlQuery<T>
             fetchOneMore = limit > take;
         }
 
-        var batch = new SqlComposer(plan, _source, _expansions).Compose(take, fetchOneMore);
+        var batch = Compose(take, fetchOneMore);
         log?.Invoke(batch.Statements);
 
         var body = new PooledBufferWriter();

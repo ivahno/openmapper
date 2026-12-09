@@ -46,7 +46,7 @@ internal static class ODataJson
                 ValueKind.Int64 => r.GetInt64(ordinal),
                 _ => throw new InvalidOperationException($"An enum with underlying kind {kind} is not supported."),
             };
-            w.WriteStringValue(enumType.NameOf(number) ?? number.ToString(CultureInfo.InvariantCulture));
+            w.WriteStringValue(EnumName(enumType, number));
             return;
         }
 
@@ -98,6 +98,29 @@ internal static class ODataJson
             default:
                 throw new InvalidOperationException($"Value kind {kind} is not supported.");
         }
+    }
+
+    /// <summary>A member's name; a combination of flag members as "A,B"; else the number.</summary>
+    internal static string EnumName(ODataEnumType type, long value)
+    {
+        if (type.NameOf(value) is { } name)
+        {
+            return name;
+        }
+
+        var parts = new List<string>();
+        var covered = 0L;
+        for (var i = 0; i < type.Values.Length; i++)
+        {
+            var v = type.Values[i];
+            if (v != 0 && (v & (v - 1)) == 0 && (value & v) == v)
+            {
+                parts.Add(type.Names[i]);
+                covered |= v;
+            }
+        }
+
+        return covered == value && parts.Count > 0 ? string.Join(',', parts) : value.ToString(CultureInfo.InvariantCulture);
     }
 
     /// <summary>OData JSON writes NaN and infinities as the strings "NaN", "INF" and "-INF".</summary>

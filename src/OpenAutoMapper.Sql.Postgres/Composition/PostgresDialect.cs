@@ -166,6 +166,12 @@ public sealed class PostgresDialect : ISqlDialect
                 args[0](w);
                 w.Append(')');
                 break;
+            case ScalarFunction.Round when argumentKind is ValueKind.Double or ValueKind.Single:
+                // round(double precision) breaks ties to even; numeric rounds them away from zero, as SQL Server does.
+                w.Append("CAST(round(CAST(");
+                args[0](w);
+                w.Append(" AS numeric)) AS double precision)");
+                break;
             case ScalarFunction.Round:
                 Call("round", w, args);
                 break;
