@@ -67,10 +67,12 @@ internal static class ODataEmitter
         var navigations = e.Navigations.Count == 0
             ? "global::System.Array.Empty<" + OData + "ODataNavigation>()"
             : "new " + OData + "ODataNavigation[]\n    {\n" + string.Join("\n", e.Navigations.Select(n =>
-                "        new(" + Literal(n.Name) + ", " + Literal(n.ClrName) + ", " + Bool(n.IsCollection) + ", static () => " + n.TargetTypeName + ".EntityType),")) + "\n    }";
+                "        new(" + Literal(n.Name) + ", " + Literal(n.ClrName) + ", " + Bool(n.IsCollection) + ", static () => " + n.TargetTypeName + ".EntityType" + SelfReference(n) + "),")) + "\n    }";
         var enums = e.Enums.Count == 0
             ? "global::System.Array.Empty<" + OData + "ODataEnumType>()"
             : "new " + OData + "ODataEnumType[] { " + string.Join(", ", Enumerable.Range(0, e.Enums.Count).Select(i => "__odata_enum" + i)) + " }";
+        // A navigation to the type itself reads EntityType inside its own initializer, which nullable analysis sees as unset.
+        string SelfReference(NavigationModel n) => n.TargetTypeName == e.TypeName ? "!" : "";
         w.Line("/// <summary>The member table, key, navigations and CSDL of " + e.Name + " (ADR 0004 D2).</summary>");
         w.Line("public static " + hide + OData + "ODataEntityType EntityType { get; } = new(");
         w.Line("    " + Literal(e.EdmNamespace) + ", " + Literal(e.Name) + ", __odata_members,");
