@@ -379,17 +379,17 @@ EOF
   printf '%s\n' 'using OpenAutoMapper.Sql; namespace App; public static partial class Q { [Sql("SELECT 1 AS One;")] public static partial Task<int> OneAsync(this ISqlSession s, CancellationToken ct); }' > "$dir/App/Q.cs"
 }
 
-# Consumer 4: OData. Installs only OpenAutoMapper.OData.AspNetCore (it must bring the OData generator through its
-# dependency on OpenAutoMapper.OData), with the mapper and the SQL Server provider in the same compilation: each of the
+# Consumer 4: OData. Installs OpenAutoMapper.OData (one package: the generator and the hosting), with the mapper and
+# the SQL Server provider in the same compilation: each of the
 # three generators an analyzer exactly once, generated code warning-free at each framework's default C# version. It runs
 # the generated code without a database: the SqlSource<T> the SQL Server generator writes for a base query, and a service
 # (MapODataService, MapEntitySet) without a server: it builds the endpoints, which checks that every navigation leads to a
 # mapped entity set, serves $metadata, and answers requests the [ODataEntity] member table refuses with 400s.
-# With "odata-only", the consumer references the hosting package alone (the too-old SDK check below).
+# With "odata-only", the consumer references the OData package alone (the too-old SDK check below).
 write_odata_consumer() {
   local dir="$1" tfms="$2" mode="${3:-full}"
   mkdir -p "$dir"
-  local refs='    <PackageReference Include="OpenAutoMapper.OData.AspNetCore" Version="'"$PKG_VERSION"'" />'
+  local refs='    <PackageReference Include="OpenAutoMapper.OData" Version="'"$PKG_VERSION"'" />'
   if [ "$mode" = full ]; then
     refs="$refs
     <PackageReference Include=\"OpenAutoMapper\" Version=\"$PKG_VERSION\" />
@@ -664,7 +664,7 @@ EOF
   || fail "a CRLF multi-line query failed to match its LF description under warnings-as-errors" "$WORK/pg-crlf.log"
 echo "    OK: CRLF multi-line SQL matches LF-prepared description cleanly"
 
-echo "==> OData consumer: the hosting package brings the OData generator; three generators once each, build and run ($FRAMEWORKS)"
+echo "==> OData consumer: OpenAutoMapper.OData brings its generator and the hosting; three generators once each, build and run ($FRAMEWORKS)"
 for tfm in $(frameworks "$FRAMEWORKS"); do
   (cd "$ODATA" && dotnet build -c "$CONFIG" -f "$tfm" -t:Build -getItem:Analyzer) >"$WORK/odata-analyzers-$tfm.json" 2>&1 \
     || fail "OData consumer build failed ($tfm)" "$WORK/odata-analyzers-$tfm.json"
@@ -675,7 +675,7 @@ for tfm in $(frameworks "$FRAMEWORKS"); do
   (cd "$ODATA" && dotnet run -c "$CONFIG" -f "$tfm" --no-build) >"$WORK/odata-run-$tfm.log" 2>&1 || fail "OData consumer run failed ($tfm)" "$WORK/odata-run-$tfm.log"
   grep -q "ODATA SMOKE OK (built" "$WORK/odata-run-$tfm.log" || fail "OData consumer did not print its success marker ($tfm)" "$WORK/odata-run-$tfm.log"
 done
-echo "    OK: the OData generator arrives through OpenAutoMapper.OData.AspNetCore; OData, SQL Server and mapper generators once each, warning-free, run on $FRAMEWORKS"
+echo "    OK: the OData generator arrives with OpenAutoMapper.OData; OData, SQL Server and mapper generators once each, warning-free, run on $FRAMEWORKS"
 
 echo "==> Both SQL generators: a library on one provider, an app on the other"
 if (cd "$WORK/routing-both/App" && dotnet build -c "$CONFIG") >"$WORK/routing-both.log" 2>&1; then
@@ -815,7 +815,7 @@ if [ -n "${SMOKE_TOO_OLD_SDK:-}" ]; then
   [ "$ACTUAL_SDK" = "$SMOKE_TOO_OLD_SDK" ] || fail "the SDK in $OLDER is $ACTUAL_SDK, not $SMOKE_TOO_OLD_SDK (is it installed?)"
   write_mapper_consumer "$OLDER/mapper" net8.0
   write_sql_consumer "$OLDER/sql" net8.0
-  # Only the OData hosting package: OM0001 must reach it through OpenAutoMapper.OData's buildTransitive targets.
+  # Only the OData package: OM0001 must reach it through its buildTransitive targets.
   write_odata_consumer "$OLDER/odata" net8.0 odata-only
   for consumer in mapper sql odata; do
     if (cd "$OLDER/$consumer" && dotnet build -c "$CONFIG") >"$WORK/too-old-$consumer.log" 2>&1; then

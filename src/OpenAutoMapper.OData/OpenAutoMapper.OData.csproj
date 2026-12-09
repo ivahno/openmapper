@@ -1,21 +1,22 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!-- OData over view models (ADR 0004): the [ODataEntity] contract, the query language (parser, validation, null
-       rules), the native composer over OpenAutoMapper.Sql's SqlSource<T>, the JSON writer and CSDL composition.
-       Ships the OData generator as an analyzer. No database driver, ASP.NET Core or EF Core reference. -->
+       rules), the native composer over OpenAutoMapper.Sql's SqlSource<T>, the JSON writer, CSDL composition and the
+       minimal-API hosting (MapODataService, MapEntitySet). Ships the OData generator as an analyzer. No database driver
+       and no EF Core reference; ASP.NET Core is a framework reference. -->
   <PropertyGroup>
     <TargetFrameworks>net8.0;net10.0;net11.0</TargetFrameworks>
     <IsPackable>true</IsPackable>
     <IsAotCompatible>true</IsAotCompatible>
     <OamPackageReadme>$(MSBuildThisFileDirectory)README.md</OamPackageReadme>
-    <Description>OData over view models without runtime reflection (Native AOT): $select, $filter, $orderby, $expand, $apply, paging and $metadata, composed as parameterized SQL around build-time-checked OpenAutoMapper.Sql queries.</Description>
-    <PackageTags>$(PackageTags);odata;sql;rest;native-aot</PackageTags>
+    <Description>OData over view models on ASP.NET Core minimal APIs, without runtime reflection (Native AOT): $select, $filter, $orderby, $expand, $apply, paging and $metadata, composed as parameterized SQL around build-time-checked OpenAutoMapper.Sql queries.</Description>
+    <PackageTags>$(PackageTags);odata;sql;rest;aspnetcore;minimal-api;native-aot</PackageTags>
   </PropertyGroup>
   <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <ProjectReference Include="../OpenAutoMapper.Sql/OpenAutoMapper.Sql.csproj" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="OpenAutoMapper.OData.Tests" />
-    <InternalsVisibleTo Include="OpenAutoMapper.OData.AspNetCore" />
   </ItemGroup>
 
   <!-- The OData generator ships in this package (as the SQL provider packages ship theirs): a build-order reference,

@@ -1,18 +1,17 @@
 # OpenAutoMapper.OData
 
-OData over view models, native: `$select`, `$filter`, `$orderby`, `$expand`, `$apply` (group by, aggregate), `$top`,
-`$skip`, `$count`, server-driven paging and `$metadata`. Each request becomes parameterized SQL composed around a base
-query you write with [OpenAutoMapper.Sql](https://www.nuget.org/packages/OpenAutoMapper.Sql), which the build checks.
-The code that reads rows and writes JSON is generated, so nothing is reflected or compiled at runtime and an app
-publishes with Native AOT.
+OData over view models on ASP.NET Core minimal APIs, native: `$select`, `$filter`, `$orderby`, `$expand`, `$apply`
+(group by, aggregate), `$top`, `$skip`, `$count`, server-driven paging and `$metadata`. Each request becomes
+parameterized SQL composed around a base query you write with
+[OpenAutoMapper.Sql](https://www.nuget.org/packages/OpenAutoMapper.Sql), which the build checks. The code that writes
+rows as JSON is generated, so nothing is reflected or compiled at runtime and an app publishes with Native AOT.
 
-This package holds `[ODataEntity]` and its source generator, the query parser, the SQL composer, and the JSON and
-`$metadata` writers. It references no database driver and no ASP.NET Core. To serve HTTP, install
-[OpenAutoMapper.OData.AspNetCore](https://www.nuget.org/packages/OpenAutoMapper.OData.AspNetCore), which brings this
-package, plus a SQL provider:
+This one package holds `[ODataEntity]` and its source generator, the query parser, the SQL composer, the JSON and
+`$metadata` writers, and the hosting: `MapODataService` and `MapEntitySet` (no MVC, no reflection). Add a SQL provider
+for the base queries:
 
 ```sh
-dotnet add package OpenAutoMapper.OData.AspNetCore
+dotnet add package OpenAutoMapper.OData
 dotnet add package OpenAutoMapper.Sql.Postgres        # or OpenAutoMapper.Sql.SqlServer
 ```
 
@@ -41,17 +40,32 @@ public sealed partial record CustomerDto
     public string Name { get; init; } = "";
 }
 
-public static partial class OrderData
+public static partial class ShopData
 {
-    // The base query: OData composes $filter, $orderby and paging around it; the tenant filter always applies.
+    // The base queries: OData composes $filter, $orderby and paging around them; the tenant filter always applies.
+    // Every OData member of the view model needs a column (OMSQL011).
     [Sql("SELECT o.id, o.number, o.total, o.customer_id FROM orders o WHERE o.tenant_id = @tenantId")]
     public static partial SqlSource<OrderDto> Orders(PostgresSession session, int tenantId);
+
+    [Sql("SELECT c.id, c.name FROM customers c WHERE c.tenant_id = @tenantId")]
+    public static partial SqlSource<CustomerDto> Customers(PostgresSession session, int tenantId);
 }
 ```
 
-Without HTTP, `ODataQuery.Parse<OrderDto>("$filter=Total gt 100&$top=10").ApplyTo(OrderData.Orders(session, tenant))
-.ToListAsync()` materializes a page of view models. The generator reports mistakes in `[ODataEntity]` types as errors
-OMODATA001–OMODATA009.
+```csharp
+var odata = app.MapODataService<PostgresSession>("/odata");   // the service document and /odata/$metadata
+odata.MapEntitySet("Orders", (session, user) => ShopData.Orders(session, user.TenantId()));
+odata.MapEntitySet("Customers", (session, user) => ShopData.Customers(session, user.TenantId()));
+```
+
+`user.TenantId()` is your own helper, not part of the library: it reads the tenant from the authenticated user's claims
+and throws `ODataException(400, "MissingTenant", …)` when there is none (the guide shows one).
+
+`GET /odata/Orders?$filter=Total gt 100&$orderby=Total desc&$top=10&$count=true` then runs one parameterized query
+around `ShopData.Orders`. `$expand=Customer` reads the entity set mapped for the navigation's type, so its tenant filter
+applies too. `MapODataService` also takes the service's `ODataLimits` and its public URL. Under Native AOT, an app on
+PostgreSQL publishes with no trim or AOT warning; an app on SQL Server carries Microsoft.Data.SqlClient's own warnings.
+The generator reports mistakes in `[ODataEntity]` types as errors (OMODATA001–OMODATA009; OMODATA007 is retired).
 
 - Guide: https://ivahno.github.io/openmapper/odata.html
 - Diagnostics: https://ivahno.github.io/openmapper/diagnostics.html

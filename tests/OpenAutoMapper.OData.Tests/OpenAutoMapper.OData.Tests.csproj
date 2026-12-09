@@ -33,7 +33,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="../../src/OpenAutoMapper.OData.AspNetCore/OpenAutoMapper.OData.AspNetCore.csproj" />
+    <ProjectReference Include="../../src/OpenAutoMapper.OData/OpenAutoMapper.OData.csproj" />
     <ProjectReference Include="../../src/OpenAutoMapper.Sql.Postgres/OpenAutoMapper.Sql.Postgres.csproj" />
     <ProjectReference Include="../../src/OpenAutoMapper.Sql.SqlServer/OpenAutoMapper.Sql.SqlServer.csproj" />
   </ItemGroup>

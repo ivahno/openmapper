@@ -37,7 +37,6 @@ for proj in \
   OpenAutoMapper.Sql.Postgres \
   OpenAutoMapper.Sql.Testing \
   OpenAutoMapper.OData \
-  OpenAutoMapper.OData.AspNetCore \
   OpenAutoMapper.Cli; do
   echo "==> Packing $proj"
   if ! PACK_LOG="$(dotnet pack "$REPO_ROOT/src/$proj/$proj.csproj" "${PACK_OPTS[@]}" 2>&1)"; then
@@ -54,7 +53,7 @@ VERSION="${PACK_VERSION:-$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' "$REPO_
 META_PKG="$OUT/OpenAutoMapper.$VERSION.nupkg"
 
 echo "==> Verifying packages ($VERSION)"
-for id in OpenAutoMapper.Abstractions OpenAutoMapper.Core OpenAutoMapper OpenAutoMapper.DependencyInjection OpenAutoMapper.Sql OpenAutoMapper.Sql.SqlServer OpenAutoMapper.Sql.Postgres OpenAutoMapper.Sql.Testing OpenAutoMapper.OData OpenAutoMapper.OData.AspNetCore OpenAutoMapper.Cli; do
+for id in OpenAutoMapper.Abstractions OpenAutoMapper.Core OpenAutoMapper OpenAutoMapper.DependencyInjection OpenAutoMapper.Sql OpenAutoMapper.Sql.SqlServer OpenAutoMapper.Sql.Postgres OpenAutoMapper.Sql.Testing OpenAutoMapper.OData OpenAutoMapper.Cli; do
   if [ ! -f "$OUT/$id.$VERSION.nupkg" ]; then
     echo "FAIL: $id.$VERSION.nupkg was not produced in $OUT"
     ls -la "$OUT"
@@ -71,7 +70,7 @@ for pkg in "$OUT"/*.nupkg "$OUT"/*.snupkg; do
   case "$id" in
     OpenAutoMapper.Abstractions|OpenAutoMapper.Core|OpenAutoMapper|OpenAutoMapper.DependencyInjection|\
     OpenAutoMapper.Sql|OpenAutoMapper.Sql.SqlServer|OpenAutoMapper.Sql.Postgres|OpenAutoMapper.Sql.Testing|OpenAutoMapper.OData|\
-    OpenAutoMapper.OData.AspNetCore|OpenAutoMapper.Cli) ;;
+    OpenAutoMapper.Cli) ;;
     *)
       echo "FAIL: unexpected package in $OUT: $name (expected version $VERSION of a known package)"
       exit 1
@@ -80,8 +79,8 @@ for pkg in "$OUT"/*.nupkg "$OUT"/*.snupkg; do
 done
 
 # Only the meta-package, the SQL provider packages and OpenAutoMapper.OData carry generators; the SQL core, the testing
-# package, the OData hosting package (it brings the OData generator through its dependency) and the tool must not.
-for id in OpenAutoMapper.Sql OpenAutoMapper.Sql.Testing OpenAutoMapper.OData.AspNetCore OpenAutoMapper.Cli; do
+# package and the tool must not.
+for id in OpenAutoMapper.Sql OpenAutoMapper.Sql.Testing OpenAutoMapper.Cli; do
   LISTING="$(unzip -l "$OUT/$id.$VERSION.nupkg" | awk '{ print $4 }')"
   if grep -q '^analyzers/' <<<"$LISTING"; then
     echo "FAIL: $id.$VERSION.nupkg carries an analyzers/ folder; only OpenAutoMapper, the SQL provider packages and OpenAutoMapper.OData may."
@@ -92,7 +91,7 @@ done
 # Each package shows a README on nuget.org: the SQL and OData packages and the tool their own, the others the
 # repository's.
 REPO_README_TITLE="$(head -1 "$REPO_ROOT/README.md")"
-for id in OpenAutoMapper.Abstractions OpenAutoMapper.Core OpenAutoMapper OpenAutoMapper.DependencyInjection OpenAutoMapper.Sql OpenAutoMapper.Sql.SqlServer OpenAutoMapper.Sql.Postgres OpenAutoMapper.Sql.Testing OpenAutoMapper.OData OpenAutoMapper.OData.AspNetCore OpenAutoMapper.Cli; do
+for id in OpenAutoMapper.Abstractions OpenAutoMapper.Core OpenAutoMapper OpenAutoMapper.DependencyInjection OpenAutoMapper.Sql OpenAutoMapper.Sql.SqlServer OpenAutoMapper.Sql.Postgres OpenAutoMapper.Sql.Testing OpenAutoMapper.OData OpenAutoMapper.Cli; do
   case "$id" in
     OpenAutoMapper.Sql*|OpenAutoMapper.OData*|OpenAutoMapper.Cli) expected="# $id" ;;
     *) expected="$REPO_README_TITLE" ;;
@@ -202,8 +201,9 @@ for pair in "net8.0:9.0.4" "net10.0:10.0.3" "net11.0:10.0.3"; do
 done
 echo "    OK: the PostgreSQL generator is bundled in OpenAutoMapper.Sql.Postgres.$VERSION.nupkg; Npgsql floors 9.0.4 (net8.0), 10.0.3 (net10.0, net11.0)"
 
-# The OData package carries its generator exactly once (ADR 0004 D10, plan RO5) and nothing else under analyzers/, the
-# compiler check (OM0001) as its buildTransitive targets, and no dependency on the generator project.
+# The OData package (ADR 0004 D10: one package, hosting included) carries its generator exactly once and nothing else
+# under analyzers/, the compiler check (OM0001) as its buildTransitive targets, no dependency on the generator project,
+# and its framework reference to ASP.NET Core.
 ODATA_PKG="$OUT/OpenAutoMapper.OData.$VERSION.nupkg"
 ODATA_LISTING="$(unzip -l "$ODATA_PKG" | awk '{ print $4 }')"
 ODATA_ANALYZERS="$(grep '^analyzers/' <<<"$ODATA_LISTING" || true)"
@@ -222,29 +222,11 @@ if grep -q 'id="OpenAutoMapper.OData.Generator"' <<<"$ODATA_NUSPEC"; then
   echo "FAIL: OpenAutoMapper.OData.$VERSION.nupkg depends on the generator project."
   exit 1
 fi
-echo "    OK: the OData generator is bundled once in OpenAutoMapper.OData.$VERSION.nupkg, with the compiler check"
-
-# OpenAutoMapper.OData.AspNetCore carries no analyzer of its own (checked above): its consumers get the OData generator
-# through its dependency on OpenAutoMapper.OData, which must therefore not exclude analyzers (or the buildTransitive
-# compiler check), as a default ProjectReference's PrivateAssets would.
-ASPNET_NUSPEC="$(unzip -p "$OUT/OpenAutoMapper.OData.AspNetCore.$VERSION.nupkg" OpenAutoMapper.OData.AspNetCore.nuspec)"
-ODATA_DEPS="$(grep -oE '<dependency id="OpenAutoMapper\.OData"[^>]*>' <<<"$ASPNET_NUSPEC" || true)"
-if [ -z "$ODATA_DEPS" ]; then
-  echo "FAIL: OpenAutoMapper.OData.AspNetCore.$VERSION.nupkg does not depend on OpenAutoMapper.OData:"
-  echo "$ASPNET_NUSPEC"
+if ! grep -q '<frameworkReference name="Microsoft.AspNetCore.App"' <<<"$ODATA_NUSPEC"; then
+  echo "FAIL: OpenAutoMapper.OData.$VERSION.nupkg lacks its framework reference to Microsoft.AspNetCore.App."
   exit 1
 fi
-if grep -qiE 'exclude="[^"]*(Analyzers|Build)' <<<"$ODATA_DEPS"; then
-  echo "FAIL: OpenAutoMapper.OData.AspNetCore's dependency on OpenAutoMapper.OData excludes analyzers or build assets, so its"
-  echo "consumers would get no OData generator (or no compiler check):"
-  echo "$ODATA_DEPS"
-  exit 1
-fi
-if ! grep -q 'Microsoft.AspNetCore.App' <<<"$ASPNET_NUSPEC"; then
-  echo "FAIL: OpenAutoMapper.OData.AspNetCore.$VERSION.nupkg lacks its framework reference to Microsoft.AspNetCore.App."
-  exit 1
-fi
-echo "    OK: OpenAutoMapper.OData.AspNetCore.$VERSION.nupkg carries no analyzer and passes the OData generator on through its dependency"
+echo "    OK: the OData generator is bundled once in OpenAutoMapper.OData.$VERSION.nupkg, with the compiler check and the ASP.NET Core framework reference"
 
 # The CLI must pack as a dotnet tool (oam), or `dotnet tool install` refuses it.
 CLI_NUSPEC="$(unzip -p "$OUT/OpenAutoMapper.Cli.$VERSION.nupkg" OpenAutoMapper.Cli.nuspec)"
