@@ -3,7 +3,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace OpenAutoMapper.Benchmarks.OData.Comparison.Data;
 
-// The EF Core model of the sample's PostgreSQL schema (samples/OpenAutoMapper.Samples.OData/harness/db/postgres/init.sql),
+// The EF Core model of the sample's PostgreSQL schema (eng/odata-harness/db/postgres/init.sql),
 // as a developer would write it: entities with navigations, tables and columns in snake_case. Read-only, no tracking.
 // Tenant rule, the documented EF Core way: global query filters on orders and lines read the context's TenantId, which
 // the controller sets per request (also inside navigations: an order's lines, a customer's orders).

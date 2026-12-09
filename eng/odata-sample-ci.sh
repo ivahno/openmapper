@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 #
 # Publishes samples/OpenAutoMapper.Samples.OData with Native AOT, runs the native binaries against PostgreSQL 18 and
-# SQL Server 2022 (compose project oam-odata-sample, started and seeded here), and checks them (ADR 0004 D11, PLAN K1-K3):
-#   - the corpus on each provider (expected results from harness/seed_model.py), and on the PostgreSQL-only binary;
+# SQL Server 2022 (compose project oam-odata-sample, started and seeded here), and checks them with eng/odata-harness/
+# (ADR 0004 D11):
+#   - the corpus on each provider (expected results from seed_model.py), and on the PostgreSQL-only binary;
 #   - parity: the same URLs on both providers, JSON compared (collation and format differences are listed, not failures);
 #   - results against hand-written SQL run in the containers;
 #   - no 5xx under fuzzing, structural and with hostile literals;
@@ -15,12 +16,12 @@
 # Logs: validation-screenshots/odata/logs/ (git-ignored). Exits non-zero on any failure.
 # Usage: eng/odata-sample-ci.sh [rid] [--keep] [--bench]
 #   rid: the host's by default; --keep leaves the databases running; --bench also measures the native binary
-#   (harness/bench.py: cold start, latency, RSS).
+#   (bench.py: cold start, latency, RSS).
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SAMPLE="$REPO_ROOT/samples/OpenAutoMapper.Samples.OData"
-HARNESS="$SAMPLE/harness"
+HARNESS="$REPO_ROOT/eng/odata-harness"
 LOGS="$REPO_ROOT/validation-screenshots/odata/logs"
 KEEP=false
 BENCH=false

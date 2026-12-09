@@ -1,7 +1,7 @@
 """No-500 fuzz: mutates valid query options (insert/delete/replace/duplicate characters, splice tokens) and checks
 that every response is 200 or a 4xx OData error, never 5xx. With --literals the structure stays valid and only
 literal values are hostile (quotes, LIKE metacharacters, NUL, emoji, 3000-char strings, int/decimal/date boundaries),
-so most requests reach the database. Usage: python3 -B harness/fuzz.py [N] [--literals] (both providers)."""
+so most requests reach the database. Usage: python3 -B eng/odata-harness/fuzz.py [N] [--literals] (both providers)."""
 import http.client
 import json
 import random

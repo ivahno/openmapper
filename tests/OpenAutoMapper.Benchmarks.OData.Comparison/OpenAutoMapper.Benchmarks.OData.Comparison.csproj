@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
   <!--
-    The standard stack the native OData sample is measured against (PLAN-odata.md OD10, K4; docs/odata-benchmarks.md):
+    The standard stack the native OData sample is measured against (docs/odata-benchmarks.md):
     Microsoft.AspNetCore.OData controllers with [EnableQuery] over EF Core (Npgsql) on the sample's PostgreSQL schema
     and seed data, serving the sample's view models (OrderDto, OrderLineDto, CustomerDto, ProductDto) as the same entity
     sets, with the same tenant rule (X-Tenant) and limits (page size and $top 100).

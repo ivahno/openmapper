@@ -34,7 +34,7 @@ Microsoft.AspNetCore.OData + EF Core?
   (37 MiB against 126 MiB).
 - **The standard stack cannot be published with Native AOT.** With the repository's settings the build fails. With
   warnings allowed it publishes, with 99 trim/AOT warning lines, then aborts at startup in Microsoft.OData.ModelBuilder.
-- **Check K4 (PLAN-odata.md), native sample, on this noisy machine:**
+- **Native sample, on this noisy machine:**
 
   | Check | Measured | Target | Result |
   |---|---|---|---|
@@ -44,7 +44,7 @@ Microsoft.AspNetCore.OData + EF Core?
   | allocations | 28 to 59 KB per request | recorded | done |
   | comparison with Microsoft.AspNetCore.OData + EF Core | this page | done | done |
 
-  The same binary's earlier `harness/bench.py` figures were 79 ms, 1.10 ms and 1.41 ms. That this run matches them
+  The same binary's earlier `eng/odata-harness/bench.py` figures were 79 ms, 1.10 ms and 1.41 ms. That this run matches them
   suggests the sequential latencies were not badly distorted by the load on the machine. Throughput (k6, the server and
   Docker's VM share the CPUs) is more exposed to it.
 
@@ -64,7 +64,7 @@ every setup. (d) does not appear: it does not start.
 | (d) AspNetCore.OData + EF Core, AOT | does not start | | | 45.0 MiB (one file) |
 
 Cold start is the median of 15 spawns, 5 per round, with warm OS file caches. The RSS figures come after 16
-concurrent connections of load, so they are not comparable with `harness/bench.py`'s 45 MiB, which it takes after 440
+concurrent connections of load, so they are not comparable with `bench.py`'s 45 MiB, which it takes after 440
 sequential requests.
 
 ### Sequential keep-alive latency, p50 (ms)
@@ -151,7 +151,7 @@ The native sample allocates the same on the JIT as with AOT (within 1%).
 | (d) | the same app as (c) | `-p:PublishAot=true` | does not run (see [Native AOT for the standard stack](#native-aot-for-the-standard-stack)) |
 
 All four serve the same database: one PostgreSQL 18 container seeded from the sample's
-`harness/db/postgres/init.sql` (two tenants, 60 orders, 180 lines, 10 customers, 6 products). The driver checks
+`eng/odata-harness/db/postgres/init.sql` (two tenants, 60 orders, 180 lines, 10 customers, 6 products). The driver checks
 `pg_stat_activity` on that container while each server runs, so no server reads another database.
 
 ### The standard stack, as written
@@ -188,7 +188,7 @@ Two things the standard stack does differently, by design:
 
 ## URLs
 
-All requests send `X-Tenant: 1` (tenant 1 has 40 orders). The first two are the sample's own `harness/bench.py` URLs,
+All requests send `X-Tenant: 1` (tenant 1 has 40 orders). The first two are the sample's own `bench.py` URLs,
 imported from it.
 
 | Name | URL (decoded) |

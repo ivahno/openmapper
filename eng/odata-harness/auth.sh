@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # JWT checks against a binary started with Auth__Enabled=true and Auth__SigningKey=<dev key> (eng/odata-sample-ci.sh
-# starts one): harness/auth.sh BASE_URL
+# starts one): eng/odata-harness/auth.sh BASE_URL
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-B="${1:?usage: harness/auth.sh BASE_URL}"
+B="${1:?usage: eng/odata-harness/auth.sh BASE_URL}"
 T1=$(python3 -B -I "$HERE/mint-token.py" --tenant 1)
 T2=$(python3 -B -I "$HERE/mint-token.py" --tenant 2)
 NOT=$(python3 -B -I "$HERE/mint-token.py" --no-tenant)

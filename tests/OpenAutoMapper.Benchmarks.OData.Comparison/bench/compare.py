@@ -28,7 +28,7 @@ from decimal import Decimal
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "../../.."))
-sys.path.insert(0, os.path.join(REPO, "samples/OpenAutoMapper.Samples.OData/harness"))
+sys.path.insert(0, os.path.join(REPO, "eng/odata-harness"))
 from bench import EXPAND, TYPICAL  # noqa: E402  the sample's own benchmark URLs, unchanged
 
 PORT = 5394

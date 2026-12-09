@@ -1,6 +1,6 @@
 """The test corpus: URLs, expected status codes and expected results.
 
-Expected results come from harness/seed_model.py (the same rows the databases hold) and OData's rules (ADR 0004 D7),
+Expected results come from eng/odata-harness/seed_model.py (the same rows the databases hold) and OData's rules (ADR 0004 D7),
 written out per case, never from the app's own output. Where the result depends on collation, the case says so
 (`ci`): SQL Server's default collation is case-insensitive, PostgreSQL's (en_US.utf8) is not.
 
