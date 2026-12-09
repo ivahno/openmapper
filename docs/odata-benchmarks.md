@@ -165,8 +165,8 @@ sample:
 - **Tenant.** The `X-Tenant` header (the sample's development mode). EF Core applies it the documented way for
   multi-tenancy: global query filters on orders and lines read a `TenantId` property of the context, which the
   controller sets before the query; customers are those with an order in the tenant; products are global.
-- **Limits.** `PageSize = 100`, `MaxTop = 100`, `MaxExpansionDepth = 2`, `MaxOrderByNodeCount = 5`, as the sample's
-  `ODataLimits` defaults.
+- **Limits.** `PageSize = 100`, `MaxTop = 100` and `MaxExpansionDepth = 2`, as the sample's `ODataLimits` defaults,
+  and `MaxOrderByNodeCount = 5` (no URL here orders by more than one key).
 - **EF Core.** `AddDbContextPool`, `NoTracking`, Npgsql with `Maximum Pool Size=20` as the sample.
 
 Choices that favour the standard stack, made so that the comparison measures the stack and not a naive app:

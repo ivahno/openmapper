@@ -12,7 +12,8 @@ namespace OpenAutoMapper.Benchmarks.OData.Comparison.Controllers;
 // query options over the IQueryable the action returns (and serves /$count, $apply and @odata.nextLink). The action
 // sets the request's tenant on the context first (AppDb's query filters), then projects to the view model
 // (Data/Projections.cs).
-// Limits as the sample's ODataLimits defaults: page size 100, $top at most 100, expansion depth 2, 5 $orderby keys.
+// Limits as the sample's ODataLimits defaults: page size 100, $top at most 100, expansion depth 2; and 5 $orderby keys
+// (no URL of the benchmark orders by more than one).
 
 public sealed class OrdersController(AppDb db) : TenantODataController(db)
 {

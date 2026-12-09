@@ -173,7 +173,7 @@ internal static class ODataParser
     {
         var limits = budget.Limits;
         var filter = get("filter") is { } f ? ParseFilter(f, scope, prefix + "$filter", budget, aliases) : null;
-        var orderBy = get("orderby") is { } ob ? ParseOrderBy(ob, scope, prefix + "$orderby", limits) : [];
+        var orderBy = get("orderby") is { } ob ? ParseOrderBy(ob, scope, prefix + "$orderby") : [];
         var expand = get("expand") is { } ex ? ParseExpand(ex, scope.Entity!, budget, aliases, depth) : [];
         var (select, explicitSelect) = get("select") is { } s ? ParseSelect(s, scope, expand, prefix + "$select") : (scope.Members, false);
         return new QueryOptions
@@ -319,7 +319,7 @@ internal static class ODataParser
 
     // ---------------- $orderby ----------------
 
-    private static OrderKey[] ParseOrderBy(string text, Scope scope, string target, ODataLimits limits)
+    private static OrderKey[] ParseOrderBy(string text, Scope scope, string target)
     {
         var lx = new Lexer(text, target);
         var keys = new List<OrderKey>();
@@ -343,14 +343,10 @@ internal static class ODataParser
                 lx.Next();
             }
 
+            // A member already sorted on is ignored (the first key decides), so a $orderby has at most one key per member.
             if (!keys.Exists(k => k.Member == m))
             {
                 keys.Add(new OrderKey(m, desc));
-            }
-
-            if (keys.Count > limits.MaxOrderByKeys)
-            {
-                throw ODataException.BadRequest("LimitExceeded", $"$orderby allows at most {limits.MaxOrderByKeys.ToString(CultureInfo.InvariantCulture)} keys.", target);
             }
 
             if (lx.Kind != Tok.Comma)

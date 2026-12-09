@@ -318,7 +318,7 @@ unknown name.
 |---|---|
 | `$select` | Property names and `*`. A navigation only together with its `$expand`. |
 | `$filter` | Expressions, below. |
-| `$orderby` | Property names, each optionally `asc` or `desc`. At most 5 keys. |
+| `$orderby` | Property names, each optionally `asc` or `desc`. A property named again is ignored (its first key decides), so there is at most one key per property. |
 | `$top`, `$skip` | Non-negative integers. `$top` is at most 100. |
 | `$count` | `true` or `false`. Also the `/$count` route. |
 | `$expand` | Navigation names, each with optional `(…)` options separated by `;`. |
@@ -494,7 +494,6 @@ The limits of a service, as `ODataLimits` names them, with their defaults:
 | `MaxExpansionDepth` | 2 | `$expand` levels. |
 | `MaxAnyAllDepth` | 2 | Nesting of `any`/`all` within one expression. |
 | `MaxAnyAllCount` | 10 | `any`/`all` operators in the whole request (each is a correlated subquery). |
-| `MaxOrderByKeys` | 5 | Keys in one `$orderby`. |
 | `MaxQueryLength` | 4096 | Characters in the query string, checked before it is parsed. |
 | `MaxSqlLength` | 262,144 (256 KiB) | Characters of SQL composed for one round trip, checked as it is written. |
 | `MaxResponseRows` | 25,000 | Rows in one response: the page and every expanded row at every level. |
