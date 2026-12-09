@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Orders: a front end building OData queries</title>
+<style>
+  body { font: 14px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; margin: 24px; color: #1d1d1f; background: #fff; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  .sub { color: #6e6e73; margin-bottom: 16px; }
+  .bar { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
+  input[type=text] { width: 460px; padding: 6px 8px; font: 13px ui-monospace, Menlo, monospace; border: 1px solid #c7c7cc; border-radius: 6px; }
+  button, select { padding: 5px 10px; border: 1px solid #c7c7cc; border-radius: 6px; background: #f5f5f7; font: inherit; cursor: pointer; }
+  .url { font: 12px ui-monospace, Menlo, monospace; background: #f5f5f7; border: 1px solid #e5e5ea; border-radius: 6px; padding: 8px 10px; word-break: break-all; margin-bottom: 12px; }
+  .url b { color: #0a6; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid #e5e5ea; vertical-align: top; }
+  th { background: #fafafa; cursor: pointer; user-select: none; white-space: nowrap; }
+  th.sorted::after { content: attr(data-dir); color: #0a6; margin-left: 4px; }
+  td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .lines { font-size: 12px; color: #3a3a3c; }
+  .lines span { display: inline-block; background: #eef6ff; border-radius: 4px; padding: 1px 6px; margin: 1px 4px 1px 0; }
+  .status { margin: 10px 0; color: #6e6e73; }
+  .error { color: #b00020; white-space: pre-wrap; font: 12px ui-monospace, Menlo, monospace; }
+</style>
+</head>
+<body>
+<h1>Orders</h1>
+<div class="sub">A plain HTML page. Every control below changes the OData URL; the native (Native AOT) API composes it into parameterized SQL.</div>
+<div class="bar">
+  <label>$filter <input id="filter" type="text" value="Total gt 100 and contains(CustomerName,'a')"></label>
+  <label><input id="expand" type="checkbox" checked> $expand=Lines</label>
+  <label>page size <select id="size"><option>5</option><option selected>8</option><option>20</option></select></label>
+  <button id="apply">Apply</button>
+  <button id="prev">&larr; Prev</button><button id="next">Next &rarr;</button>
+</div>
+<div class="url" id="url"></div>
+<div class="status" id="status"></div>
+<table><thead><tr id="head"></tr></thead><tbody id="body"></tbody></table>
+<script>
+const cols = [["Id", "num"], ["Number"], ["Total", "num"], ["Status"], ["CustomerName"], ["CreatedAt"]];
+let orderBy = { col: "Total", dir: "desc" }, skip = 0, count = 0;
+const $ = id => document.getElementById(id);
+
+function buildUrl() {
+  const p = new URLSearchParams();
+  const f = $("filter").value.trim();
+  if (f) p.set("$filter", f);
+  p.set("$select", cols.map(c => c[0]).join(","));
+  if ($("expand").checked) p.set("$expand", "Lines($select=Product,Quantity;$orderby=Quantity desc)");
+  p.set("$orderby", `${orderBy.col} ${orderBy.dir}`);
+  p.set("$top", $("size").value);
+  if (skip) p.set("$skip", skip);
+  p.set("$count", "true");
+  return "/odata/Orders?" + p.toString().replace(/\+/g, "%20");
+}
+
+function renderHead() {
+  $("head").innerHTML = cols.map(([c]) =>
+    `<th data-col="${c}" class="${orderBy.col === c ? "sorted" : ""}" data-dir="${orderBy.dir === "asc" ? "▲" : "▼"}">${c}</th>`).join("")
+    + ($("expand").checked ? "<th>Lines (expanded)</th>" : "");
+  for (const th of document.querySelectorAll("th[data-col]"))
+    th.onclick = () => { const c = th.dataset.col; orderBy = { col: c, dir: orderBy.col === c && orderBy.dir === "desc" ? "asc" : "desc" }; skip = 0; load(); };
+}
+
+async function load() {
+  const url = buildUrl();
+  $("url").innerHTML = "GET " + decodeURIComponent(url).replace(/(\$\w+)=/g, "<b>$1</b>=");
+  renderHead();
+  const res = await fetch(url, { headers: { "X-Tenant": "1" } });
+  const body = await res.json();
+  if (!res.ok) {
+    $("status").textContent = `HTTP ${res.status}`;
+    $("body").innerHTML = `<tr><td colspan="7" class="error">${JSON.stringify(body, null, 2)}</td></tr>`;
+    return;
+  }
+  count = body["@odata.count"];
+  const rows = body.value;
+  $("status").textContent = `HTTP ${res.status} · rows ${rows.length ? skip + 1 : 0}–${skip + rows.length} of ${count} (@odata.count) · tenant 1`;
+  $("body").innerHTML = rows.map(r => "<tr>" + cols.map(([c, k]) =>
+      `<td class="${k || ""}">${c === "Total" ? r[c].toFixed(2) : c === "CreatedAt" ? r[c].slice(0, 16).replace("T", " ") : r[c]}</td>`).join("")
+    + ($("expand").checked ? `<td class="lines">${(r.Lines || []).map(l => `<span>${l.Product} × ${l.Quantity}</span>`).join("")}</td>` : "")
+    + "</tr>").join("");
+}
+
+$("apply").onclick = () => { skip = 0; load(); };
+$("filter").onkeydown = e => { if (e.key === "Enter") { skip = 0; load(); } };
+$("expand").onchange = () => load();
+$("size").onchange = () => { skip = 0; load(); };
+$("next").onclick = () => { if (skip + +$("size").value < count) { skip += +$("size").value; load(); } };
+$("prev").onclick = () => { skip = Math.max(0, skip - +$("size").value); load(); };
+// The URL can preset the state, e.g. ?filter=...&sort=Id&dir=asc&skip=8&expand=0 (used for the screenshots).
+const q = new URLSearchParams(location.search);
+if (q.has("filter")) $("filter").value = q.get("filter");
+if (q.has("sort")) orderBy = { col: q.get("sort"), dir: q.get("dir") || "asc" };
+if (q.has("skip")) skip = +q.get("skip");
+if (q.get("expand") === "0") $("expand").checked = false;
+load();
+</script>
+</body>
+</html>
