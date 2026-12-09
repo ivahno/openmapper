@@ -36,7 +36,7 @@ public sealed class SqlQueryAttribute : Attribute
     /// <summary>The SQL text.</summary>
     public string Sql { get; }
 
-    /// <summary>What the method reads: "row" (first row or null), "rows", "scalar", "rowcount" or "none".</summary>
+    /// <summary>What the method reads: "row" (first row or null), "rows" (also the base query of a SqlSource&lt;T&gt;), "scalar", "rowcount" or "none".</summary>
     public string Returns { get; set; } = "none";
 
     /// <summary>Parameter names as written in the SQL ("@sku").</summary>

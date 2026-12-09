@@ -141,9 +141,38 @@ A `[Sql]` method is `static partial` in a `partial` (non-generic) type. It takes
 | `Task<int>`, `Task<long>`, `Task<string?>`, ... | A scalar: the first column of the first row (`SELECT COUNT(*) ...`, `OUTPUT INSERTED.Id`). |
 | `Task<int>` on SQL that returns no rows | The number of rows the last INSERT, UPDATE, DELETE or MERGE changed. It works under `SET NOCOUNT ON`. |
 | `Task` | Runs the SQL, returns nothing. |
+| `SqlSource<T>` | Runs nothing: a base query that OData composes around (see below). |
 
 `Task<int>` is a row count only when the statement that runs last modifies data: `PRINT`, `SET`, `COMMIT` and the
 end of a `TRY` block reset the count, so SQL that ends with one is an error (OMSQL002), not a silent 0.
+
+### Base queries for OData (`SqlSource<T>`)
+
+A method that returns `SqlSource<T>` describes its query without running it, so it is synchronous: it takes the
+provider's session (`SqlServerSession` or `PostgresSession`, not `ISqlSession`, because the SQL dialect is fixed at
+build time), then the SQL's parameters, and no `CancellationToken`. OData wraps the query as a derived table
+(`SELECT … FROM (<base>) AS q WHERE … ORDER BY …`), so the build checks more than for other methods:
+
+- the SQL is a single `SELECT` (OMSQL023);
+- its top level has no `ORDER BY`, `TOP`, `OFFSET`/`FETCH`, `INTO`, `FOR` or `OPTION` (PostgreSQL: `ORDER BY`,
+  `LIMIT`, `OFFSET`, `FETCH`, `INTO`) (OMSQL024); inside a subquery or a CTE they are fine;
+- every column has a unique name (OMSQL009, OMSQL019) and is listed: no `*` (OMSQL008).
+
+Its columns bind to `T`'s members by the same rules as rows (OMSQL010, OMSQL011, OMSQL012). A member whose type the
+provider can't read, a class or a collection of a class (`List<OrderLineDto>`, `CustomerDto`), is a navigation: it binds
+to no column, and OData fills it from a child source. On SQL Server a `WITH` list is moved before the composed `SELECT`,
+because SQL Server can't nest a CTE in a derived table; a column read through a CTE or a derived table has no store type
+at build time. On PostgreSQL the columns come from `oam sql prepare`, as for any query; until a source is described it
+builds with OMSQL021 and throws when called.
+
+```csharp
+[Sql("""
+    SELECT o.Id, o.Number, o.Total, c.Name AS CustomerName
+    FROM dbo.Orders AS o JOIN dbo.Customers AS c ON c.Id = o.CustomerId
+    WHERE o.TenantId = @tenantId
+    """)]
+public static partial SqlSource<OrderDto> Orders(SqlServerSession session, int tenantId);
+```
 
 Result types are classes with settable properties or positional records (`[SqlIgnore]` on a member, or on a record's constructor parameter, leaves it out). For SQL written in code, readers check the result's column names once per result set and then read by position; a procedure's result is matched to members by name. The generated code follows your
 project's nullable context, with or without nullable reference types.
