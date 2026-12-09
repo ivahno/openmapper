@@ -276,31 +276,46 @@ internal static class EmitText
     }
 
     /// <summary>
-    /// Cuts <c>sql[start, end)</c> at the parameter references inside it (start, length, the method parameter's name).
-    /// A parameter's slot is its index in <paramref name="order"/>, which it joins on first appearance; templates cut with
-    /// the same list (a hoisted WITH, then its SELECT) share the numbering.
+    /// Cuts <c>sql[start, end)</c> at the parameter references inside it (start, length, the method parameter's name), and
+    /// writes <paramref name="replacements"/> (start, length, text) in place of the text they span. A parameter's slot is
+    /// its index in <paramref name="order"/>, which it joins on first appearance; templates cut with the same list (a
+    /// hoisted WITH, then its SELECT) share the numbering.
     /// </summary>
-    public static SourceTemplate Cut(string sql, int start, int end, IEnumerable<(int Start, int Length, string Name)> references, List<string> order)
+    public static SourceTemplate Cut(string sql, int start, int end, IEnumerable<(int Start, int Length, string Name)> references, List<string> order,
+        IEnumerable<(int Start, int Length, string Text)>? replacements = null)
     {
         var template = new SourceTemplate();
+        var segment = new StringBuilder();
         var copied = start;
-        foreach (var reference in references.Where(r => r.Start >= start && r.Start + r.Length <= end).OrderBy(r => r.Start))
+        var edits = references.Select(r => (r.Start, r.Length, Name: (string?)r.Name, Text: (string?)null))
+            .Concat((replacements ?? Enumerable.Empty<(int, int, string)>()).Select(r => (r.Item1, r.Item2, Name: (string?)null, Text: (string?)r.Item3)))
+            .Where(e => e.Item1 >= start && e.Item1 + e.Item2 <= end)
+            .OrderBy(e => e.Item1);
+        foreach (var (editStart, length, name, text) in edits)
         {
-            var slot = order.IndexOf(reference.Name);
+            segment.Append(sql, copied, editStart - copied);
+            copied = editStart + length;
+            if (text is not null)
+            {
+                segment.Append(text);
+                continue;
+            }
+
+            var slot = order.IndexOf(name!);
             if (slot < 0)
             {
                 slot = order.Count;
-                order.Add(reference.Name);
+                order.Add(name!);
             }
 
-            template.Segments.Add(sql.Substring(copied, reference.Start - copied));
+            template.Segments.Add(segment.ToString());
             template.Slots.Add(slot);
-            copied = reference.Start + reference.Length;
+            segment.Clear();
         }
 
         // A comment on the last line would swallow what is composed after the base (ADR 0004 P1): end on a new line. No
         // placeholder follows a comment on its line, so the comment is in the last segment.
-        var last = sql.Substring(copied, end - copied);
+        var last = segment.Append(sql, copied, end - copied).ToString();
         template.Segments.Add(last.Substring(last.LastIndexOf('\n') + 1).Contains("--") ? last + "\n" : last);
         return template;
     }

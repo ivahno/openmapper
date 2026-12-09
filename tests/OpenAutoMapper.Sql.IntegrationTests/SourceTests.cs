@@ -122,6 +122,29 @@ public sealed class SourceTests(SqlServerFixture fixture)
     }
 
     [SqlFact]
+    public async Task A_hoisted_cte_named_like_a_table_shadows_no_other_base()
+    {
+        // K3 I2: OData writes the WITH lists of all the bases of a statement in front of it. A CTE named Item shadowed the
+        // table that another base names without a schema; renamed per base, it doesn't.
+        await using var connection = await fixture.OpenAsync();
+        var session = new SqlServerSession(connection);
+        var description = session.InactiveItems().Description;
+
+        var sql = new StringBuilder("WITH ");
+        Append(sql, description.With!, _ => throw new InvalidOperationException("no parameters"));
+        sql.Append("\nSELECT (SELECT COUNT(*) FROM (\n");
+        Append(sql, description.Sql, _ => throw new InvalidOperationException("no parameters"));
+        sql.Append("\n) AS q) AS inactive, (SELECT COUNT(*) FROM Item AS other) AS every, (SELECT COUNT(*) FROM dbo.Item WHERE IsActive = 0) AS expected");
+        await using var command = session.CreateCommand(sql.ToString());
+        await using var reader = await command.ExecuteReaderAsync(_ct);
+        (await reader.ReadAsync(_ct)).Should().BeTrue();
+        var (inactive, every, expected) = (reader.GetInt32(0), reader.GetInt32(1), reader.GetInt32(2));
+
+        inactive.Should().Be(expected);
+        every.Should().BeGreaterThan(inactive, "the other base reads the table dbo.Item, not the CTE");
+    }
+
+    [SqlFact]
     public async Task A_source_with_a_cte_runs_with_its_with_list_hoisted()
     {
         await using var connection = await fixture.OpenAsync();
@@ -130,7 +153,7 @@ public sealed class SourceTests(SqlServerFixture fixture)
         var source = session.Stock(QuantityLevel.Some, "WH-NORTH");
 
         source.Description.With.Should().NotBeNull();
-        source.Description.With!.Segments[0].Should().StartWith("shipped AS (");
+        source.Description.With!.Segments[0].Should().MatchRegex("^oa[0-9a-f]{8}_shipped AS \\(", "each base's CTEs have a prefix of their own");
         source.Description.Sql.Segments[0].Should().StartWith("SELECT i.ItemId");
         source.Parameters.Select(p => p.Name).Should().Equal("level", "warehouse");
 

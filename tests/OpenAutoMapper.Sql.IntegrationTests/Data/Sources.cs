@@ -45,4 +45,9 @@ public static partial class Sources
         SELECT i.ItemId, i.Sku, sh.Shipped FROM dbo.Item AS i JOIN shipped AS sh ON sh.ItemId = i.ItemId WHERE i.WarehouseCode = @warehouse
         """)]
     public static partial SqlSource<StockView> Stock(this SqlServerSession session, QuantityLevel level, string warehouse);
+
+    // A CTE named like the table dbo.Item (K3 I2): the generator renames it, so in a statement that composes this base
+    // with another, the other base's unqualified Item is still the table.
+    [Sql("WITH Item AS (SELECT i.ItemId, i.Sku, i.Name, i.Price, i.IsActive FROM dbo.Item AS i WHERE i.IsActive = 0) SELECT x.ItemId, x.Sku, x.Name, x.Price, x.IsActive FROM Item AS x")]
+    public static partial SqlSource<ItemView> InactiveItems(this SqlServerSession session);
 }

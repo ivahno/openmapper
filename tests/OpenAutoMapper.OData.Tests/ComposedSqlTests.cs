@@ -175,20 +175,16 @@ public class ComposedSqlTests
     }
 
     [Fact]
-    public void Two_different_hoisted_WITH_lists_in_one_statement_are_refused_clearly()
+    public void The_hoisted_WITH_lists_of_two_bases_share_one_statement()
     {
-        var q = Composer.Query<TOrder>("$expand=Lines");
-        var query = q.ApplyTo(Sources.SqlServer.Orders(withCte: true), _ => NavigationSource.Of(Sources.SqlServer.Lines(withCte: true)));
-        var e = Assert.Throws<ODataException>(() => Composer.Sql(query));
-        e.Status.Should().Be(501);
+        // A 501 until the SQL Server generator gave each base's CTEs names of their own: the lists can't clash now.
+        var q = Composer.Query<TOrder>("$select=Id&$expand=Lines($select=Id)");
+        var (sql, _) = Composer.Sql(q.ApplyTo(Sources.SqlServer.Orders(withCte: true), _ => NavigationSource.Of(Sources.SqlServer.Lines(withCte: true))));
 
-        // The client learns nothing about the base queries; the server's log gets the details (the inner exception).
-        e.Message.Should().Be("This endpoint can't compose this request; the service's log has the details.").And.NotContain("Test.Data");
-        e.InnerException!.Message.Should().ContainAll("Test.Data.Orders", "Test.Data.Lines").And.EndWith(
-            " both start with WITH (common table expressions), and one statement can hold one hoisted WITH list; this request needs both. Write one of the base queries without WITH.");
-
-        // Without the expansion, the same sources compose.
-        Composer.Sql(Composer.Query<TOrder>("$select=Id").ApplyTo(Sources.SqlServer.Orders(withCte: true)));
+        var statements = sql.Split(";\n");
+        statements[0].Should().StartWith("WITH lines_cte AS (SELECT * FROM dbo.lines),\nrecent AS (SELECT * FROM dbo.orders WHERE tenant_id = @tenantId)\nSELECT ");
+        statements[1].Should().StartWith("WITH recent AS (SELECT * FROM dbo.orders WHERE tenant_id = @tenantId)\nSELECT ");
+        sql.Split("WITH").Should().HaveCount(3, "one WITH per statement");
     }
 
     [Fact]

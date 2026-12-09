@@ -169,6 +169,32 @@ public sealed class SourceTests
         run.CompilationErrors.Should().BeEmpty();
     }
 
+    [Fact]
+    public void Each_base_renames_its_ctes_so_none_shadows_a_table_of_another_base()
+    {
+        // K3 I2: the hoisted WITH lists of the bases of one statement are written together, so a CTE named like a table
+        // (Item) shadowed the unqualified table Item in another base. Each base's CTEs now carry a prefix of their own; an
+        // unaliased reference keeps the old name as its alias, a quoted name stays quoted, and dbo.Item stays the table.
+        var run = Run("""
+                public sealed record IdSkuDto(int ItemId, string Sku);
+                [Sql("WITH Item AS (SELECT i.ItemId, i.Sku FROM dbo.Item AS i WHERE i.IsActive = 1), [Active Items] AS (SELECT ItemId, Sku FROM Item) SELECT Item.ItemId, a.Sku FROM Item JOIN [Active Items] a ON a.ItemId = Item.ItemId")]
+                public static partial SqlSource<IdSkuDto> Active(SqlServerSession session);
+                [Sql("WITH Item AS (SELECT i.ItemId, i.Sku FROM dbo.Item AS i WHERE i.IsActive = 0) SELECT x.ItemId, x.Sku FROM Item AS x")]
+                public static partial SqlSource<IdSkuDto> Inactive(SqlServerSession session);
+            """);
+
+        Clean(run);
+        var active = run.GeneratedSources.Single(s => s.Contains("Active(", StringComparison.Ordinal) && !s.Contains("Inactive(", StringComparison.Ordinal));
+        var inactive = run.GeneratedSources.Single(s => s.Contains("Inactive(", StringComparison.Ordinal));
+        var prefix = System.Text.RegularExpressions.Regex.Match(active, "oa[0-9a-f]{8}_").Value;
+        var other = System.Text.RegularExpressions.Regex.Match(inactive, "oa[0-9a-f]{8}_").Value;
+        prefix.Should().NotBeEmpty().And.NotBe(other, "each method has its own prefix");
+        active.Should().Contain("@\"" + prefix + "Item AS (SELECT i.ItemId, i.Sku FROM dbo.Item AS i WHERE i.IsActive = 1), [" + prefix + "Active Items] AS (SELECT ItemId, Sku FROM " + prefix + "Item AS Item)\"")
+            .And.Contain("@\"SELECT Item.ItemId, a.Sku FROM " + prefix + "Item AS Item JOIN [" + prefix + "Active Items] a ON a.ItemId = Item.ItemId\"")
+            .And.Contain("WITH Item AS (SELECT i.ItemId", "the registry keeps the SQL as written");
+        inactive.Should().Contain("@\"SELECT x.ItemId, x.Sku FROM " + other + "Item AS x\"");
+    }
+
     // ADR 0004 D8, one member rule: a SqlSource<T>'s members are T's OData members (public readable properties, own and
     // inherited, without [ODataIgnore] or [JsonIgnore], navigations aside), not its setters or constructor parameters.
     [Fact]

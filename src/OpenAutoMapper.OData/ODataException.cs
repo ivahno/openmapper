@@ -4,15 +4,16 @@ namespace OpenAutoMapper.OData;
 
 /// <summary>
 /// A request the service can't answer, with the HTTP status and OData error code to report: 400 for client mistakes
-/// (syntax, unknown members, type errors, limits, unsupported features, each named), 404 for an unknown key, 501 for a
-/// request the base queries can't compose (a member no column fills, two hoisted WITH lists in one statement), 503 for
-/// a query that ran past its timeout. Client input never yields a 500 (ADR 0004 D8). For 501 and 503 the
-/// <see cref="Exception.InnerException"/> carries what the client isn't told; hosting logs it.
+/// (syntax, unknown members, type errors, limits, unsupported features, each named), 404 for an unknown key, 503 for a
+/// query that ran past its timeout. Client input never yields a 500 (ADR 0004 D8). An application's own code (the base
+/// query lambda of an entity set, a helper in it) may throw one too, e.g. <c>new ODataException(400, "MissingTenant",
+/// "The request has no tenant.")</c>. For a 5xx the <see cref="Exception.InnerException"/> carries what the client isn't
+/// told; the service logs it.
 /// </summary>
 [SuppressMessage("Design", "CA1032:Implement standard exception constructors", Justification = "An OData error always has its HTTP status and OData error code: without them it could only be answered as a 500.")]
 public sealed class ODataException : Exception
 {
-    /// <param name="status">The HTTP status: 400 for a client mistake, 404 for an unknown key, 501 or 503.</param>
+    /// <param name="status">The HTTP status: 400 for a client mistake, 404 for an unknown key, 503 for a busy service.</param>
     /// <param name="code">The OData error code, e.g. "MissingTenant".</param>
     /// <param name="message">What the client is told.</param>
     /// <param name="target">The query option (or alias) the error is about, if any.</param>
@@ -25,7 +26,7 @@ public sealed class ODataException : Exception
         Target = target;
     }
 
-    /// <summary>The HTTP status: 400, 404, 501 or 503.</summary>
+    /// <summary>The HTTP status: 400, 404 or 503 (or what the application's own code chose).</summary>
     public int Status { get; }
 
     /// <summary>The OData error code ("SyntaxError", "UnknownProperty", "NotSupported", …).</summary>

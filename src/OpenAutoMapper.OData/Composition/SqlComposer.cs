@@ -32,7 +32,8 @@ internal sealed class ComposedBatch
 /// plus, in the same round trip, the count and the children of each <c>$expand</c> (restricted to the parent page's
 /// keys by a subquery over the same composed page; nested paging by <c>ROW_NUMBER() OVER (PARTITION BY child key)</c>).
 /// Identifiers come only from generated metadata and composer-made aliases; every client value is a typed parameter.
-/// A hoisted <c>WITH</c> of a base is written at the start of each statement that uses the base.
+/// A hoisted <c>WITH</c> of a base is written at the start of each statement that uses the base (several bases' lists
+/// one after the other).
 /// </summary>
 internal sealed class SqlComposer
 {
@@ -41,8 +42,6 @@ internal sealed class SqlComposer
 
     /// <summary>Parameters per round trip, on both providers: SQL Server refuses a command with more than 2,100.</summary>
     internal const int MaxParameters = 2000;
-
-    private const string NotComposable = "This endpoint can't compose this request; the service's log has the details.";
 
     // Both dialects escape LIKE patterns with '!': no string literal mode reads it differently ('\\' would escape the
     // closing quote under PostgreSQL's standard_conforming_strings=off).
@@ -242,35 +241,30 @@ internal sealed class SqlComposer
     }
 
     /// <summary>
-    /// The hoisted WITH lists the statement needs. The same base (same description and parameter values) is written
-    /// once; two different lists would need their CTE names checked against each other, so they are refused.
+    /// The hoisted WITH lists the statement needs, each base's once, written one after the other. The SQL Server generator
+    /// gives each base's CTEs names of their own (a prefix per [Sql] method), so the lists of two bases never clash, and a
+    /// CTE never shadows a table another base names without a schema. A request reads one source per type, so a base is
+    /// never met here with two sets of parameter values.
     /// </summary>
     private static List<SqlSource> HoistedWith(List<SqlSource> sources)
     {
         var result = new List<SqlSource>();
         foreach (var s in sources)
         {
-            if (s.Description.With is not { } with || result.Contains(s))
+            if (s.Description.With is not { } with)
             {
                 continue;
             }
 
-            var same = result.Find(r => ReferenceEquals(r.Description.With, with)
-                && (with.Slots.Length == 0 || ReferenceEquals(r.Parameters, s.Parameters)));
-            if (same is not null)
+            var same = result.Find(r => ReferenceEquals(r.Description, s.Description));
+            if (same is null)
             {
-                continue;
+                result.Add(s);
             }
-
-            if (result.Count > 0)
+            else if (with.Slots.Length > 0 && !ReferenceEquals(same.Parameters, s.Parameters))
             {
-                // The base queries' names are the application's internals: the client gets a generic message, and the
-                // service's log the details (hosting logs the inner exception's message).
-                throw new ODataException(501, "NotImplemented", NotComposable, null, new InvalidOperationException(
-                    $"{result[0].Description.Name} and {s.Description.Name} both start with WITH (common table expressions), and one statement can hold one hoisted WITH list; this request needs both. Write one of the base queries without WITH."));
+                throw new InvalidOperationException($"{s.Description.Name} is read with two sets of parameter values in one statement.");
             }
-
-            result.Add(s);
         }
 
         return result;
@@ -892,10 +886,10 @@ internal sealed class SqlComposer
             return ("a" + (m.Index - a.GroupBy.Length).ToString(CultureInfo.InvariantCulture), null);
         }
 
+        // The SQL generators give every OData member of the view model a column (ADR 0004 D8, OMSQL011).
         var source = SourceOf(scope);
         var column = source.Description.FindColumn(m.ClrName)
-            ?? throw new ODataException(501, "NotImplemented", $"Property '{m.Name}' can't be read on this endpoint; the service's log has the details.", m.Name,
-                new InvalidOperationException($"Property '{m.Name}' binds to no column of {source.Description.Name}."));
+            ?? throw new InvalidOperationException($"Property '{m.Name}' binds to no column of {source.Description.Name}.");
         return (column.Name, column.StoreType);
     }
 

@@ -318,16 +318,14 @@ public sealed class HostingTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task A_501_tells_the_client_no_base_query_name_and_logs_the_details()
+    public async Task Two_bases_with_a_WITH_list_each_compose_into_one_request()
     {
-        // 210f450 answered "Test.Data.Orders and Test.Data.Lines both start with WITH …": internal method names.
-        var (status, _, json, _) = await GetAsync("/ctes/Orders?$expand=Lines");
-        status.Should().Be(HttpStatusCode.NotImplemented);
-        var message = json.GetProperty("error").GetProperty("message").GetString();
-        message.Should().Be("This endpoint can't compose this request; the service's log has the details.");
-        var entry = _logs.Where(l => l.Level >= LogLevel.Warning).Should().ContainSingle("one line, and nothing at Error").Subject;
-        (entry.Level, entry.Exception).Should().Be((LogLevel.Warning, (Exception?)null));
-        entry.Message.Should().StartWith("OData request for Orders answered 501 NotImplemented: Test.Data.").And.ContainAll("Test.Data.Orders", "Test.Data.Lines", "both start with WITH");
+        // Answered 501 until each base's CTEs had names of their own (the SQL Server generator renames them).
+        _results = s => s.Select(_ => Table.Of(["id", "order_id"], [typeof(int), typeof(int)])).ToArray();
+        var (status, _, _, _) = await GetAsync("/ctes/Orders?$select=Id&$expand=Lines($select=Id)");
+        status.Should().Be(HttpStatusCode.OK);
+        _dialect.Executed.Last().Select(s => s.Sql).Should().HaveCount(2).And.Contain(sql => sql.Contains("lines_cte AS (", StringComparison.Ordinal) && sql.Contains("recent AS (", StringComparison.Ordinal));
+        _logs.Where(l => l.Level >= LogLevel.Warning).Should().BeEmpty();
     }
 
     [Fact]

@@ -217,7 +217,7 @@ internal static class ODataErrors
     private static readonly Action<ILogger, string, string, Exception?> _logSql =
         LoggerMessage.Define<string, string>(LogLevel.Debug, new EventId(2, "ODataSql"), "OData SQL: {Sql} -- {Parameters}");
 
-    // One line, no stack trace: a timeout (503) or a request the endpoint can't compose (501), with what the client
+    // One line, no stack trace: a 5xx ODataException such as a timeout (503), with what the client
     // isn't told (the driver's message, the base queries' names).
     private static readonly Action<ILogger, string, int, string, string, Exception?> _logUnserved =
         LoggerMessage.Define<string, int, string, string>(LogLevel.Warning, new EventId(3, "ODataUnserved"), "OData request for {EntitySet} answered {Status} {Code}: {Detail}");

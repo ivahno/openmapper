@@ -33,9 +33,18 @@ internal sealed record VariableSpan(string Name, int Start, int Length);
 /// <summary>
 /// What a SqlSource&lt;T&gt; needs of its base query (ADR 0004 D3), recorded for every SQL text and reported only for a
 /// source: why it isn't a single SELECT, the clauses at its top level that sort, page or redirect rows, where its CTE
-/// list and its query are (offsets; <see cref="WithStart"/> is -1 without a WITH), and its variable references.
+/// list and its query are (offsets; <see cref="WithStart"/> is -1 without a WITH), its variable references, and the
+/// CTE names to rename (<see cref="CteName"/>).
 /// </summary>
-internal sealed record BaseQuery(string? Problem, EquatableArray<string> Clauses, int WithStart, int WithEnd, int SelectStart, int SelectEnd, EquatableArray<VariableSpan> Variables);
+internal sealed record BaseQuery(string? Problem, EquatableArray<string> Clauses, int WithStart, int WithEnd, int SelectStart, int SelectEnd, EquatableArray<VariableSpan> Variables, EquatableArray<CteName> CteNames);
+
+/// <summary>
+/// A CTE name in a base query's text: its definition, or a table reference to it (no schema). The hoisted WITH lists of
+/// several bases share one statement, so the emitter gives each base's CTEs a prefix of their own; an unaliased reference
+/// keeps its old name as the alias (<c>FROM priced</c> becomes <c>FROM oa…_priced AS priced</c>), so column qualifiers
+/// stay valid. <see cref="Cte"/> is the index of the CTE in the WITH list; <see cref="Quote"/> is '[', '"' or '\0'.
+/// </summary>
+internal sealed record CteName(int Start, int Length, int Cte, string Name, char Quote, bool KeepAsAlias);
 
 /// <summary>
 /// The equatable result of binding one SQL text against the metadata. It is its own incremental step,
@@ -272,13 +281,13 @@ internal static class SqlBinder
         var none = EquatableArray<string>.Empty;
         if (topLevel.Count != 1 || topLevel[0] is not SelectStatement select)
         {
-            return new BaseQuery(topLevel.Count == 1 ? "its statement is not a SELECT" : $"it has {topLevel.Count} statements", none, -1, -1, -1, -1, EquatableArray<VariableSpan>.Empty);
+            return new BaseQuery(topLevel.Count == 1 ? "its statement is not a SELECT" : $"it has {topLevel.Count} statements", none, -1, -1, -1, -1, EquatableArray<VariableSpan>.Empty, EquatableArray<CteName>.Empty);
         }
 
         var ctes = select.WithCtesAndXmlNamespaces?.CommonTableExpressions;
         if (select.WithCtesAndXmlNamespaces?.XmlNamespaces is not null)
         {
-            return new BaseQuery("WITH XMLNAMESPACES can't be moved before the SELECT that OData composes", none, -1, -1, -1, -1, EquatableArray<VariableSpan>.Empty);
+            return new BaseQuery("WITH XMLNAMESPACES can't be moved before the SELECT that OData composes", none, -1, -1, -1, -1, EquatableArray<VariableSpan>.Empty, EquatableArray<CteName>.Empty);
         }
 
         var query = select.QueryExpression;
@@ -318,7 +327,42 @@ internal static class SqlBinder
         var (withStart, withEnd) = ctes is { Count: > 0 }
             ? (ctes[0].StartOffset, ctes[ctes.Count - 1].StartOffset + ctes[ctes.Count - 1].FragmentLength)
             : (-1, -1);
-        return new BaseQuery(null, EquatableArray<string>.From(clauses), withStart, withEnd, query.StartOffset, query.StartOffset + query.FragmentLength, EquatableArray<VariableSpan>.From(variables.Spans));
+        var cteNames = new List<CteName>();
+        if (ctes is { Count: > 0 })
+        {
+            var names = ctes.Select(c => c.ExpressionName.Value).ToList();
+            for (var i = 0; i < ctes.Count; i++)
+            {
+                cteNames.Add(Name(ctes[i].ExpressionName, i, keepAsAlias: false));
+            }
+
+            // A table reference without a schema whose name is a CTE's refers to the CTE, as the binder resolves it (_ctes).
+            var references = new CteReferences(names);
+            select.Accept(references);
+            cteNames.AddRange(references.Found.Select(r => Name(r.Name.BaseIdentifier, r.Cte, keepAsAlias: r.Unaliased)));
+        }
+
+        return new BaseQuery(null, EquatableArray<string>.From(clauses), withStart, withEnd, query.StartOffset, query.StartOffset + query.FragmentLength,
+            EquatableArray<VariableSpan>.From(variables.Spans), EquatableArray<CteName>.From(cteNames.OrderBy(n => n.Start)));
+
+        static CteName Name(Identifier identifier, int cte, bool keepAsAlias) =>
+            new(identifier.StartOffset, identifier.FragmentLength, cte, identifier.Value,
+                identifier.QuoteType switch { QuoteType.SquareBracket => '[', QuoteType.DoubleQuote => '"', _ => '\0' }, keepAsAlias);
+    }
+
+    private sealed class CteReferences(List<string> ctes) : TSqlFragmentVisitor
+    {
+        public List<(SchemaObjectName Name, int Cte, bool Unaliased)> Found { get; } = new();
+
+        public override void Visit(NamedTableReference node)
+        {
+            var name = node.SchemaObject;
+            if (name.SchemaIdentifier is null && name.DatabaseIdentifier is null && name.ServerIdentifier is null
+                && ctes.FindIndex(c => string.Equals(c, name.BaseIdentifier.Value, StringComparison.OrdinalIgnoreCase)) is var cte and >= 0)
+            {
+                Found.Add((name, cte, node.Alias is null));
+            }
+        }
     }
 
     private sealed class VariableCollector : TSqlFragmentVisitor

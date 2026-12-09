@@ -501,10 +501,50 @@ internal static class SqlEmitter
             .Select(r => (r.Start, r.Length, r.Name!))
             .ToList();
         var order = new List<string>();
-        var with = baseQuery.WithStart < 0 ? null : Cut(method.Sql, baseQuery.WithStart, baseQuery.WithEnd, references, order);
-        var select = Cut(method.Sql, baseQuery.SelectStart, baseQuery.SelectEnd, references, order);
+        var renames = CteRenames(method, baseQuery);
+        var with = baseQuery.WithStart < 0 ? null : Cut(method.Sql, baseQuery.WithStart, baseQuery.WithEnd, references, order, renames);
+        var select = Cut(method.Sql, baseQuery.SelectStart, baseQuery.SelectEnd, references, order, renames);
         return EmitText.RenderSource(method, new ProviderEmit(GeneratedCode, "global::Microsoft.Data.SqlClient.SqlCommand", "ScalarAsync<int>"), method.Sql, registryParameters, registryColumns,
             "global::OpenAutoMapper.Sql.SqlServer.SqlServerDialect.Instance", select, with, columns, order.Select(n => (n, creators[n])).ToList());
+    }
+
+    /// <summary>
+    /// The new names of a base query's CTEs: a prefix of its own (from the method's name and signature) on each, so the
+    /// hoisted WITH lists of several bases compose into one statement without a clash, and no CTE shadows a table that
+    /// another base names without a schema. An unaliased reference keeps its old name as the alias, for the column
+    /// qualifiers. A name the prefix would push past 128 characters becomes the prefix and the CTE's position.
+    /// </summary>
+    private static List<(int Start, int Length, string Text)> CteRenames(MethodModel method, BaseQuery baseQuery)
+    {
+        var prefix = "oa" + Fnv(method.QueryName + "\n" + method.Signature).ToString("x8", System.Globalization.CultureInfo.InvariantCulture) + "_";
+        var renames = new List<(int, int, string)>();
+        foreach (var n in baseQuery.CteNames.Items)
+        {
+            var name = prefix.Length + n.Name.Length <= 128 ? prefix + n.Name : prefix + "cte" + n.Cte.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            var text = n.Quote switch
+            {
+                '[' => "[" + name.Replace("]", "]]") + "]",
+                '"' => "\"" + name.Replace("\"", "\"\"") + "\"",
+                _ => name,
+            };
+            renames.Add((n.Start, n.Length, n.KeepAsAlias ? text + " AS " + method.Sql.Substring(n.Start, n.Length) : text));
+        }
+
+        return renames;
+    }
+
+    private static uint Fnv(string text)
+    {
+        unchecked
+        {
+            var hash = 2166136261u;
+            foreach (var c in text)
+            {
+                hash = (hash ^ c) * 16777619u;
+            }
+
+            return hash;
+        }
     }
 
     private const string GeneratedCode = "[global::System.CodeDom.Compiler.GeneratedCode(\"OpenAutoMapper.Sql.SqlServer.Generator\", \"1.1.0\")]";
