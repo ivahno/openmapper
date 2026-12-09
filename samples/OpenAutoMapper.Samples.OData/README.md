@@ -9,15 +9,16 @@ composed as parameterized SQL around a base query that the build has checked. No
 Per entity set, three things. The generators write the rest.
 
 **1. A view model** (`ViewModels/`): a `partial` type marked `[ODataEntity]`. It is the OData contract. A member typed
-as another `[ODataEntity]`, or as a list of one, is a navigation: it is absent unless the request expands it. The OData
-generator implements `IODataEntity<T>` on the type: the member table, a JSON writer for the selected members, a reader
-and the CSDL.
+as another `[ODataEntity]`, or as a list of one, is a navigation: it is absent unless the request expands it. It joins
+on a foreign key the view model declares, by convention (`Customer` on `CustomerId`; `OrderDto.Lines` on
+`OrderLineDto.OrderId`) or with `[ForeignKey]`; the build checks it (OMODATA009). The OData generator implements
+`IODataEntity<T>` on the type: the member table, a JSON writer for the selected members, a reader and the CSDL.
 
 ```csharp
 [ODataEntity]
 public sealed partial record OrderLineDto
 {
-    [Key] public int Id { get; init; }
+    public int Id { get; init; }
     public int OrderId { get; init; }
     public string Product { get; init; } = "";
     public int Quantity { get; init; }
@@ -25,7 +26,8 @@ public sealed partial record OrderLineDto
     public long ProductId { get; init; }
     public byte Discount { get; init; }
 
-    public ProductDto? ProductDetails { get; init; }   // navigation
+    [ForeignKey(nameof(ProductId))]   // not ProductDetailsId, the name the convention would look for
+    public ProductDto? ProductDetails { get; init; }
 }
 ```
 
@@ -45,22 +47,28 @@ public static partial class OrderData
 
 The SQL Server twin (`Data/OrderData.SqlServer.cs`) is the same SQL over `dbo.` tables and takes a `SqlServerSession`.
 
-**3. An endpoint** (`Endpoints/ODataEndpoints.cs`): the entity set, its base query, and the child source of each
-navigation a request may expand or filter through `any`/`all`, with its keys:
+**3. An entity set** (`Endpoints/ODataService.Postgres.cs`, and `.SqlServer.cs`): its name and its base query, for the
+request's session and user.
 
 ```csharp
-odata.MapEntitySet<OrderLineDto, PostgresSession>("OrderLines", (q, s, user) =>
-    q.ApplyTo(OrderData.Lines(s, user.TenantId()))
-     .Expand(l => l.ProductDetails, ProductData.Products(s), l => l.ProductId, p => p.Id));
+var odata = app.MapODataService<PostgresSession>("/odata", serviceRoot: serviceRoot);
+odata.MapEntitySet("Orders", (s, user) => OrderData.Orders(s, user.TenantId()));
+odata.MapEntitySet("OrderLines", (s, user) => OrderData.Lines(s, user.TenantId()));
+odata.MapEntitySet("Customers", (s, user) => CustomerData.Customers(s, user.TenantId()));
+odata.MapEntitySet("Products", (s, _) => ProductData.Products(s));
 ```
 
-`Program.cs` registers one session per request (`Endpoints/Database*.cs`) and calls `app.MapODataService("/odata")`,
-which serves the service document and `$metadata`. The tenant comes from the `X-Tenant` header in development, or from
-the JWT's `tenant` claim when `Auth:Enabled` is true (`Endpoints/Auth.cs`, `Endpoints/Tenant.cs`).
-`Endpoints/RowsEndpoints.cs` shows the same query without the OData envelope (`ToListAsync`).
+A navigation reads the entity set of its target type: `Orders?$expand=Lines` reads `OrderLines`, built for the same
+request, so the tenant filter is in every query, at any depth (`Customers?$expand=Orders($expand=Lines)`).
+
+`Program.cs` picks the provider, registers one session per request and maps the service on a route group, which
+requires the tenant policy when JWT is on. The tenant comes from the `X-Tenant` header in development, or from the
+JWT's `tenant` claim when `Auth:Enabled` is true (`Endpoints/Auth.cs`, `Endpoints/Tenant.cs`). `Endpoints/Rows.cs`
+shows the same query without the OData envelope (`ToListAsync`), with the library's error handling
+(`MapGetWithODataErrors`).
 
 `@odata.context` and `@odata.nextLink` are path-absolute (`/odata/$metadata#Orders`), so the `Host` header a client
-sends never reaches a payload. Set `OData:ServiceRoot` (`ODataServiceBuilder.ServiceRoot`) to the public URL for
+sends never reaches a payload. Set `OData:ServiceRoot` (the `serviceRoot` of `MapODataService`) to the public URL for
 absolute ones, for example behind a proxy. `AllowedHosts` in `appsettings.json` lets in only `localhost`, `127.0.0.1`
 and `[::1]`; add the names the service answers to when you deploy it.
 
@@ -77,9 +85,9 @@ Commit both. Files named `*.SqlServer.cs` are left out of the PostgreSQL-only bu
 
 ```sh
 docker compose -f samples/OpenAutoMapper.Samples.OData/compose.yaml up -d --wait   # 127.0.0.1:25432 and :21433
-docker exec -i oam-odata-pg psql -q -U postgres -d odata_sample < samples/OpenAutoMapper.Samples.OData/harness/db/postgres/init.sql
+docker exec -i oam-odata-pg psql -q -U postgres -d odata_sample < eng/odata-harness/db/postgres/init.sql
 docker exec -i oam-odata-mssql /opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P 'OData_Sample_2026!' -b \
-  < samples/OpenAutoMapper.Samples.OData/harness/db/sqlserver/init.sql
+  < eng/odata-harness/db/sqlserver/init.sql
 
 # PostgreSQL (appsettings.json); Database__Provider=sqlserver for SQL Server. An explicit URL: macOS's AirPlay
 # Receiver holds port 5000, the default.
@@ -98,17 +106,17 @@ docker compose -f samples/OpenAutoMapper.Samples.OData/compose.yaml down -v
 trim or AOT warning. The default, `-p:Providers=all`, has both providers and carries SqlClient's own warnings
 (ADR 0001 F1).
 
-With JWT on, `harness/mint-token.py` mints a development token:
+With JWT on, `eng/odata-harness/mint-token.py` mints a development token:
 
 ```sh
 Auth__Enabled=true Auth__SigningKey=dev-only-signing-key-change-me-0123456789abcdef \
   dotnet run --project samples/OpenAutoMapper.Samples.OData -- --urls http://127.0.0.1:5080
-curl -H "Authorization: Bearer $(python3 samples/OpenAutoMapper.Samples.OData/harness/mint-token.py --tenant 1)" 'http://127.0.0.1:5080/odata/Orders?$top=1'
+curl -H "Authorization: Bearer $(python3 eng/odata-harness/mint-token.py --tenant 1)" 'http://127.0.0.1:5080/odata/Orders?$top=1'
 ```
 
 `eng/odata-sample-ci.sh [rid] [--bench]` publishes both variants with Native AOT, starts and seeds the databases, and
-runs the corpus on each provider, parity, the hand-written SQL comparison, fuzzing and the JWT checks (logs in
-`validation-screenshots/odata/logs/`).
+runs the scripts of `eng/odata-harness/` against them: the corpus on each provider, parity, the hand-written SQL
+comparison, fuzzing and the JWT checks (logs in `validation-screenshots/odata/logs/`).
 
 ## After changing a query or the schema
 

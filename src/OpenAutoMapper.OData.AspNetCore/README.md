@@ -13,13 +13,15 @@ dotnet add package OpenAutoMapper.Sql.Postgres        # or OpenAutoMapper.Sql.Sq
 ```
 
 ```csharp
-var odata = app.MapODataService("/odata");    // the service document and /odata/$metadata
-odata.MapEntitySet<OrderDto, PostgresSession>("Orders", (q, session, user) =>
-    q.ApplyTo(OrderData.Orders(session, user.TenantId())));
+var odata = app.MapODataService<PostgresSession>("/odata");   // the service document and /odata/$metadata
+odata.MapEntitySet("Orders", (session, user) => OrderData.Orders(session, user.TenantId()));
+odata.MapEntitySet("OrderLines", (session, user) => OrderData.Lines(session, user.TenantId()));
 ```
 
 `GET /odata/Orders?$filter=Total gt 100&$orderby=Total desc&$top=10&$count=true` then runs one parameterized query
-around `OrderData.Orders`, a `[Sql]` method that returns `SqlSource<OrderDto>`. Under Native AOT, an app on PostgreSQL
-publishes with no trim or AOT warning; an app on SQL Server carries Microsoft.Data.SqlClient's own warnings.
+around `OrderData.Orders`, a `[Sql]` method that returns `SqlSource<OrderDto>`. `$expand=Lines` and `Lines/any(…)`
+read the entity set mapped for the navigation's type, so its tenant filter applies too. `MapODataService` also takes
+the service's `ODataLimits` and its public URL. Under Native AOT, an app on PostgreSQL publishes with no trim or AOT
+warning; an app on SQL Server carries Microsoft.Data.SqlClient's own warnings.
 
 Guide: https://ivahno.github.io/openmapper/odata.html

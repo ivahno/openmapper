@@ -1,7 +1,7 @@
 # ADR 0004 — OData over view models: one query front end, a native SQL path and an IQueryable path
 
 - **Status:** Proposed (2026-12-08; pending maintainer review). The native path is implemented on
-  `feat/1.3.0-odata` (see "Implementation results"); the IQueryable path (D4) is not.
+  `feat/1.3.0-odata` (see "Implementation results"); the IQueryable path (D4) is deferred.
 - **Date:** 2026-12-08
 - **Scope:** new packages `OpenAutoMapper.OData` and `OpenAutoMapper.OData.AspNetCore`, later
   `OpenAutoMapper.OData.EntityFrameworkCore` (D10 as amended); additions to `OpenAutoMapper.Sql`, `.Sql.SqlServer`,
@@ -208,12 +208,14 @@ The Npgsql 42601 result, OMSQL022 and the numbers come from the author's logs.
 ### Not yet proven (gate OD1, before product code; each with stop-and-report)
 
 - **G1:** native `$expand` (single and collection navigations, nested options) and `any`/`all` over a child source.
-  *Partly proven (P4):* collection navigations with nested options, and `any`/`all`. *Open:* single-valued
-  navigations and nested `$expand`.
+  *Proven (P4, implementation):* collection navigations with nested options, single-valued navigations, nested
+  `$expand` (collection in collection, single in collection, collection in single, two levels by default) and
+  `any`/`all`, nested too, on both providers in the sample's corpus.
 - **G2:** the native path on SQL Server (CTE hoisting, `OFFSET`/`FETCH`, typed parameters from store types,
-  collation behaviour of `contains`). *Mostly proven (P4):* everything except CTE hoisting. Collation decides
-  string results (P4 lists the URLs). A SQL Server binary carries SqlClient 8.0.0's own 7 trim/AOT warnings
-  (ADR 0001 F1), so it isn't warning-free.
+  collation behaviour of `contains`). *Proven (P4, implementation):* including CTE hoisting, which the sample's
+  `Products` base query exercises on SQL Server, also under `$expand`. Collation decides string results (P4 lists
+  the URLs). A SQL Server binary carries SqlClient 8.0.0's own 7 trim/AOT warnings (ADR 0001 F1), so it isn't
+  warning-free.
 - **G3:** a base query with its own parameters (composed numbering after them). *Proven (P4)* on both providers.
 - **G4:** the real SQL generators (ScriptDom binding for SQL Server, `[SqlDescribed]` for PostgreSQL) emitting the
   composable source, including view models with navigation members (which bind to no base column). *Done
@@ -231,22 +233,29 @@ The Npgsql 42601 result, OMSQL022 and the numbers come from the author's logs.
 
 - **D1 — One front end, two execution paths.** A single parser, validator and query plan serve:
   - **(a) the native path:** view models over SQL the developer writes through `OpenAutoMapper.Sql`. It runs
-    under Native AOT with minimal APIs.
+    under Native AOT with minimal APIs. *Built in 1.3.0.*
   - **(b) the IQueryable path:** view models over `CreateProjection` and any LINQ provider. EF Core needs JIT.
+    *Deferred* (D4), so 1.3.0 has one path, and controllers are not supported.
 
   The same URL gives the same JSON on both paths against the same database (D7). Native AOT means minimal APIs;
-  controllers are supported on JIT only, because MVC itself is not trimmable.
-- **D2 — The view model is the contract.** A view model marked `[ODataEntity]` is `partial`, and the OData
-  generator implements `IODataEntity<TSelf>` on it. The implementation provides:
-  - the member table (OData name, kind, capabilities, key, navigations);
-  - a JSON writer that writes only the selected members;
-  - its CSDL fragment;
-  - for the IQueryable path, typed member fragments, typed ordering, comparison templates, and the group-key and
-    aggregate-row classes.
+  controllers would be supported on JIT only (with D4), because MVC itself is not trimmable.
+- **D2 — The view model is the contract.** *As built.* A view model marked `[ODataEntity]` is `partial`, and the OData
+  generator implements `IODataEntity<TSelf>` on it, explicitly, so the view model gains no public member
+  (`ODataEntityType.Of<T>()` reads the member table). The implementation provides:
+  - the member table (OData name, kind, key, navigations with their foreign keys, enum types);
+  - a JSON writer that writes only the selected members, and a reader (`Read`) that fills the selected ones;
+  - its CSDL fragment, with a `ReferentialConstraint` on each single-valued navigation.
+
+  Navigations are declared once, in the view model: a single-valued navigation `X` joins the target's key with a
+  member of this type (`XId` by convention), and a collection joins this type's key with a member of the target (this
+  type's name without a Dto, ViewModel or Model suffix, plus `Id`); `[ForeignKey]`
+  (`System.ComponentModel.DataAnnotations.Schema`) names any other member. The generator checks at build time that
+  the member exists and that it and the key are both integers, both strings or both Guids (OMODATA009).
 
   Static abstract members need no registry, reflection or module initializer, and work when the view model lives
   in another project. The OData generator is the only one that writes per-view-model output, so a consumer of the
-  mapper, a SQL provider and OData gets each piece once.
+  mapper, a SQL provider and OData gets each piece once. *Deferred with D4:* the IQueryable path's typed member
+  fragments, ordering and comparison templates, and group-key and aggregate-row classes.
 - **D3 — The native path composes around a build-time-checked base query.**
   - **The base query.** A `[Sql]` method may return `SqlSource<T>` (new, in `OpenAutoMapper.Sql`). It describes
     the query without running it: base SQL, base parameters, and the column, store type and reader of each member.
@@ -257,14 +266,15 @@ The Npgsql 42601 result, OMSQL022 and the numbers come from the author's logs.
   - **Composition at runtime.** OData composes `SELECT <selected> FROM (<base>) AS q WHERE … ORDER BY … <paging>`.
     Every identifier comes from generated constants, and every client value is a typed parameter numbered after the
     base's own. `$count` runs in the same batch. `$apply` becomes `GROUP BY` with server-generated aliases.
-    `$expand` and `any`/`all` run over a child source declared in C#, as batched queries with
-    `ROW_NUMBER() OVER (PARTITION BY …)` for nested paging; the API is settled by G1.
+    `$expand` and `any`/`all` read the base query of the entity set mapped for the navigation's target type (D5), as
+    batched queries with `ROW_NUMBER() OVER (PARTITION BY …)` for nested paging, and as correlated `EXISTS`.
   - **Where the code lives.** Quoting, paging, LIKE escaping, function templates and typed parameter creation form a
     composition dialect owned by each provider package (ADR 0002), including a new runtime parameter factory for
     PostgreSQL. `OpenAutoMapper.OData` holds the provider-neutral composer and references no driver (D10 as amended).
   - **Scope.** The base query keeps its mandatory filters (tenant, security) as ordinary parameters. ADR 0001's "SQL
     is a literal" rule still holds for the base. The composed text is never user-written.
-- **D4 — The IQueryable path composes over the generated projection.**
+- **D4 — The IQueryable path composes over the generated projection.** *Deferred: not in 1.3.0.* The design below
+  stands for a later release, with `OpenAutoMapper.OData.EntityFrameworkCore` (D10).
   - **Order:** `$filter`/`$orderby` on `IQueryable<TDto>` after the full projection, then `$select` as a DTO-to-DTO
     re-projection.
   - **Navigations:** `$expand` and `any`/`all` rewrite the projection's navigation binding on the entity side.
@@ -273,19 +283,31 @@ The Npgsql 42601 result, OMSQL022 and the numbers come from the author's logs.
   - **Values:** client values go through a holder, so providers parameterize them.
   - **Grouping:** `$apply` uses the generated key and aggregate-row classes; whole-set totals group by a constant.
   - **Async:** async execution and `$count` come from `OpenAutoMapper.OData.EntityFrameworkCore`.
-- **D5 — Hosting.**
-  - **Minimal APIs:** `ODataQuery<T>` binds through `BindAsync` and returns 400 with an OData error for bad input.
-    `ODataResult<T>` implements `IResult` and `IActionResult` and streams the response.
-  - **Endpoints:** `MapODataService("/odata")` maps the service document and `$metadata`.
-    `MapEntitySet<T>("Orders", handler)` maps the collection, `/$count` and lookup by key, and registers the set
-    for `$metadata`.
-  - **Controllers:** they use the same types through a model binder (`AddControllers().AddODataQueries()`).
+- **D5 — Hosting.** *As built.*
+  - **Minimal APIs only.** `MapODataService<TSession>("/odata", limits, serviceRoot)` maps the service document and
+    `$metadata`, and returns a builder (an `IEndpointConventionBuilder`, so `RequireAuthorization` and other
+    conventions apply to every endpoint of the service). Each request resolves one `TSession` from its services.
+  - **Entity sets.** `MapEntitySet(name, (session, user) => SqlSource<T>)` maps the collection, `/$count` and lookup
+    by key, and lists the set in the service document and `$metadata`; `T` comes from the source. The request is bound
+    and validated by the library (an OData error for bad input), composed around the source, run in one round trip
+    and written into a pooled buffer that is sent with its length.
+  - **Navigations.** `$expand` and `any`/`all`, at any depth, read the source of the entity set mapped for the
+    navigation's target type, built on first use for the same request, session and user, so each set's mandatory
+    filters (the tenant) apply wherever its rows appear. A service maps each view model type once: a type or a name
+    mapped twice throws in `MapEntitySet`. A navigation whose target type no set maps throws when the endpoints are
+    built (on the first request), unless the navigation is `[ODataIgnore]`.
+  - **Without HTTP.** `ODataQuery.Parse<T>(query).ApplyTo(source).ToListAsync()` materializes a page of view models
+    (no navigations: they need a service). `MapGetWithODataErrors` gives an endpoint of one's own the service's error
+    handling.
   - **Paging:** server-driven paging writes `@odata.nextLink`.
   - **URLs:** `@odata.context`, `@odata.nextLink` and the service document's URL are path-absolute
-    (`/odata/$metadata#Orders`, which OData JSON 4.01 §4.3 and §4.5.1 allow), or start with
-    `ODataServiceBuilder.ServiceRoot` when it is set. The request's `Host` header never reaches a payload.
+    (`/odata/$metadata#Orders`, which OData JSON 4.01 §4.3 and §4.5.1 allow), or start with the `serviceRoot` given to
+    `MapODataService`. The request's `Host` header never reaches a payload.
+  - *Dropped:* `ODataQuery<T>` binding through `BindAsync`, an `ODataResult<T>` implementing `IResult` and
+    `IActionResult`, and the controllers' model binder (`AddODataQueries()`): the library binds the request itself,
+    and MVC can't be published with Native AOT.
 - **D6 — Syntax supported in 1.3.0.**
-  - **`$select`:** members, complex paths, `*`.
+  - **`$select`:** members and `*` (no complex types, so no paths).
   - **`$filter` operators:** `eq ne gt ge lt le and or not in has`, arithmetic, parentheses, parameter aliases.
   - **`$filter` functions:**
     - string: `contains startswith endswith length indexof substring tolower toupper trim concat`;
@@ -318,14 +340,15 @@ The Npgsql 42601 result, OMSQL022 and the numbers come from the author's logs.
   - Numbers and dates are written by one writer on both paths.
   - A parity suite runs one query corpus through both paths on the same database and compares the JSON with
     expected results derived from these rules.
-- **D8 — Defaults.**
+- **D8 — Defaults.** *As built.*
   - **Exposure:** every public scalar member of an `[ODataEntity]` view model can be selected, filtered, sorted and
     grouped. Members typed as another `[ODataEntity]`, or as a collection of one, are navigations: absent unless
-    expanded. Other nested types are complex values, always included.
-  - **Opt-outs:** `[ODataIgnore]` and `[ODataMember(Filter = false, …)]`; `[ODataEntity(Strict = true)]` makes every
-    capability opt-in.
-  - **Limits** (per entity set, overridable): page size and MaxTop 100; MaxNodeCount 100; MaxExpansionDepth 2;
-    MaxAnyAllDepth 2; MaxInItems 100; MaxOrderByKeys 5; query length 4096 characters.
+    expanded. Any other type is an error (OMODATA004): there are no complex values.
+  - **Opt-outs:** `[ODataIgnore]` (or `[JsonIgnore]`) leaves a member or a navigation out. *Dropped:* per-capability
+    opt-outs (`[ODataMember(Filter = false, …)]`) and `[ODataEntity(Strict = true)]`.
+  - **Limits** (per service, `MapODataService(prefix, limits)`; also `ODataQuery.Parse(query, limits)`): page size and
+    MaxTop 100; MaxNodeCount 100; MaxExpansionDepth 2; MaxAnyAllDepth 2; MaxInItems 100; MaxOrderByKeys 5; query
+    length 4096 characters.
   - **Limits added by the 1.3.0 security review** (overridable unless marked fixed):
     - MaxNodeCount and MaxAnyAllCount (10) are budgets of the whole request: `$filter`, every `$apply` step, every
       `$expand` option at every level and every expansion of a parameter alias count together. MaxAnyAllDepth stays a
@@ -339,10 +362,11 @@ The Npgsql 42601 result, OMSQL022 and the numbers come from the author's logs.
     - Inside a lambda, any/all must start from a lambda variable (re-reading the root's collection is quadratic).
   - **Errors:** client input never produces a 500. A NUL character or a malformed literal is a 400; a limit exceeded
     is a 400 that names the limit. A query that runs past its command or statement timeout is a 503 (`QueryTimeout`),
-    logged as one warning line. A 501 names nothing internal: the details go to the log.
-- **D9 — Names.** A member's OData name is its JSON name: `[JsonPropertyName]` or the C# name. An assembly attribute
-  selects camelCase. Query identifiers match exactly; a case-insensitive match is accepted only when it is
-  unambiguous.
+    logged as one warning line. A 501 (a member no column fills, two hoisted `WITH` lists in one statement) names
+    nothing internal: the details go to the log.
+- **D9 — Names.** *As built.* A member's OData name is its JSON name: `[JsonPropertyName]` or the C# name, an OData
+  identifier (OMODATA008). Query identifiers match exactly; a case-insensitive match is accepted only when it is
+  unambiguous. *Dropped:* the assembly attribute selecting camelCase; rename members with `[JsonPropertyName]`.
 - **D10 — Packages** (all net8.0, net10.0, net11.0; versioned with the rest as 1.3.0). *Amended 2026-12-08 during
   implementation:* two packages, not four. The separate `OpenAutoMapper.OData.Sql` is merged into the core, which
   references `OpenAutoMapper.Sql` (driver-free) but no driver, so an app installs one OData package less and the
@@ -360,13 +384,13 @@ The Npgsql 42601 result, OMSQL022 and the numbers come from the author's logs.
     warnings.
   - Generated projections stop warning (P3): their members are kept with `[DynamicDependency]`, and only then is the
     IL2026 suppressed, with a test that the native binary still maps every member.
-  - The IQueryable composer keeps `decimal`'s operators (P2).
+  - The IQueryable composer keeps `decimal`'s operators (P2). *Deferred with D4.*
   - The native sample is published with Native AOT and run in CI against PostgreSQL and SQL Server.
   - An app that references SQL Server inherits Microsoft.Data.SqlClient 8.0.0's own trim/AOT warnings (ADR 0001 F1;
     P4 has 7). They aren't suppressed. As in `eng/sql-aot-sample.sh`, any IL warning that doesn't come from
     SqlClient or System.Configuration.ConfigurationManager fails the build. A PostgreSQL-only app publishes with
     zero warnings.
-  - The IQueryable path is documented as JIT when EF Core is the provider.
+  - The IQueryable path is documented as JIT when EF Core is the provider. *Deferred with D4.*
 
 ## Implementation results (2026-12-08, `feat/1.3.0-odata`)
 
@@ -378,6 +402,14 @@ The Npgsql 42601 result, OMSQL022 and the numbers come from the author's logs.
 - **G5, CSDL part.** Microsoft.OData.Edm's `CsdlReader` reads the `$metadata` that `MapODataService` serves for the
   sample's view models, and its validation finds no error (`SampleMetadataTests`, on net8.0, net10.0 and net11.0). A
   live check of a running app's `$metadata` with the same reader also passes.
+- **G1, G2.** The sample's corpus (263 cases, each on PostgreSQL and SQL Server) covers collection and single-valued
+  navigations, nested `$expand` in each combination, nested `any`/`all`, and a hoisted CTE under `$expand` on SQL
+  Server. A runtime test proves that every base query of a nested `$expand` and of nested `any`/`all` carries the
+  tenant parameter of the request's user.
+- **Navigations declared once.** The prototype's per-set declarations (`.Expand(navigation, source, parentKey,
+  childKey)` on each entity set) were replaced before release by foreign keys in the view model (D2) and by reading
+  the entity set mapped for the target type (D5): every set supports every navigation, wrong keys are build errors,
+  and nothing is declared per request.
 - **Deviations from the decision**, recorded by the implementation:
   - **Responses are buffered, not streamed (D5).** The executor writes the whole response into a pooled buffer and
     sends it with its length, so that an error before the end still becomes a proper status. The buffer is bounded
@@ -396,7 +428,8 @@ The Npgsql 42601 result, OMSQL022 and the numbers come from the author's logs.
   every build-time check.
 - Two execution paths double the translation surface. The parity suite (D7) is the guard. If the IQueryable path
   slips, the native path ships without it.
-- Navigations on the native path need explicit child sources. The library doesn't infer joins.
+- Navigations on the native path join on the foreign keys the view models declare (by convention or `[ForeignKey]`),
+  and read the entity set mapped for their target type. The library doesn't infer joins from the database.
 - `$metadata` makes the API discoverable by generic clients. CSDL correctness is tested against Microsoft.OData.Edm,
   as a test-only dependency.
 - Projection fixes (constructor-bound view models, nested projections, a public projection registry) change the
