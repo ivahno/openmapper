@@ -549,6 +549,7 @@ public class HardeningTests(ITestOutputHelper output)
         var d = SqlServerDialect.Instance;
         using var connection = new Microsoft.Data.SqlClient.SqlConnection("Server=x;Connect Timeout=2");
         d.IsOpenTimeout(new InvalidOperationException("Timeout expired."), connection, TimeSpan.FromSeconds(2.01)).Should().BeTrue();
+        d.IsOpenTimeout(new InvalidOperationException("Timeout expired."), connection, TimeSpan.FromSeconds(1.95)).Should().BeTrue("the driver's timer may fire a little before ours");
         d.IsOpenTimeout(new InvalidOperationException("The ConnectionString property has not been initialized."), connection, TimeSpan.Zero).Should().BeFalse();
         d.IsOpenTimeout(new IOException(), connection, TimeSpan.FromSeconds(5)).Should().BeFalse();
     }
