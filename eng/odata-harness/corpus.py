@@ -841,7 +841,10 @@ CASES += [
     Case("err-any-count-over-budget", "/odata/Orders", {"$filter": " or ".join(["Lines/any()"] * 11)}, status=400, stage=S9),
     Case("any-count-within-budget", "/odata/Orders", {"$filter": " or ".join(["Lines/any()"] * 10), "$select": "Id"}, stage=S9,
          check=ids_where(lambda o, c: bool(c.lines_of(o["id"])))),
-    Case("err-apply-too-many-steps", "/odata/Orders", {"$apply": "/".join(["filter(Id gt 1)"] * 11)}, status=400, stage=S9),
+    # MaxApplyTransformations (10) is gone: steps count toward MaxNodeCount (100), 3 nodes for filter(Id gt 1).
+    Case("apply-eleven-steps-within-node-budget", "/odata/Orders", {"$apply": "/".join(["filter(Id gt 1)"] * 11), "$count": "true", "$top": "0"}, stage=S9,
+         check=count_where(lambda o, c: o["id"] > 1)),
+    Case("err-apply-steps-over-node-budget", "/odata/Orders", {"$apply": "/".join(["filter(Id gt 1)"] * 34)}, status=400, stage=S9),
 
     # F3: every child statement returns at most MaxResponseRows + 1 rows (LIMIT, or ORDER BY … OFFSET 0 ROWS FETCH NEXT);
     # the seed is far below the budget, so the reviewer's option-less nested expansion answers in full here.

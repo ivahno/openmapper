@@ -418,7 +418,7 @@ The Npgsql 42601 result, OMSQL022 and the numbers come from the author's logs.
 - **G5, CSDL part.** Microsoft.OData.Edm's `CsdlReader` reads the `$metadata` that `MapODataService` serves for the
   sample's view models, and its validation finds no error (`SampleMetadataTests`, on net8.0, net10.0 and net11.0). A
   live check of a running app's `$metadata` with the same reader also passes.
-- **G1, G2.** The sample's corpus (263 cases, each on PostgreSQL and SQL Server) covers collection and single-valued
+- **G1, G2.** The sample's corpus (262 cases after review round 2, each on PostgreSQL and SQL Server) covers collection and single-valued
   navigations, nested `$expand` in each combination, nested `any`/`all`, and a hoisted CTE under `$expand` on SQL
   Server. A runtime test proves that every base query of a nested `$expand` and of nested `any`/`all` carries the
   tenant parameter of the request's user.
@@ -436,6 +436,28 @@ The Npgsql 42601 result, OMSQL022 and the numbers come from the author's logs.
   - **Date parts are taken in UTC.** `year`, `month`, `day`, `hour`, `minute`, `second`, `date` and `time` of a
     `DateTimeOffset` value are computed in UTC on both providers (`AT TIME ZONE 'UTC'` on PostgreSQL, `SWITCHOFFSET`
     on SQL Server), so both answer alike whatever offset a value was stored with.
+
+- **Review round 2** (ease of use, simplicity, security; 2026-12-08), as built:
+  - The path without HTTP is gone (D5, deferred), and with it the generated reader and OMODATA007; the two packages
+    are one (D10).
+  - One member rule (D3): the SQL generators read a `SqlSource<T>`'s members with the OData generator's own rule, so
+    a computed member, a positional record's extra member or a `[SqlIgnore]` member is a build error, not a 501 on
+    every request. The sample's `OrderLineDto.LineTotal => Quantity * UnitPrice` is computed by both base queries and
+    filtered, sorted and summed in the corpus.
+  - `$metadata` is composed at runtime from the member tables; each element is byte-for-byte what the generated
+    fragments were (only the order of the sample's types changed), and CsdlReader still validates it.
+  - Entity types are matched by CLR type (D2); two types of one OData name are OMODATA010 or refused by
+    `MapEntitySet`.
+  - Limits (D8): MaxInItems and MaxApplyTransformations removed, function nesting fixed at 8; the reviewer's inputs
+    are still 400s through MaxNodeCount (tests and corpus).
+  - SQL Server CTEs are renamed per base, so two hoisted WITH lists share a statement (no 501) and a CTE can't hide a
+    table of another base (an integration test runs it on SQL Server 2022).
+  - No connection in time is a 503 with `Retry-After` (checked against PostgreSQL 18 and SQL Server 2022 with a pool
+    of 1, and end to end on the Native AOT sample: the request that holds the only connection answers 200, the others
+    503); a service root with user information is refused; an unmapped navigation target stops the host.
+  - The sample CI after the round: 262 of 262 corpus cases on each provider and on the PostgreSQL-only binary (0 IL
+    warnings); parity with 0 unexpected differences; hand-written SQL matches; 1,000 structural and 1,000 hostile
+    fuzz requests per provider with no 5xx.
 
 ## Consequences
 
