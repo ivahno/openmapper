@@ -81,7 +81,7 @@ def first_diff(a, b, path="$"):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--stage", type=int, default=5)
+    ap.add_argument("--stage", type=int, default=99)
     a = ap.parse_args()
     conns = {p: http.client.HTTPConnection("127.0.0.1", port, timeout=30) for p, port in PORTS.items()}
     identical = fmt = coll = numeric = content = 0

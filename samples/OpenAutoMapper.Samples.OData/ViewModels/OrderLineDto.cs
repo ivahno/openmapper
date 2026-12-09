@@ -12,4 +12,8 @@ public sealed partial record OrderLineDto
     public string Product { get; init; } = "";
     public int Quantity { get; init; }
     public decimal UnitPrice { get; init; }
+    public long ProductId { get; init; }
+    public byte Discount { get; init; }
+
+    public ProductDto? ProductDetails { get; init; }
 }

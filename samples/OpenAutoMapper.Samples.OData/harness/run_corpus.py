@@ -69,7 +69,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--provider", required=True, choices=PORTS)
     ap.add_argument("--base")
-    ap.add_argument("--stage", type=int, default=5, help="run cases of stages <= N (stage 1 ran without a tenant before stage 2 existed)")
+    ap.add_argument("--stage", type=int, default=99, help="run cases of stages <= N (default: all)")
     ap.add_argument("--token")
     ap.add_argument("--only")
     a = ap.parse_args()

@@ -15,6 +15,11 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from seed_model import ORDERS, LINES, STATUSES  # noqa: E402
 
 
+ORDER_MEMBERS = ["Id", "Number", "Total", "Status", "Tags", "CreatedAt", "DueDate", "DeliveryTime", "ShippedAt", "IsGift", "Weight",
+                 "Rating", "ExternalId", "Channel", "CustomerId", "CustomerName", "CustomerCountry", "Note"]
+LINE_MEMBERS = ["Id", "OrderId", "Product", "Quantity", "UnitPrice", "ProductId", "Discount"]
+
+
 class Case:
     def __init__(self, name, path, params=None, status=200, check=None, stage=1, headers=None, raw_query=None,
                  collation=False, parity=True):
@@ -233,12 +238,14 @@ def entity(oid, keys=None):
 def metadata_xml(body, ctx):
     for s in ['EntityType Name="OrderDto"', 'NavigationProperty Name="Lines" Type="Collection(OpenAutoMapper.Samples.OData.OrderLineDto)"',
               'EntitySet Name="Orders" EntityType="OpenAutoMapper.Samples.OData.OrderDto"', 'NavigationPropertyBinding Path="Lines" Target="OrderLines"',
-              'EnumType Name="OrderStatus"', 'EntitySet Name="OrderLines"']:
+              'EnumType Name="OrderStatus"', 'EntitySet Name="OrderLines"', 'EntitySet Name="Customers"', 'EntitySet Name="Products"',
+              'NavigationProperty Name="Customer" Type="OpenAutoMapper.Samples.OData.CustomerDto"', 'NavigationPropertyBinding Path="Customer" Target="Customers"',
+              'EnumType Name="OrderTags" UnderlyingType="Edm.Int16" IsFlags="true"', 'NavigationPropertyBinding Path="ProductDetails" Target="Products"']:
         expect(s in body, f"missing {s}")
 
 
 def service_doc(body, ctx):
-    expect(sorted(v["name"] for v in body["value"]) == ["OrderLines", "Orders"], "entity sets")
+    expect(sorted(v["name"] for v in body["value"]) == ["Customers", "OrderLines", "Orders", "Products"], "entity sets")
     expect(body["@odata.context"].endswith("/odata/$metadata"), "context")
 
 
@@ -250,7 +257,7 @@ def expand_all_lines(body, ctx):
         got = [l["Id"] for l in r["Lines"]]
         expect(got == exp, f"order {r['Id']}: lines {got} != {exp}")
         for l in r["Lines"]:
-            expect(sorted(l) == ["Id", "OrderId", "Product", "Quantity", "UnitPrice"], "line members")
+            expect(sorted(l) == sorted(LINE_MEMBERS), "line members")
 
 
 def expand_nested(body, ctx):
@@ -289,7 +296,7 @@ CASES = [
     # ---------------- stage 1: query language, both providers ----------------
     Case("all", "/odata/Orders", check=all_of(lambda b, c: expect(len(b["value"]) == len(c.orders()), "count"), no_lines_key)),
     Case("select", "/odata/Orders", {"$select": "Id,Total"}, check=select_only("Id", "Total")),
-    Case("select-star", "/odata/Orders", {"$select": "*", "$top": "1"}, check=select_only("Id", "Number", "Total", "Status", "CreatedAt", "CustomerName", "CustomerCountry", "Note")),
+    Case("select-star", "/odata/Orders", {"$select": "*", "$top": "1"}, check=select_only(*ORDER_MEMBERS)),
     Case("eq-int", "/odata/Orders", {"$filter": "Id eq 7"}, check=ids_where(lambda o, c: o["id"] == 7)),
     Case("gt-decimal", "/odata/Orders", {"$filter": "Total gt 500.5"}, check=ids_where(lambda o, c: o["total"] > Decimal("500.5"))),
     Case("ge-le-int-literal-on-decimal", "/odata/Orders", {"$filter": "Total ge 200 and Total le 600"}, check=ids_where(lambda o, c: 200 <= o["total"] <= 600)),
@@ -445,4 +452,328 @@ CASES = [
          check=follow_next_links(7, lambda o, c: o["total"] > 100), parity=False),
     Case("next-link-with-top", "/odata/Orders", {"$top": "17", "$select": "Id"}, headers={"Prefer": "odata.maxpagesize=5"}, stage=4,
          check=follow_next_links(5, None), parity=False),
+]
+
+
+# =====================================================================================================================
+# Beyond the prototype (ADR 0004 D6): every value kind, enums stored as numbers (flags with `has`), arithmetic, string,
+# date and math functions, parameter aliases, single-valued and nested navigations, a hoisted CTE (Products on SQL
+# Server), and ToListAsync. Expected results come from the seed model.
+# =====================================================================================================================
+
+import datetime as _dt  # noqa: E402
+from decimal import ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_UP  # noqa: E402
+
+from seed_model import CUSTOMERS_ROWS, PRODUCT_ROWS, TAGS  # noqa: E402
+
+NS = "OpenAutoMapper.Samples.OData"
+UTC = _dt.timezone.utc
+
+
+def utc(o):
+    return o["created_at"].astimezone(UTC)
+
+
+def tag_names(v):
+    if v == 0:
+        return "None"
+    return ",".join(n for n, b in TAGS.items() if v & b)
+
+
+def time_json(t):
+    s = t.strftime("%H:%M:%S")
+    return s + ("." + f"{t.microsecond:06d}".rstrip("0") if t.microsecond else "")
+
+
+def parse_dt(s):
+    return _dt.datetime.fromisoformat(s.replace("Z", "+00:00"))
+
+
+def order_of(oid):
+    return next(o for o in ORDERS if o["id"] == oid)
+
+
+def every_kind(body, ctx):
+    rows = body["value"]
+    expect([r["Id"] for r in rows] == [7, 11, 20, 25], f"ids {[r['Id'] for r in rows]}")
+    for r in rows:
+        o = order_of(r["Id"])
+        expect(r["Tags"] == tag_names(o["tags"]), f"{r['Id']} Tags {r['Tags']} != {tag_names(o['tags'])}")
+        expect(r["DueDate"] == o["due_date"].isoformat(), f"{r['Id']} DueDate {r['DueDate']}")
+        expect(r["DeliveryTime"] == (None if o["delivery_time"] is None else time_json(o["delivery_time"])), f"{r['Id']} DeliveryTime {r['DeliveryTime']}")
+        exp_shipped = None if o["shipped_at"] is None else o["shipped_at"].replace(tzinfo=UTC)
+        expect((None if r["ShippedAt"] is None else parse_dt(r["ShippedAt"])) == exp_shipped, f"{r['Id']} ShippedAt {r['ShippedAt']} != {exp_shipped}")
+        expect(r["IsGift"] == o["is_gift"], f"{r['Id']} IsGift {r['IsGift']}")
+        expect(r["Weight"] == o["weight"], f"{r['Id']} Weight {r['Weight']}")
+        expect(r["Rating"] == o["rating"], f"{r['Id']} Rating {r['Rating']}")
+        expect(r["ExternalId"] == str(o["external_id"]), f"{r['Id']} ExternalId")
+        expect(r["Channel"] == o["channel"] and r["CustomerId"] == o["customer_id"], f"{r['Id']} Channel/CustomerId")
+
+
+def ordered_by(member, key, select="Id"):
+    """$orderby=member,Id: values follow the key (None first, as OData sorts nulls first ascending)."""
+    def check(body, ctx):
+        exp = [o["id"] for o in sorted(ctx.orders(), key=lambda o: ((key(o) is not None), key(o) if key(o) is not None else 0, o["id"]))]
+        expect(ids(body) == exp, f"{ids(body)} != {exp}")
+    return check
+
+
+def kinds_aggregate(body, ctx):
+    r = body["value"][0]
+    os_ = ctx.orders()
+    expect(r["A"] == min(o["due_date"] for o in os_).isoformat(), f"min DueDate {r['A']}")
+    expect(r["B"] == time_json(max(o["delivery_time"] for o in os_ if o["delivery_time"])), f"max DeliveryTime {r['B']}")
+    expect(abs(r["S"] - sum(o["weight"] for o in os_ if o["weight"] is not None)) < 1e-9, f"sum Weight {r['S']}")
+    ratings = [o["rating"] for o in os_ if o["rating"] is not None]
+    expect(abs(r["R"] - sum(ratings) / len(ratings)) < 1e-4, f"average Rating {r['R']}")
+    expect(r["C"] == sum(o["channel"] for o in os_) and isinstance(r["C"], int), f"sum Channel {r['C']}")
+    expect(r["T"] == len({o["tags"] for o in os_}), f"countdistinct Tags {r['T']}")
+
+
+def tags_groups(body, ctx):
+    exp = {}
+    for o in ctx.orders():
+        exp[o["tags"]] = exp.get(o["tags"], 0) + 1
+    got = [(r["Tags"], r["C"]) for r in body["value"]]
+    expect(got == [(tag_names(k), exp[k]) for k in sorted(exp)], f"{got}")
+
+
+def round_half_up(x):
+    return Decimal(str(x)).quantize(Decimal(1), rounding=ROUND_HALF_UP)
+
+
+def lines_where(pred):
+    def check(body, ctx):
+        exp = sorted(l["id"] for l in ctx.lines() if pred(l))
+        expect(ids(body) == exp, f"ids {ids(body)} != expected {exp}")
+    return check
+
+
+def customers_of(ctx):
+    cids = {o["customer_id"] for o in ctx.orders()}
+    return [c for c in CUSTOMERS_ROWS if c["id"] in cids]
+
+
+def single_customer(body, ctx):
+    for r in body["value"]:
+        o = order_of(r["Id"])
+        c = next(c for c in CUSTOMERS_ROWS if c["id"] == o["customer_id"])
+        expect(r["Customer"] == {"Id": c["id"], "Name": c["name"], "Country": c["country"]}, f"order {r['Id']}: {r['Customer']}")
+
+
+def customer_name_only(body, ctx):
+    for r in body["value"]:
+        o = order_of(r["Id"])
+        expect(sorted(r) == ["Customer", "Id"] and r["Customer"] == {"Name": o["customer_name"]}, f"{r}")
+
+
+def customers_with_orders(body, ctx):
+    exp = [c["id"] for c in customers_of(ctx)]
+    expect([r["Id"] for r in body["value"]] == exp, f"{[r['Id'] for r in body['value']]} != {exp}")
+    for r in body["value"]:
+        mine = sorted((o["id"] for o in ctx.orders() if o["customer_id"] == r["Id"]), reverse=True)
+        expect(r["Orders@odata.count"] == len(mine), f"customer {r['Id']}: count {r['Orders@odata.count']} != {len(mine)}")
+        expect([x["Id"] for x in r["Orders"]] == mine[:2], f"customer {r['Id']}: {r['Orders']} != {mine[:2]}")
+
+
+def customers_orders_lines(body, ctx):
+    for r in body["value"]:
+        mine = sorted(o["id"] for o in ctx.orders() if o["customer_id"] == r["Id"])[:2]
+        expect([x["Id"] for x in r["Orders"]] == mine, f"customer {r['Id']}: orders {[x['Id'] for x in r['Orders']]} != {mine}")
+        for x in r["Orders"]:
+            lines = sorted(l["id"] for l in ctx.lines_of(x["Id"]))[1:2]
+            expect([l["Id"] for l in x["Lines"]] == lines, f"order {x['Id']}: lines {x['Lines']} != {lines}")
+
+
+def lines_with_products(body, ctx):
+    names = {p["id"]: p["name"] for p in PRODUCT_ROWS}
+    for r in body["value"]:
+        exp = [{"Id": l["id"], "ProductDetails": {"Name": names[l["product_id"]]}} for l in sorted(ctx.lines_of(r["Id"]), key=lambda l: l["id"])]
+        expect(r["Lines"] == exp, f"order {r['Id']}: {r['Lines']} != {exp}")
+
+
+def customer_then_orders(body, ctx):
+    for r in body["value"]:
+        cid = order_of(r["Id"])["customer_id"]
+        mine = sorted(o["id"] for o in ctx.orders() if o["customer_id"] == cid)[:2]
+        expect(r["Customer"]["Id"] == cid and [x["Id"] for x in r["Customer"]["Orders"]] == mine, f"order {r['Id']}: {r['Customer']}")
+
+
+def lines_skipped(body, ctx):
+    for r in body["value"]:
+        exp = sorted(l["id"] for l in ctx.lines_of(r["Id"]))[2:]
+        expect([l["Id"] for l in r["Lines"]] == exp, f"order {r['Id']}: {r['Lines']} != {exp}")
+
+
+def line_products(body, ctx):
+    names = {p["id"]: p["name"] for p in PRODUCT_ROWS}
+    exp = sorted(ctx.lines(), key=lambda l: l["id"])[:10]
+    got = [(r["Id"], r["ProductId"], r["ProductDetails"]["Id"], r["ProductDetails"]["Name"]) for r in body["value"]]
+    expect(got == [(l["id"], l["product_id"], l["product_id"], names[l["product_id"]]) for l in exp], f"{got}")
+
+
+def products_where(pred, key=lambda p: p["id"], reverse=False):
+    def check(body, ctx):
+        exp = [p["id"] for p in sorted((p for p in PRODUCT_ROWS if pred(p)), key=key, reverse=reverse)]
+        expect(ids(body) == exp, f"{ids(body)} != {exp}")
+    return check
+
+
+def product_groups(body, ctx):
+    exp = {}
+    for p in PRODUCT_ROWS:
+        exp[p["category"]] = exp.get(p["category"], 0) + 1
+    got = {r["Category"]: r["C"] for r in body["value"]}
+    expect(got == exp, f"{got} != {exp}")
+    expect(body["value"][0]["Category"] is None, "null group first")
+
+
+def customers_any(body, ctx):
+    exp = [c["id"] for c in customers_of(ctx) if any(o["total"] > 1500 for o in ctx.orders() if o["customer_id"] == c["id"])]
+    expect(ids(body) == exp, f"{ids(body)} != {exp}")
+
+
+def rows_top(body, ctx):
+    exp = [o for o in sorted(ctx.orders(), key=lambda o: (-o["total"], o["id"])) if o["total"] > 1000][:3]
+    expect(isinstance(body, list) and [r["Id"] for r in body] == [o["id"] for o in exp], f"{body}")
+    for r, o in zip(body, exp):
+        expect(dec(r["Total"]) == o["total"], "Total")
+        expect(r["Number"] == "" and r["Status"] == "New" and r["Note"] is None, f"unselected members keep defaults: {r}")
+
+
+S6, S7, S8 = 6, 7, 8
+CASES += [
+    # ---------------- stage 6: every value kind, enums stored as numbers ----------------
+    Case("select-every-kind", "/odata/Orders", {"$filter": "Id in (7,11,20,25)", "$select": ",".join(ORDER_MEMBERS)}, stage=S6, check=every_kind),
+    Case("guid-eq", "/odata/Orders", {"$filter": f"ExternalId eq {order_of(7)['external_id']}"}, stage=S6, check=ids_where(lambda o, c: o["id"] == 7)),
+    Case("guid-quoted-is-a-type-error", "/odata/Orders", {"$filter": f"ExternalId eq '{order_of(7)['external_id']}'"}, status=400, stage=S6),
+    Case("date-ge", "/odata/Orders", {"$filter": "DueDate ge 2025-12-15"}, stage=S6, check=ids_where(lambda o, c: o["due_date"] >= _dt.date(2025, 12, 15))),
+    Case("date-invalid", "/odata/Orders", {"$filter": "DueDate eq 2025-02-30"}, status=400, stage=S6),
+    Case("timeofday-lt", "/odata/Orders", {"$filter": "DeliveryTime lt 12:00:00"}, stage=S6,
+         check=ids_where(lambda o, c: o["delivery_time"] is not None and o["delivery_time"] < _dt.time(12))),
+    Case("timeofday-fraction", "/odata/Orders", {"$filter": "DeliveryTime gt 09:07:13 and DeliveryTime lt 09:07:14"}, stage=S6,
+         check=ids_where(lambda o, c: o["delivery_time"] is not None and _dt.time(9, 7, 13) < o["delivery_time"] < _dt.time(9, 7, 14))),
+    Case("timeofday-null", "/odata/Orders", {"$filter": "DeliveryTime eq null"}, stage=S6, check=ids_where(lambda o, c: o["delivery_time"] is None)),
+    Case("datetime-gt", "/odata/Orders", {"$filter": "ShippedAt gt 2026-01-01T00:00:00Z"}, stage=S6,
+         check=ids_where(lambda o, c: o["shipped_at"] is not None and o["shipped_at"] > _dt.datetime(2026, 1, 1))),
+    Case("datetime-offset-literal-as-utc", "/odata/Orders", {"$filter": "ShippedAt lt 2025-12-10T02:00:00+02:00"}, stage=S6,
+         check=ids_where(lambda o, c: o["shipped_at"] is not None and o["shipped_at"] < _dt.datetime(2025, 12, 10))),
+    Case("bool-eq-true", "/odata/Orders", {"$filter": "IsGift eq true"}, stage=S6, check=ids_where(lambda o, c: o["is_gift"] is True)),
+    Case("bool-bare", "/odata/Orders", {"$filter": "IsGift"}, stage=S6, check=ids_where(lambda o, c: o["is_gift"] is True)),
+    Case("bool-not-excludes-null", "/odata/Orders", {"$filter": "not IsGift"}, stage=S6, check=ids_where(lambda o, c: o["is_gift"] is False)),
+    Case("bool-ne-includes-null", "/odata/Orders", {"$filter": "IsGift ne true"}, stage=S6, check=ids_where(lambda o, c: o["is_gift"] is not True)),
+    Case("double-gt", "/odata/Orders", {"$filter": "Weight gt 5.5"}, stage=S6, check=ids_where(lambda o, c: o["weight"] is not None and o["weight"] > 5.5)),
+    Case("double-ne-includes-null", "/odata/Orders", {"$filter": "Weight ne 1.5"}, stage=S6, check=ids_where(lambda o, c: o["weight"] != 1.5)),
+    Case("double-exponent", "/odata/Orders", {"$filter": "Weight ge 1.05e1"}, stage=S6, check=ids_where(lambda o, c: o["weight"] is not None and o["weight"] >= 10.5)),
+    Case("single-ge", "/odata/Orders", {"$filter": "Rating ge 2.25"}, stage=S6, check=ids_where(lambda o, c: o["rating"] is not None and o["rating"] >= 2.25)),
+    Case("byte-eq", "/odata/Orders", {"$filter": "Channel eq 2"}, stage=S6, check=ids_where(lambda o, c: o["channel"] == 2)),
+    Case("byte-wide-literal", "/odata/Orders", {"$filter": "Channel lt 300"}, stage=S6, check=ids_where(lambda o, c: True)),
+    Case("int64-eq", "/odata/OrderLines", {"$filter": "ProductId eq 9000000003"}, stage=S6, check=lines_where(lambda l: l["product_id"] == 9000000003)),
+    Case("int64-key", "/odata/Products(9000000002)", stage=S6, check=lambda b, c: expect(b["Name"] == "gadget" and b["Id"] == 9000000002, f"{b}")),
+    Case("flags-has", "/odata/Orders", {"$filter": f"Tags has {NS}.OrderTags'Gift'"}, stage=S6, check=ids_where(lambda o, c: o["tags"] & 1)),
+    Case("flags-has-two", "/odata/Orders", {"$filter": "Tags has 'Gift,Fragile'"}, stage=S6, check=ids_where(lambda o, c: o["tags"] & 5 == 5)),
+    Case("flags-not-has", "/odata/Orders", {"$filter": "not (Tags has 'Express')"}, stage=S6, check=ids_where(lambda o, c: not o["tags"] & 2)),
+    Case("flags-eq-combination", "/odata/Orders", {"$filter": "Tags eq 'Gift,Fragile'"}, stage=S6, check=ids_where(lambda o, c: o["tags"] == 5)),
+    Case("flags-has-unknown-member", "/odata/Orders", {"$filter": "Tags has 'Bogus'"}, status=400, stage=S6),
+    Case("has-on-non-enum", "/odata/Orders", {"$filter": "Id has 'Gift'"}, status=400, stage=S6),
+    Case("enum-numeric-string", "/odata/Orders", {"$filter": "Status eq '2'"}, stage=S6, check=ids_where(lambda o, c: o["status"] == "Shipped")),
+    Case("enum-orderby-value", "/odata/Orders", {"$orderby": "Status desc,Id", "$select": "Id"}, stage=S6,
+         check=lambda b, c: expect(ids(b) == [o["id"] for o in sorted(c.orders(), key=lambda o: (-STATUSES.index(o["status"]), o["id"]))], "order")),
+    Case("enum-groupby-flags", "/odata/Orders", {"$apply": "groupby((Tags),aggregate($count as C))"}, stage=S6, check=tags_groups),
+    Case("orderby-double-nulls-first", "/odata/Orders", {"$orderby": "Weight,Id", "$select": "Id,Weight"}, stage=S6, check=ordered_by("Weight", lambda o: o["weight"])),
+    Case("orderby-time-nulls-first", "/odata/Orders", {"$orderby": "DeliveryTime,Id", "$select": "Id"}, stage=S6, check=ordered_by("DeliveryTime", lambda o: o["delivery_time"])),
+    Case("orderby-bool", "/odata/Orders", {"$orderby": "IsGift,Id", "$select": "Id"}, stage=S6, check=ordered_by("IsGift", lambda o: o["is_gift"])),
+    Case("aggregate-kinds", "/odata/Orders", {"$apply": "aggregate(DueDate with min as A,DeliveryTime with max as B,Weight with sum as S,Rating with average as R,Channel with sum as C,Tags with countdistinct as T)"},
+         stage=S6, check=kinds_aggregate),
+    Case("aggregate-min-guid-not-supported", "/odata/Orders", {"$apply": "aggregate(ExternalId with min as G)"}, status=400, stage=S6),
+
+    # ---------------- stage 7: arithmetic, functions, parameter aliases ----------------
+    Case("add", "/odata/Orders", {"$filter": "Total add 10 gt 1000"}, stage=S7, check=ids_where(lambda o, c: o["total"] + 10 > 1000)),
+    Case("sub-columns", "/odata/Orders", {"$filter": "Total sub Total eq 0"}, stage=S7, check=ids_where(lambda o, c: True)),
+    Case("mul-int", "/odata/OrderLines", {"$filter": "Quantity mul 2 gt 10"}, stage=S7, check=lines_where(lambda l: l["quantity"] * 2 > 10)),
+    Case("div-decimal", "/odata/Orders", {"$filter": "Total div 2 gt 400"}, stage=S7, check=ids_where(lambda o, c: o["total"] / 2 > 400)),
+    Case("div-integer-truncates", "/odata/OrderLines", {"$filter": "Quantity div 2 eq 2"}, stage=S7, check=lines_where(lambda l: l["quantity"] // 2 == 2)),
+    Case("mod-int", "/odata/Orders", {"$filter": "Id mod 4 eq 1"}, stage=S7, check=ids_where(lambda o, c: o["id"] % 4 == 1)),
+    Case("mod-decimal", "/odata/Orders", {"$filter": "Total mod 100 lt 10"}, stage=S7, check=ids_where(lambda o, c: o["total"] % 100 < 10)),
+    Case("negate", "/odata/Orders", {"$filter": "-Total lt -1000"}, stage=S7, check=ids_where(lambda o, c: -o["total"] < -1000)),
+    Case("precedence", "/odata/Orders", {"$filter": "Id add 2 mul 3 eq 11"}, stage=S7, check=ids_where(lambda o, c: o["id"] + 6 == 11)),
+    Case("parentheses", "/odata/Orders", {"$filter": "(Id add 2) mul 3 eq 21"}, stage=S7, check=ids_where(lambda o, c: (o["id"] + 2) * 3 == 21)),
+    Case("arith-null-excluded", "/odata/Orders", {"$filter": "Weight mul 2 gt 10"}, stage=S7, check=ids_where(lambda o, c: o["weight"] is not None and o["weight"] * 2 > 10)),
+    Case("arith-null-ne-included", "/odata/Orders", {"$filter": "Weight add 1 ne 2.5"}, stage=S7, check=ids_where(lambda o, c: o["weight"] is None or o["weight"] + 1 != 2.5)),
+    Case("arith-decimal-plus-double", "/odata/Orders", {"$filter": "Total add Weight gt 1000"}, stage=S7,
+         check=ids_where(lambda o, c: o["weight"] is not None and float(o["total"]) + o["weight"] > 1000)),
+    Case("err-div-by-zero-literal", "/odata/Orders", {"$filter": "Total div 0 gt 1"}, status=400, stage=S7),
+    Case("err-div-by-zero-data", "/odata/Orders", {"$filter": "Total div (Id sub Id) gt 1"}, status=400, stage=S7),
+    Case("err-overflow-data", "/odata/Orders", {"$filter": "Id mul 2147483647 gt 0"}, status=400, stage=S7),
+    Case("err-arith-on-string", "/odata/Orders", {"$filter": "Number add 1 eq 2"}, status=400, stage=S7),
+    Case("err-mod-double", "/odata/Orders", {"$filter": "Weight mod 2 eq 1"}, status=400, stage=S7),
+    Case("length", "/odata/Orders", {"$filter": "length(Note) gt 15"}, stage=S7, check=ids_where(lambda o, c: o["note"] is not None and len(o["note"]) > 15)),
+    Case("length-trailing-spaces", "/odata/Products", {"$filter": "length(Name) eq 6"}, stage=S7, check=products_where(lambda p: len(p["name"]) == 6)),
+    Case("indexof", "/odata/Orders", {"$filter": "indexof(CustomerName,'e') eq 1"}, stage=S7, collation=True,
+         check=ids_where(lambda o, c: c.s(o["customer_name"]).find(c.s("e")) == 1)),
+    Case("indexof-empty", "/odata/Orders", {"$filter": "indexof(Note,'') eq 0"}, stage=S7, check=ids_where(lambda o, c: o["note"] is not None)),
+    Case("indexof-not-found", "/odata/Orders", {"$filter": "indexof(Number,'Z') eq -1"}, stage=S7, check=ids_where(lambda o, c: True)),
+    Case("substring-from", "/odata/Orders", {"$filter": "substring(Number,3) eq '0001'"}, stage=S7, check=ids_where(lambda o, c: o["number"][3:] == "0001")),
+    Case("substring-length", "/odata/Orders", {"$filter": "substring(Number,0,2) eq 'SO' and substring(Number,5,2) eq '07'"}, stage=S7,
+         check=ids_where(lambda o, c: o["number"][5:7] == "07")),
+    Case("err-substring-negative-length", "/odata/Orders", {"$filter": "substring(Number,1,-1) eq 'x'"}, status=400, stage=S7),
+    # D7: for a null note both sides are null, and eq treats null as a value (null eq null is true).
+    Case("trim-null-eq-null", "/odata/Orders", {"$filter": "length(trim(Note)) eq length(Note)"}, stage=S7, check=ids_where(lambda o, c: True)),
+    Case("trim", "/odata/Orders", {"$filter": "trim(concat(' ', Number)) eq Number"}, stage=S7, check=ids_where(lambda o, c: True)),
+    Case("concat", "/odata/Orders", {"$filter": "concat(Number,'-x') eq 'SO-0007-x'"}, stage=S7, check=ids_where(lambda o, c: o["id"] == 7)),
+    Case("concat-null-ne-included", "/odata/Orders", {"$filter": "concat(CustomerCountry,'!') ne 'US!'"}, stage=S7, collation=True,
+         check=ids_where(lambda o, c: o["customer_country"] is None or not c.eq(o["customer_country"] + "!", "US!"))),
+    Case("year-utc", "/odata/Orders", {"$filter": "year(CreatedAt) eq 2026"}, stage=S7, check=ids_where(lambda o, c: utc(o).year == 2026)),
+    Case("month-utc", "/odata/Orders", {"$filter": "month(CreatedAt) eq 12"}, stage=S7, check=ids_where(lambda o, c: utc(o).month == 12)),
+    Case("day-utc-across-offset", "/odata/Orders", {"$filter": "day(CreatedAt) eq 18"}, stage=S7, check=ids_where(lambda o, c: utc(o).day == 18)),
+    Case("hour-utc", "/odata/Orders", {"$filter": "hour(CreatedAt) eq 23"}, stage=S7, check=ids_where(lambda o, c: utc(o).hour == 23)),
+    Case("minute", "/odata/Orders", {"$filter": "minute(CreatedAt) eq 17"}, stage=S7, check=ids_where(lambda o, c: utc(o).minute == 17)),
+    Case("second-fraction-floored", "/odata/Orders", {"$filter": "second(DeliveryTime) eq 13"}, stage=S7,
+         check=ids_where(lambda o, c: o["delivery_time"] is not None and o["delivery_time"].second == 13)),
+    Case("hour-timeofday", "/odata/Orders", {"$filter": "hour(DeliveryTime) ge 12"}, stage=S7, check=ids_where(lambda o, c: o["delivery_time"] is not None and o["delivery_time"].hour >= 12)),
+    Case("year-date", "/odata/Orders", {"$filter": "year(DueDate) eq 2026 and month(DueDate) eq 1"}, stage=S7,
+         check=ids_where(lambda o, c: o["due_date"].year == 2026 and o["due_date"].month == 1)),
+    Case("year-datetime", "/odata/Orders", {"$filter": "year(ShippedAt) eq 2026"}, stage=S7, check=ids_where(lambda o, c: o["shipped_at"] is not None and o["shipped_at"].year == 2026)),
+    Case("date-of-datetimeoffset", "/odata/Orders", {"$filter": "date(CreatedAt) eq 2025-12-18"}, stage=S7, check=ids_where(lambda o, c: utc(o).date() == _dt.date(2025, 12, 18))),
+    Case("time-of-datetimeoffset", "/odata/Orders", {"$filter": "time(CreatedAt) lt 06:00:00"}, stage=S7, check=ids_where(lambda o, c: utc(o).time() < _dt.time(6))),
+    Case("now", "/odata/Orders", {"$filter": "CreatedAt lt now()"}, stage=S7, check=ids_where(lambda o, c: True)),
+    Case("err-hour-of-date", "/odata/Orders", {"$filter": "hour(DueDate) eq 1"}, status=400, stage=S7),
+    Case("round-decimal", "/odata/Orders", {"$filter": "round(Total) eq 1073"}, stage=S7, check=ids_where(lambda o, c: round_half_up(o["total"]) == 1073)),
+    Case("round-double-ties-away", "/odata/Orders", {"$filter": "round(Weight) eq 3"}, stage=S7, check=ids_where(lambda o, c: o["weight"] is not None and round_half_up(o["weight"]) == 3)),
+    Case("floor-ceiling", "/odata/Orders", {"$filter": "floor(Total) eq 1073 or ceiling(Total) eq 427"}, stage=S7,
+         check=ids_where(lambda o, c: o["total"].to_integral_value(ROUND_FLOOR) == 1073 or o["total"].to_integral_value(ROUND_CEILING) == 427)),
+    Case("ceiling-single", "/odata/Orders", {"$filter": "ceiling(Rating) eq 2"}, stage=S7, check=ids_where(lambda o, c: o["rating"] is not None and 1 < o["rating"] <= 2)),
+    Case("alias-value", "/odata/Orders", raw_query="%24filter=Total%20gt%20%40min&%40min=1400", stage=S7, check=ids_where(lambda o, c: o["total"] > 1400)),
+    Case("alias-enum-string", "/odata/Orders", raw_query="%24filter=Status%20eq%20%40s&%40s=%27Paid%27", stage=S7, check=ids_where(lambda o, c: o["status"] == "Paid")),
+    Case("alias-missing-is-null", "/odata/Orders", raw_query="%24filter=Total%20gt%20%40x", stage=S7, check=ids_where(lambda o, c: False)),
+    Case("alias-condition", "/odata/Orders", raw_query="%24filter=%40c&%40c=Total%20gt%201000", stage=S7, check=ids_where(lambda o, c: o["total"] > 1000)),
+    Case("alias-in-list", "/odata/Orders", raw_query="%24filter=Id%20in%20(%40x%2C7)&%40x=1", stage=S7, check=ids_where(lambda o, c: o["id"] in (1, 7))),
+    Case("alias-in-expand", "/odata/Orders", raw_query="%24top=5&%24select=Id&%24expand=Lines(%24filter%3DQuantity%20gt%20%40q%3B%24select%3DQuantity)&%40q=5", stage=S7,
+         check=lambda b, c: [expect(all(l["Quantity"] > 5 for l in r["Lines"]) and len(r["Lines"]) == sum(1 for l in c.lines_of(r["Id"]) if l["quantity"] > 5), f"{r}") for r in b["value"]]),
+    Case("err-alias-to-alias", "/odata/Orders", raw_query="%24filter=Id%20eq%20%40a&%40a=%40b&%40b=1", status=400, stage=S7),
+    Case("err-alias-duplicate", "/odata/Orders", raw_query="%24filter=Id%20eq%20%40a&%40a=1&%40a=2", status=400, stage=S7),
+
+    # ---------------- stage 8: navigations (single-valued, nested $expand, a hoisted CTE), ToListAsync ----------------
+    Case("expand-single", "/odata/Orders", {"$expand": "Customer", "$top": "8", "$select": "Id"}, stage=S8, check=single_customer),
+    Case("expand-single-select", "/odata/Orders", {"$expand": "Customer($select=Name)", "$top": "5", "$select": "Id"}, stage=S8, check=customer_name_only),
+    Case("err-expand-single-filter", "/odata/Orders", {"$expand": "Customer($filter=Name eq 'x')"}, status=400, stage=S8),
+    Case("customers", "/odata/Customers", {"$expand": "Orders($select=Id;$orderby=Id desc;$top=2;$count=true)"}, stage=S8, check=customers_with_orders),
+    Case("customers-tenant-2", "/odata/Customers", {"$count": "true", "$top": "0"}, headers={"X-Tenant": "2"}, stage=S8,
+         check=lambda b, c: expect(b["@odata.count"] == len({o["customer_id"] for o in ORDERS if o["tenant_id"] == 2}), "tenant 2 customers")),
+    Case("expand-nested-collection-collection", "/odata/Customers", {"$expand": "Orders($select=Id;$top=2;$expand=Lines($select=Id;$top=1;$skip=1))"}, stage=S8, check=customers_orders_lines),
+    Case("expand-nested-collection-single", "/odata/Orders", {"$top": "6", "$select": "Id", "$expand": "Lines($select=Id;$expand=ProductDetails($select=Name))"}, stage=S8, check=lines_with_products),
+    Case("expand-nested-single-collection", "/odata/Orders", {"$top": "4", "$select": "Id", "$expand": "Customer($select=Id;$expand=Orders($select=Id;$top=2))"}, stage=S8, check=customer_then_orders),
+    Case("expand-nested-skip", "/odata/Orders", {"$top": "8", "$select": "Id", "$expand": "Lines($skip=2;$select=Id)"}, stage=S8, check=lines_skipped),
+    Case("err-expand-depth-3", "/odata/Orders", {"$expand": "Customer($expand=Orders($expand=Lines))"}, status=400, stage=S8),
+    Case("expand-through-cte", "/odata/OrderLines", {"$top": "10", "$select": "Id,ProductId", "$expand": "ProductDetails($select=Id,Name)"}, stage=S8, check=line_products),
+    Case("products-cte", "/odata/Products", {"$filter": "ListPrice gt 5", "$orderby": "ListPrice desc"}, stage=S8,
+         check=products_where(lambda p: p["list_price"] > 5, key=lambda p: p["list_price"], reverse=True)),
+    Case("products-null-category", "/odata/Products", {"$filter": "Category eq null"}, stage=S8, check=products_where(lambda p: p["category"] is None)),
+    Case("products-groupby-null", "/odata/Products", {"$apply": "groupby((Category),aggregate($count as C))"}, stage=S8, check=product_groups),
+    Case("products-count", "/odata/Products/$count", stage=S8, check=lambda b, c: expect(b == len(PRODUCT_ROWS), f"{b}")),
+    Case("any-from-customers", "/odata/Customers", {"$filter": "Orders/any(o: o/Total gt 1500)", "$select": "Id"}, stage=S8, check=customers_any),
+    Case("err-single-nav-path-in-filter", "/odata/Orders", {"$filter": "Customer/Name eq 'x'"}, status=400, stage=S8),
+    Case("rows-tolist", "/rows/Orders", {"$filter": "Total gt 1000", "$orderby": "Total desc", "$top": "3", "$select": "Id,Total"}, stage=S8, check=rows_top),
+    Case("rows-expand-not-supported", "/rows/Orders", {"$expand": "Lines"}, status=400, stage=S8),
+    Case("rows-count-not-supported", "/rows/Orders", {"$count": "true"}, status=400, stage=S8),
 ]
