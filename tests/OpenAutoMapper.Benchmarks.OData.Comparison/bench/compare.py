@@ -492,12 +492,16 @@ def report(results):
         both = [n for n in alloc if all("hook" in alloc[n][k] and "counters" in alloc[n][k] for k in results["urls"])]
         for n in both:
             worst = max(abs(alloc[n][k]["counters"] - alloc[n][k]["hook"]) / alloc[n][k]["hook"] for k in results["urls"])
-            log(f"\nCounter against hook on {label[n]}: largest difference {worst * 100:.1f}%")
-    log("\nStationarity (p50 of the second half of each latency run against the first half; largest drift per setup):")
+            log(f"\nCounter against hook on {label[n]}: largest difference {worst * 100:.1f}%" +
+                ("" if worst <= 0.02 else " -- WARNING: more than 2%, so the counter-only figures (the native binary) are not "
+                 "reliable in this run (too few requests per window, or the idle rate moved)"))
+    log("\nStationarity: median change of p50 from the first half of each latency run to the second (all URLs and rounds;")
+    log("the native binary cannot tier, so its figure is the noise level; a clearly more negative JIT figure means the")
+    log("warm-up was too short), with the most extreme single run in brackets:")
     for n in names:
-        drift = max(abs(r[n]["latency"][k]["p50_second_half"] - r[n]["latency"][k]["p50_first_half"]) / r[n]["latency"][k]["p50_first_half"]
-                    for r in rounds for k in results["urls"])
-        log(f"  {label[n]}: {drift * 100:.1f}%")
+        drift = sorted((r[n]["latency"][k]["p50_second_half"] - r[n]["latency"][k]["p50_first_half"]) / r[n]["latency"][k]["p50_first_half"]
+                       for r in rounds for k in results["urls"])
+        log(f"  {label[n]}: {med(drift) * 100:+.1f}% ({drift[0] * 100:+.1f}% to {drift[-1] * 100:+.1f}%)")
 
 
 # ---------------------------------------------------------------- main

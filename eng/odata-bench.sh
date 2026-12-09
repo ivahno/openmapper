@@ -154,8 +154,8 @@ export DOTNET_COUNTERS="$WORK/tools/dotnet-counters"
 echo "    dotnet-counters $("$DOTNET_COUNTERS" --version)"
 
 echo "==> Measuring: $ROUNDS rounds, setups interleaved"
-"${PY[@]}" "$APP/bench/compare.py" bench "$WORK/setups.json" "$WORK/results.json" --rounds "$ROUNDS"
-cp "$WORK/results.json" "$LOGS/bench-comparison.json"
-"${PY[@]}" "$APP/bench/compare.py" report "$WORK/results.json"
+# Written after every round and kept when a later step fails (the trap removes $WORK, not $LOGS).
+"${PY[@]}" "$APP/bench/compare.py" bench "$WORK/setups.json" "$LOGS/bench-comparison.json" --rounds "$ROUNDS"
+"${PY[@]}" "$APP/bench/compare.py" report "$LOGS/bench-comparison.json"
 echo "    load on the machine at the end: $(uptime | sed 's/.*load average/load average/')"
 echo "==> Done: $OUT, raw numbers in $LOGS/bench-comparison.json"
