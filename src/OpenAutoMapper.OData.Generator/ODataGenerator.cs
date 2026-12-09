@@ -33,6 +33,10 @@ public sealed class ODataGenerator : IIncrementalGenerator
             {
                 spc.AddSource(entity.HintName, ODataEmitter.Emit(entity));
             }
+            else if (result.Shell is { } shell)
+            {
+                spc.AddSource(shell.HintName, ODataEmitter.EmitShell(shell));
+            }
         });
 
         // OMODATA010: the OData names the types take in $metadata (each entity type, and each enum type at the entity that

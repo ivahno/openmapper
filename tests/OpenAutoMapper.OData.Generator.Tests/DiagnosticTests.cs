@@ -5,7 +5,10 @@ using Xunit;
 
 namespace OpenAutoMapper.OData.Generator.Tests;
 
-/// <summary>One test per OMODATA diagnostic: an error at the type or member, and no generated code for that type.</summary>
+/// <summary>
+/// One test per OMODATA diagnostic: an error at the type or member. A type with errors in its members gets an
+/// implementation that throws (so the error is the build's only one); one with errors in its declaration gets none.
+/// </summary>
 public sealed class DiagnosticTests
 {
     [Fact]
@@ -127,7 +130,8 @@ public sealed class DiagnosticTests
         diagnostic.GetMessage(CultureInfo.InvariantCulture).Should().Be(
             $"Navigation 'Order.{run.Input.SyntaxTrees[0].ToString().Substring(diagnostic.Location.SourceSpan.Start, diagnostic.Location.SourceSpan.Length)}' has no usable foreign key: {problem}. "
             + "Name it with [ForeignKey] (System.ComponentModel.DataAnnotations.Schema) on the navigation, or mark the navigation [ODataIgnore]");
-        run.GeneratedSources.Should().NotContain(s => s.Contains("partial class Order", StringComparison.Ordinal));
+        run.Source("Order").Should().Contain("has OData build errors").And.NotContain("__odata_members", "only a throwing implementation");
+        run.CompilationErrors.Should().BeEmpty();
     }
 
     [Theory]
@@ -159,7 +163,25 @@ public sealed class DiagnosticTests
             """);
 
         run.Ids().Should().Equal("OMODATA003");
-        run.GeneratedSources.Should().ContainSingle().Which.Should().Contain("partial class Good");
+        run.Source("Good").Should().Contain("__odata_members");
+        run.Source("Bad").Should().Contain("throw new global::System.InvalidOperationException(\"Bad has OData build errors (OMODATA diagnostics).\")")
+            .And.NotContain("__odata_members");
+    }
+
+    [Fact]
+    public void A_type_with_errors_in_its_members_still_implements_the_interface_so_its_error_is_the_only_one()
+    {
+        // K5 #7: each OMODATA003, 004, 005, 008 or 009 brought two CS0311 errors besides it: in the generated code of a type
+        // that navigates to it, and in the application's MapEntitySet<T> over it.
+        var run = Run("""
+            [ODataEntity] public partial class Order { public int Id { get; set; } public List<Line> Lines { get; set; } = new(); }
+            [ODataEntity] public partial class Line { public int Number { get; set; } public int OrderId { get; set; } }
+            public static class App { public static ODataEntityType Lines() => ODataEntityType.Of<Line>(); }
+            """);
+
+        run.Ids().Should().Equal("OMODATA003");
+        run.CompilationErrors.Should().BeEmpty();
+        run.GeneratedCodeWarnings.Should().BeEmpty();
     }
 
     [Fact]

@@ -154,11 +154,6 @@ internal static class EntityReader
             }
         }
 
-        if (errors.Count > 0)
-        {
-            return new EntityResult(null, EquatableArray<DiagnosticInfo>.From(errors));
-        }
-
         cancellationToken.ThrowIfCancellationRequested();
         var ns = type.ContainingNamespace.IsGlobalNamespace ? null : string.Join(".", type.ContainingNamespace.ToDisplayString().Split('.').Select(Escape));
         var containers = new List<string>();
@@ -167,14 +162,22 @@ internal static class EntityReader
             containers.Insert(0, Declaration(t));
         }
 
+        var typeName = type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+        var hintName = display.Replace("@", "") + ".OData.g.cs";
+        if (errors.Count > 0)
+        {
+            var shell = new TypeShell(ns, typeName, Declaration(type), EquatableArray<string>.From(containers), hintName);
+            return new EntityResult(null, EquatableArray<DiagnosticInfo>.From(errors), shell);
+        }
+
         var entity = new EntityModel(
             ns,
             EdmNamespace(type),
             type.Name,
-            type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
+            typeName,
             Declaration(type),
             EquatableArray<string>.From(containers),
-            display.Replace("@", "") + ".OData.g.cs",
+            hintName,
             EquatableArray<MemberModel>.From(members),
             EquatableArray<NavigationModel>.From(navigationModels),
             EquatableArray<EnumModel>.From(enums.Select(e => e.Model)),

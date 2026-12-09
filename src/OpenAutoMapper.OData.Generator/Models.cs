@@ -25,8 +25,15 @@ internal sealed record EntityModel(
 /// <summary>A C# type and the OData full name it takes in $metadata (OMODATA010: one type per name).</summary>
 internal sealed record ODataName(string FullName, string TypeName, LocationInfo Location);
 
-/// <summary>The model of a type, or the errors that stop it from being generated.</summary>
-internal sealed record EntityResult(EntityModel? Entity, EquatableArray<DiagnosticInfo> Diagnostics);
+/// <summary>
+/// The model of a type, or the errors that stop it from being generated. With errors in its members (not in the type
+/// itself), <see cref="Shell"/> declares it still: the generator implements IODataEntity&lt;T&gt; with members that throw,
+/// so a navigation to it or MapEntitySet over it compiles and the build shows only the OMODATA error.
+/// </summary>
+internal sealed record EntityResult(EntityModel? Entity, EquatableArray<DiagnosticInfo> Diagnostics, TypeShell? Shell = null);
+
+/// <summary>How a partial view model is declared: what any implementation of IODataEntity&lt;T&gt; on it is written into.</summary>
+internal sealed record TypeShell(string? Namespace, string TypeName, string Declaration, EquatableArray<string> Containers, string HintName);
 
 /// <summary>
 /// A scalar member. <see cref="Kind"/> is a <c>ValueKind</c> name (for an enum, its underlying integer kind);
