@@ -43,9 +43,16 @@ public sealed class IdentityTests
             .MapEntitySet("Holders", (s, _) => Source<Holder>(s))
             .MapEntitySet("AdminItems", (s, _) => Source<AdminItem>(s));
 
-        await app.StartAsync();
-        logs.Should().ContainSingle(l => l.Level == LogLevel.Critical).Which.Exception!.InnerException!.Message.Should().Be(
-            "Navigation 'Holder.Item' leads to Test.Item. No entity set of the OData service at '/odata' maps Item; map one, or mark the navigation [ODataIgnore].");
+        try
+        {
+            await app.StartAsync();
+            logs.Should().ContainSingle(l => l.Level == LogLevel.Critical).Which.Exception!.InnerException!.Message.Should().Be(
+                "Navigation 'Holder.Item' leads to Test.Item. No entity set of the OData service at '/odata' maps Item; map one, or mark the navigation [ODataIgnore].");
+        }
+        finally
+        {
+            Environment.ExitCode = 0;   // the failed start set it (process-wide)
+        }
     }
 
     [Fact]

@@ -22,7 +22,8 @@ namespace OpenAutoMapper.OData;
 /// <remarks>
 /// Each view model type is mapped by one entity set of the service, and a navigation reads the entity set mapped for its
 /// target type. A navigation whose target no entity set maps is an error, unless the navigation is <c>[ODataIgnore]</c>:
-/// logged as the application's startup error, and thrown when the endpoints are built (on the first request).
+/// when the application has started, the host logs it as its startup error and stops with exit code 1; without a host
+/// lifetime it is thrown when the endpoints are built.
 /// </remarks>
 public sealed class ODataServiceBuilder<TSession> : IEndpointConventionBuilder
     where TSession : notnull
@@ -41,11 +42,24 @@ public sealed class ODataServiceBuilder<TSession> : IEndpointConventionBuilder
         _limits = limits;
         _serviceRoot = serviceRoot;
 
-        // Once every set is mapped: when the application has started (the host logs a failure as its startup error),
-        // and when the endpoints are built, which fails every request until it is fixed.
+        // Once every set is mapped: when the application has started, failing fast (the host logs the error as its startup
+        // error, then stops with a non-zero exit code rather than answer every request 500), and when the endpoints are
+        // built (a host that never starts).
         if (services.GetService<IHostApplicationLifetime>() is { ApplicationStarted.IsCancellationRequested: false } lifetime)
         {
-            lifetime.ApplicationStarted.Register(CheckNavigations);
+            lifetime.ApplicationStarted.Register(() =>
+            {
+                try
+                {
+                    CheckNavigations();
+                }
+                catch (InvalidOperationException)
+                {
+                    Environment.ExitCode = 1;
+                    lifetime.StopApplication();
+                    throw;
+                }
+            });
         }
 
         ((IEndpointConventionBuilder)_group).Finally(_ => CheckNavigations());

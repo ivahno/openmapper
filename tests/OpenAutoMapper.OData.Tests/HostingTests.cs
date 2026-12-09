@@ -9,6 +9,7 @@ using FluentAssertions;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -407,21 +408,32 @@ public sealed class HostingTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task A_navigation_to_a_type_no_entity_set_maps_is_the_startup_error_and_fails_the_endpoints()
+    public async Task A_navigation_to_a_type_no_entity_set_maps_is_the_startup_error_and_stops_the_host()
     {
         const string Message = "Navigation 'TOrder.Lines' leads to Test.TLine. No entity set of the OData service at '/odata' maps TLine; map one, or mark the navigation [ODataIgnore].";
         var logs = new List<(LogLevel Level, string Message, Exception? Exception)>();
         await using var app = NewApp(logs);
         app.MapODataService<FakeSession>("/odata").MapEntitySet("Orders", (s, user) => SourcesFor(s, user).Orders());
 
-        // The host logs it when the application has started, before any request.
-        await app.StartAsync();
-        var startup = logs.Should().ContainSingle(l => l.Level == LogLevel.Critical).Subject;
-        startup.Exception!.InnerException.Should().BeOfType<InvalidOperationException>().Which.Message.Should().Be(Message);
+        try
+        {
+            // The host logs it when the application has started, before any request, then stops: it fails fast with exit
+            // code 1 instead of answering every request 500.
+            await app.StartAsync();
+            var startup = logs.Should().ContainSingle(l => l.Level == LogLevel.Critical).Subject;
+            startup.Exception!.InnerException.Should().BeOfType<InvalidOperationException>().Which.Message.Should().Be(Message);
+            app.Lifetime.ApplicationStopping.IsCancellationRequested.Should().BeTrue();
+            Environment.ExitCode.Should().Be(1);
+        }
+        finally
+        {
+            Environment.ExitCode = 0;   // process-wide: the test run's own exit code
+        }
 
-        // Building the endpoints (the first request) throws it, for every request until it is fixed.
-        using var client = app.GetTestClient();
-        (await Assert.ThrowsAsync<InvalidOperationException>(() => client.GetAsync(new Uri("/odata", UriKind.Relative)))).Message.Should().Be(Message);
+        // Building the endpoints throws it too, for a host that never started.
+        await using var unstarted = NewApp();
+        unstarted.MapODataService<FakeSession>("/odata").MapEntitySet("Orders", (s, user) => SourcesFor(s, user).Orders());
+        Assert.Throws<InvalidOperationException>(() => ((IEndpointRouteBuilder)unstarted).DataSources.SelectMany(d => d.Endpoints).ToList()).Message.Should().Be(Message);
     }
 
     [Fact]
