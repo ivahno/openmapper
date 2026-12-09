@@ -98,7 +98,7 @@ internal static class EntityReader
                 if (enumIndex < 0)
                 {
                     enumIndex = enums.Count;
-                    enums.Add((enumName, Enum(enumType, underlyingKind)));
+                    enums.Add((enumName, Enum(enumType, enumName)));
                 }
             }
 
@@ -140,19 +140,17 @@ internal static class EntityReader
         var navigationModels = new List<NavigationModel>();
         if (key.Count > 0 && !key.Any(k => members[k].Nullable))
         {
-            var self = new KeyedMembers(memberSymbols.Select((p, i) => Scalar(p, members[i].Name)).ToList(), key);
+            var self = new KeyedMembers(memberSymbols.Select(Scalar).ToList(), key);
             foreach (var n in navigations)
             {
                 var location = n.Property.Locations.FirstOrDefault(l => l.IsInSource) ?? typeLocation;
-                if (ForeignKey(type, self, n.Property, n.Target, n.IsCollection, out var foreignKey, out var constraint) is { } problem)
+                if (ForeignKey(type, self, n.Property, n.Target, n.IsCollection, out var foreignKey) is { } problem)
                 {
                     errors.Add(DiagnosticInfo.Create(ODataDiagnostics.NoForeignKey, location, display, n.Property.Name, problem));
                     continue;
                 }
 
-                navigationModels.Add(new NavigationModel(
-                    n.Property.Name, n.Name, n.Target.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat), EdmNamespace(n.Target) + "." + n.Target.Name,
-                    n.IsCollection, constraint?.Nullable ?? true, foreignKey, constraint?.Property, constraint?.Referenced));
+                navigationModels.Add(new NavigationModel(n.Property.Name, n.Name, n.Target.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat), n.IsCollection, foreignKey));
             }
         }
 
@@ -191,10 +189,8 @@ internal static class EntityReader
     /// Dto, ViewModel or Model suffix, plus Id (<c>OrderDto.Lines</c>: <c>OrderLineDto.OrderId</c>). The key and the
     /// foreign key are both integers, both strings or both Guids, and the key has one member.
     /// </summary>
-    private static string? ForeignKey(INamedTypeSymbol type, KeyedMembers self, IPropertySymbol navigation, INamedTypeSymbol target, bool isCollection,
-        out string foreignKey, out (string Property, string Referenced, bool Nullable)? constraint)
+    private static string? ForeignKey(INamedTypeSymbol type, KeyedMembers self, IPropertySymbol navigation, INamedTypeSymbol target, bool isCollection, out string foreignKey)
     {
-        constraint = null;
         var named = navigation.GetAttributes().FirstOrDefault(a => Is(a, ForeignKeyAttribute))?.ConstructorArguments.FirstOrDefault().Value as string;
         var other = Keyed(target);
         var (holder, holderName, principal, principalName) = isCollection ? (other, target.Name, self, type.Name) : (self, type.Name, other, target.Name);
@@ -216,11 +212,6 @@ internal static class EntityReader
         if (member.KeyKind is null || member.KeyKind != key.KeyKind)
         {
             return $"'{holderName}.{member.ClrName}' is {member.TypeName} and the key '{principalName}.{key.ClrName}' is {key.TypeName}; both must be integers, both strings or both Guids";
-        }
-
-        if (!isCollection)
-        {
-            constraint = (member.Name, key.Name, member.Nullable);
         }
 
         return null;
@@ -251,13 +242,12 @@ internal static class EntityReader
                 continue;
             }
 
-            var name = property.GetAttributes().FirstOrDefault(a => Is(a, JsonPropertyNameAttribute))?.ConstructorArguments.FirstOrDefault().Value as string ?? property.Name;
             if (Has(property, KeyAttribute))
             {
                 keyed.Add(scalars.Count);
             }
 
-            scalars.Add(Scalar(property, name));
+            scalars.Add(Scalar(property));
         }
 
         var key = keyed.Count > 0 ? keyed : scalars.FindIndex(m => m.ClrName == "Id") is var id and >= 0 ? new List<int> { id } : new List<int>();
@@ -265,7 +255,7 @@ internal static class EntityReader
     }
 
     /// <summary>A member as a key or foreign key: integers of any width match each other, strings and Guids themselves.</summary>
-    private static ScalarInfo Scalar(IPropertySymbol property, string name)
+    private static ScalarInfo Scalar(IPropertySymbol property)
     {
         var type = property.Type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullableType ? nullableType.TypeArguments[0] : property.Type;
         var keyKind = type.TypeKind == TypeKind.Enum ? null : Kind(type) switch
@@ -275,11 +265,10 @@ internal static class EntityReader
             "Guid" => "Guid",
             _ => null,
         };
-        var nullable = !SymbolEqualityComparer.Default.Equals(type, property.Type) || (!type.IsValueType && property.NullableAnnotation != NullableAnnotation.NotAnnotated);
-        return new ScalarInfo(property.Name, name, keyKind, property.Type.ToDisplayString(), nullable);
+        return new ScalarInfo(property.Name, keyKind, property.Type.ToDisplayString());
     }
 
-    private sealed record ScalarInfo(string ClrName, string Name, string? KeyKind, string TypeName, bool Nullable);
+    private sealed record ScalarInfo(string ClrName, string? KeyKind, string TypeName);
 
     private sealed record KeyedMembers(List<ScalarInfo> Members, List<int> Key);
 
@@ -306,13 +295,13 @@ internal static class EntityReader
         },
     };
 
-    private static EnumModel Enum(INamedTypeSymbol type, string underlyingKind)
+    private static EnumModel Enum(INamedTypeSymbol type, string typeName)
     {
         var fields = type.GetMembers().OfType<IFieldSymbol>().Where(f => f.HasConstantValue).ToList();
         return new EnumModel(
+            typeName,
             EdmNamespace(type),
             type.Name,
-            "Edm." + underlyingKind,
             type.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == "System.FlagsAttribute"),
             EquatableArray<string>.From(fields.Select(f => f.Name)),
             EquatableArray<long>.From(fields.Select(f => Convert.ToInt64(f.ConstantValue, CultureInfo.InvariantCulture))));

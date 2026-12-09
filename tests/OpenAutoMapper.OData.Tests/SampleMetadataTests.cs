@@ -82,16 +82,6 @@ public sealed class SampleMetadataTests
         csdl.Should().Contain("\n      </EntityType>\n      <EntityContainer Name=\"Container\">\n");
     }
 
-    [Fact]
-    public void A_fragment_indented_already_keeps_its_nesting()
-    {
-        var type = new ODataEntityType("N", "T", [new(0, "Id", "Id", ValueKind.Int32, nullable: false)], [0], [], [],
-            "    <EntityType Name=\"T\">\r\n      <Key><PropertyRef Name=\"Id\"/></Key>\r\n    </EntityType>\r\n\r\n");
-
-        ODataMetadata.ComposeCsdl([("Ts", type)]).Should().Contain(
-            "\n      <EntityType Name=\"T\">\n        <Key><PropertyRef Name=\"Id\"/></Key>\n      </EntityType>\n      <EntityContainer Name=\"Container\">\n");
-    }
-
     /// <summary>The sample's entity sets (Endpoints/ODataService.Postgres.cs); no request reaches a base query here.</summary>
     private static async Task<string> MetadataAsync()
     {

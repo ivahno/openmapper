@@ -1,5 +1,3 @@
-using System.Globalization;
-using System.Text;
 using System.Xml;
 using FluentAssertions;
 using Microsoft.OData.Edm;
@@ -12,8 +10,8 @@ using Xunit;
 namespace OpenAutoMapper.OData.Generator.Tests;
 
 /// <summary>
-/// Gate G5 (CSDL): a $metadata document built from the generated fragments, one schema per namespace with each enum
-/// once, is read back by Microsoft.OData.Edm's CsdlReader and passes its validation.
+/// Gate G5 (CSDL): the $metadata document composed from the generated member tables, one schema per namespace with each
+/// enum once, is read back by Microsoft.OData.Edm's CsdlReader and passes its validation.
 /// </summary>
 public sealed class CsdlTests
 {
@@ -72,46 +70,6 @@ public sealed class CsdlTests
         valid.Should().BeFalse();
     }
 
-    /// <summary>What $metadata will hold: a schema per namespace, each enum once, an entity set per entity type.</summary>
-    private static string Document(ODataEntityType[] entities)
-    {
-        var enums = entities.SelectMany(e => e.Enums).DistinctBy(e => e.FullName).ToList();
-        var namespaces = entities.Select(e => e.Namespace).Concat(enums.Select(Namespace)).Distinct().Order(StringComparer.Ordinal).ToList();
-        var sb = new StringBuilder();
-        sb.AppendLine("""<?xml version="1.0" encoding="utf-8"?>""");
-        sb.AppendLine("""<edmx:Edmx Version="4.0" xmlns:edmx="http://docs.oasis-open.org/odata/ns/edmx">""");
-        sb.AppendLine("<edmx:DataServices>");
-        foreach (var ns in namespaces)
-        {
-            sb.AppendLine(CultureInfo.InvariantCulture, $"""<Schema Namespace="{ns}" xmlns="http://docs.oasis-open.org/odata/ns/edm">""");
-            foreach (var e in enums.Where(e => Namespace(e) == ns))
-            {
-                sb.AppendLine(e.Csdl);
-            }
-
-            foreach (var e in entities.Where(e => e.Namespace == ns))
-            {
-                sb.AppendLine(e.Csdl);
-            }
-
-            if (ns == namespaces[0])
-            {
-                sb.AppendLine("""<EntityContainer Name="Container">""");
-                foreach (var e in entities)
-                {
-                    sb.AppendLine(CultureInfo.InvariantCulture, $"""<EntitySet Name="{e.Name}s" EntityType="{e.FullName}"/>""");
-                }
-
-                sb.AppendLine("</EntityContainer>");
-            }
-
-            sb.AppendLine("</Schema>");
-        }
-
-        sb.AppendLine("</edmx:DataServices>");
-        sb.AppendLine("</edmx:Edmx>");
-        return sb.ToString();
-    }
-
-    private static string Namespace(ODataEnumType e) => e.FullName[..^(e.Name.Length + 1)];
+    /// <summary>The $metadata a service mapping each entity type as an entity set (its name plus "s") serves.</summary>
+    private static string Document(ODataEntityType[] entities) => Json.ODataMetadata.ComposeCsdl(entities.Select(e => (e.Name + "s", e)).ToList());
 }

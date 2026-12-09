@@ -83,12 +83,15 @@ public sealed class ReferencedProjectTests
         app.GeneratorDiagnostics.Should().BeEmpty();
         app.CompilationErrors.Should().BeEmpty();
         var source = app.Source("OrderDto");
-        source.Should().Contain("new(\"Customer\", \"Customer\", false, \"CustomerCode\", static () => global::OpenAutoMapper.OData.ODataEntityType.Of<global::Lib.CustomerDto>())")
-            .And.Contain("<NavigationProperty Name=\"Others\" Type=\"Collection(Lib.CustomerDto)\"/>")
-            .And.Contain("<ReferentialConstraint Property=\"CustomerCode\" ReferencedProperty=\"Code\"/>")
-            .And.Contain("<Property Name=\"Tier\" Type=\"Lib.Tier\" Nullable=\"false\"/>");
+        source.Should().Contain("new(\"Customer\", \"Customer\", false, \"CustomerCode\", static () => global::OpenAutoMapper.OData.ODataEntityType.Of<global::Lib.CustomerDto>())");
 
         var assemblies = GeneratorHarness.Load(libraryImage, app.Emit());
+        var csdl = Json.ODataMetadata.ComposeCsdl([
+            ("Orders", GeneratorHarness.EntityTypeOf(assemblies[1].GetType("App.OrderDto")!)),
+            ("Customers", GeneratorHarness.EntityTypeOf(assemblies[0].GetType("Lib.CustomerDto")!))]);
+        csdl.Should().Contain("<NavigationProperty Name=\"Others\" Type=\"Collection(Lib.CustomerDto)\"/>")
+            .And.Contain("<ReferentialConstraint Property=\"CustomerCode\" ReferencedProperty=\"Code\"/>")
+            .And.Contain("<Property Name=\"Tier\" Type=\"Lib.Tier\" Nullable=\"false\"/>");
         var run = assemblies[1].GetType("App.Probe")!.GetMethod("Run")!;
         var result = (string)run.Invoke(null, [new Testing.FakeDataReader("C-1", 1)])!;
 

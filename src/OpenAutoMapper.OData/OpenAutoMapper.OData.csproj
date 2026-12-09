@@ -17,6 +17,7 @@
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="OpenAutoMapper.OData.Tests" />
+    <InternalsVisibleTo Include="OpenAutoMapper.OData.Generator.Tests" />
   </ItemGroup>
 
   <!-- The OData generator ships in this package (as the SQL provider packages ship theirs): a build-order reference,

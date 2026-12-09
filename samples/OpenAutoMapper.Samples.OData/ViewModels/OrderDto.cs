@@ -3,7 +3,7 @@ using OpenAutoMapper.OData;
 namespace OpenAutoMapper.Samples.OData;
 
 // What a developer writes: the view model is the OData contract (ADR 0004 D2). The OData generator implements
-// IODataEntity<OrderDto> on this partial record: the member table, the select-mask JSON writer, the reader and the CSDL.
+// IODataEntity<OrderDto> on this partial record: the member table and the select-mask JSON writer.
 [ODataEntity]
 public sealed partial record OrderDto
 {

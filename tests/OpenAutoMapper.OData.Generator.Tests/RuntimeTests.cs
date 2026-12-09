@@ -103,7 +103,7 @@ public sealed class RuntimeTests
         order.Key.Should().Equal(0);
         order.Members[3].Enum!.FullName.Should().Be("Shop.ViewModels.OrderStatus");
         order.Members[3].EdmType.Should().Be("Shop.ViewModels.OrderStatus");
-        order.Enums.Should().ContainSingle().Which.Values.Should().Equal(0, 1, 2, 3);
+        order.Members[3].Enum!.Values.Should().Equal(0, 1, 2, 3);
         ODataEntityType.Of<Kinds.AllKinds>().Key.Should().Equal(0);
         ODataEntityType.Of<Kinds.AllKinds>().Members[0].Kind.Should().Be(ValueKind.Guid);
     }

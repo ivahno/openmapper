@@ -18,29 +18,15 @@ partial class Api
                 new(3, "SupplierId", "SupplierId", global::OpenAutoMapper.Sql.Composition.ValueKind.String, true),
             };
 
-            private const string __odata_csdl =
-                """
-                <EntityType Name="Supplier">
-                  <Key><PropertyRef Name="Code"/></Key>
-                  <Property Name="Code" Type="Edm.String" Nullable="false"/>
-                  <Property Name="Name" Type="Edm.String" Nullable="false"/>
-                  <Property Name="City" Type="Edm.String"/>
-                  <Property Name="SupplierId" Type="Edm.String"/>
-                  <NavigationProperty Name="Partners" Type="Collection(Outer.Supplier)"/>
-                </EntityType>
-                """;
-
             private static readonly global::OpenAutoMapper.OData.ODataEntityType __odata_type = new(
                 "Outer", "Supplier", __odata_members,
                 new int[] { 0 },
                 new global::OpenAutoMapper.OData.ODataNavigation[]
                 {
                     new("Partners", "Partners", true, "SupplierId", static () => global::OpenAutoMapper.OData.ODataEntityType.Of<global::Outer.Api.V1.Supplier>()),
-                },
-                global::System.Array.Empty<global::OpenAutoMapper.OData.ODataEnumType>(),
-                __odata_csdl);
+                });
 
-            /// <summary>The member table, key, navigations and CSDL of Supplier (ADR 0004 D2).</summary>
+            /// <summary>The member table, key and navigations of Supplier (ADR 0004 D2).</summary>
             static global::OpenAutoMapper.OData.ODataEntityType global::OpenAutoMapper.OData.IODataEntity<global::Outer.Api.V1.Supplier>.EntityType => __odata_type;
 
             private static readonly global::System.Text.Json.JsonEncodedText __Code = global::System.Text.Json.JsonEncodedText.Encode("Code");

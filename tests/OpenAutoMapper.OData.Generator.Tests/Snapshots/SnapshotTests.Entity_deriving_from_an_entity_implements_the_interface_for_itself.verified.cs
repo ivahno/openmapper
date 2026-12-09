@@ -11,24 +11,12 @@ partial class Dog : global::OpenAutoMapper.OData.IODataEntity<global::Dog>
         new(2, "Barks", "Barks", global::OpenAutoMapper.Sql.Composition.ValueKind.Boolean, false),
     };
 
-    private const string __odata_csdl =
-        """
-        <EntityType Name="Dog">
-          <Key><PropertyRef Name="Id"/></Key>
-          <Property Name="Id" Type="Edm.Int32" Nullable="false"/>
-          <Property Name="Name" Type="Edm.String" Nullable="false"/>
-          <Property Name="Barks" Type="Edm.Boolean" Nullable="false"/>
-        </EntityType>
-        """;
-
     private static readonly global::OpenAutoMapper.OData.ODataEntityType __odata_type = new(
         "Default", "Dog", __odata_members,
         new int[] { 0 },
-        global::System.Array.Empty<global::OpenAutoMapper.OData.ODataNavigation>(),
-        global::System.Array.Empty<global::OpenAutoMapper.OData.ODataEnumType>(),
-        __odata_csdl);
+        global::System.Array.Empty<global::OpenAutoMapper.OData.ODataNavigation>());
 
-    /// <summary>The member table, key, navigations and CSDL of Dog (ADR 0004 D2).</summary>
+    /// <summary>The member table, key and navigations of Dog (ADR 0004 D2).</summary>
     static global::OpenAutoMapper.OData.ODataEntityType global::OpenAutoMapper.OData.IODataEntity<global::Dog>.EntityType => __odata_type;
 
     private static readonly global::System.Text.Json.JsonEncodedText __Id = global::System.Text.Json.JsonEncodedText.Encode("Id");

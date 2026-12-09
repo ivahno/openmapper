@@ -393,14 +393,6 @@ internal sealed class FilterParser
     {
         foreach (var scope in _lambdas.Prepend(_scope))
         {
-            foreach (var e in scope.Entity?.Enums ?? [])
-            {
-                if (e.FullName == fullName)
-                {
-                    return e;
-                }
-            }
-
             foreach (var m in scope.Members)
             {
                 if (m.Enum?.FullName == fullName)

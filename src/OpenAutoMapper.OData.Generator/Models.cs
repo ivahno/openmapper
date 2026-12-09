@@ -33,13 +33,11 @@ internal sealed record MemberModel(string ClrName, string Name, string Kind, str
 /// <summary>
 /// A navigation. <see cref="ForeignKey"/> is the C# name of the member that holds the key it joins on: on this type for
 /// a single-valued navigation (it holds the target's key), on the target for a collection (it holds this type's key).
-/// For a single-valued navigation, <see cref="Property"/> and <see cref="ReferencedProperty"/> are the OData names of
-/// the CSDL referential constraint: the foreign key here and the target's key; it is nullable when its foreign key is
-/// (CSDL ties the principal's multiplicity to the dependent properties' nullability).
 /// </summary>
-internal sealed record NavigationModel(string ClrName, string Name, string TargetTypeName, string TargetEdmName, bool IsCollection, bool Nullable, string ForeignKey, string? Property, string? ReferencedProperty);
+internal sealed record NavigationModel(string ClrName, string Name, string TargetTypeName, bool IsCollection, string ForeignKey);
 
-internal sealed record EnumModel(string EdmNamespace, string Name, string UnderlyingEdmType, bool IsFlags, EquatableArray<string> Names, EquatableArray<long> Values);
+/// <summary>An enum type a member uses; <see cref="TypeName"/> is its fully qualified C# name.</summary>
+internal sealed record EnumModel(string TypeName, string EdmNamespace, string Name, bool IsFlags, EquatableArray<string> Names, EquatableArray<long> Values);
 
 internal sealed record DiagnosticInfo(string Id, LocationInfo Location, EquatableArray<string> Arguments)
 {

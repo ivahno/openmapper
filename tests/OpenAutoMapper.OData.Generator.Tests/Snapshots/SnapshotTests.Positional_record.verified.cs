@@ -15,26 +15,12 @@ partial record ProductDto : global::OpenAutoMapper.OData.IODataEntity<global::Ca
         new(4, "Unit", "Unit", global::OpenAutoMapper.Sql.Composition.ValueKind.String, false),
     };
 
-    private const string __odata_csdl =
-        """
-        <EntityType Name="ProductDto">
-          <Key><PropertyRef Name="Id"/></Key>
-          <Property Name="Id" Type="Edm.Int32" Nullable="false"/>
-          <Property Name="Name" Type="Edm.String" Nullable="false"/>
-          <Property Name="price" Type="Edm.Decimal" Nullable="false" Scale="variable"/>
-          <Property Name="Discontinued" Type="Edm.Date"/>
-          <Property Name="Unit" Type="Edm.String" Nullable="false"/>
-        </EntityType>
-        """;
-
     private static readonly global::OpenAutoMapper.OData.ODataEntityType __odata_type = new(
         "Catalog", "ProductDto", __odata_members,
         new int[] { 0 },
-        global::System.Array.Empty<global::OpenAutoMapper.OData.ODataNavigation>(),
-        global::System.Array.Empty<global::OpenAutoMapper.OData.ODataEnumType>(),
-        __odata_csdl);
+        global::System.Array.Empty<global::OpenAutoMapper.OData.ODataNavigation>());
 
-    /// <summary>The member table, key, navigations and CSDL of ProductDto (ADR 0004 D2).</summary>
+    /// <summary>The member table, key and navigations of ProductDto (ADR 0004 D2).</summary>
     static global::OpenAutoMapper.OData.ODataEntityType global::OpenAutoMapper.OData.IODataEntity<global::Catalog.ProductDto>.EntityType => __odata_type;
 
     private static readonly global::System.Text.Json.JsonEncodedText __Id = global::System.Text.Json.JsonEncodedText.Encode("Id");

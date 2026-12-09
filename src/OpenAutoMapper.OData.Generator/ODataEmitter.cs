@@ -7,8 +7,8 @@ using Microsoft.CodeAnalysis.CSharp;
 namespace OpenAutoMapper.OData.Generator;
 
 /// <summary>
-/// Writes the IODataEntity&lt;T&gt; implementation of one view model: the member table, the CSDL fragments and the
-/// select-mask JSON writer (straight-line typed getters). The interface is implemented explicitly, so the view model
+/// Writes the IODataEntity&lt;T&gt; implementation of one view model: the member table and the select-mask JSON writer
+/// (straight-line typed getters); $metadata is composed from the member table at runtime. The interface is implemented explicitly, so the view model
 /// gains no public member; generated names start with "__" to stay clear of its own members.
 /// </summary>
 internal static class ODataEmitter
@@ -44,8 +44,7 @@ internal static class ODataEmitter
             w.Line("private static readonly " + OData + "ODataEnumType __odata_enum" + i + " = new(" + Literal(en.EdmNamespace) + ", " + Literal(en.Name) + ",");
             w.Line("    new string[] { " + string.Join(", ", en.Names.Select(Literal)) + " },");
             w.Line("    new long[] { " + string.Join(", ", en.Values.Select(v => v.ToString(CultureInfo.InvariantCulture))) + " },");
-            w.Line("    " + Bool(en.IsFlags) + ",");
-            w.Raw(EnumCsdl(en), ");");
+            w.Line("    " + Bool(en.IsFlags) + ");");
             w.Line();
         }
 
@@ -61,26 +60,17 @@ internal static class ODataEmitter
         w.Close(";");
         w.Line();
 
-        w.Line("private const string __odata_csdl =");
-        w.Raw(EntityCsdl(e), ";");
-        w.Line();
-
         var navigations = e.Navigations.Count == 0
             ? "global::System.Array.Empty<" + OData + "ODataNavigation>()"
             : "new " + OData + "ODataNavigation[]\n    {\n" + string.Join("\n", e.Navigations.Select(n =>
                 "        new(" + Literal(n.Name) + ", " + Literal(n.ClrName) + ", " + Bool(n.IsCollection) + ", " + Literal(n.ForeignKey)
                 + ", static () => " + OData + "ODataEntityType.Of<" + n.TargetTypeName + ">()),")) + "\n    }";
-        var enums = e.Enums.Count == 0
-            ? "global::System.Array.Empty<" + OData + "ODataEnumType>()"
-            : "new " + OData + "ODataEnumType[] { " + string.Join(", ", Enumerable.Range(0, e.Enums.Count).Select(i => "__odata_enum" + i)) + " }";
         w.Line("private static readonly " + OData + "ODataEntityType __odata_type = new(");
         w.Line("    " + Literal(e.EdmNamespace) + ", " + Literal(e.Name) + ", __odata_members,");
         w.Line("    new int[] { " + string.Join(", ", e.Key) + " },");
-        w.Line("    " + navigations + ",");
-        w.Line("    " + enums + ",");
-        w.Line("    __odata_csdl);");
+        w.Line("    " + navigations + ");");
         w.Line();
-        w.Line("/// <summary>The member table, key, navigations and CSDL of " + e.Name + " (ADR 0004 D2).</summary>");
+        w.Line("/// <summary>The member table, key and navigations of " + e.Name + " (ADR 0004 D2).</summary>");
         w.Line("static " + OData + "ODataEntityType " + entity + ".EntityType => __odata_type;");
         w.Line();
 
@@ -147,80 +137,11 @@ internal static class ODataEmitter
         _ => "r.GetFieldValue<global::System." + kind + ">(i)",
     };
 
-    private static string EntityCsdl(EntityModel e)
-    {
-        var sb = new StringBuilder();
-        sb.Append("<EntityType Name=\"").Append(Xml(e.Name)).Append("\">\n");
-        sb.Append("  <Key>").Append(string.Concat(e.Key.Select(k => "<PropertyRef Name=\"" + Xml(e.Members[k].Name) + "\"/>"))).Append("</Key>\n");
-        foreach (var m in e.Members)
-        {
-            var type = m.Enum >= 0 ? e.Enums[m.Enum].EdmNamespace + "." + e.Enums[m.Enum].Name : EdmType(m.Kind);
-            sb.Append("  <Property Name=\"").Append(Xml(m.Name)).Append("\" Type=\"").Append(Xml(type)).Append('"');
-            if (!m.Nullable)
-            {
-                sb.Append(" Nullable=\"false\"");
-            }
-
-            if (m.Kind == "Decimal" && m.Enum < 0)
-            {
-                sb.Append(" Scale=\"variable\"");
-            }
-
-            sb.Append("/>\n");
-        }
-
-        foreach (var n in e.Navigations)
-        {
-            sb.Append("  <NavigationProperty Name=\"").Append(Xml(n.Name)).Append("\" Type=\"")
-                .Append(n.IsCollection ? "Collection(" + Xml(n.TargetEdmName) + ")\"" : Xml(n.TargetEdmName) + "\" Nullable=\"" + Bool(n.Nullable) + "\"");
-            if (n.Property is null)
-            {
-                sb.Append("/>\n");
-                continue;
-            }
-
-            // A single-valued navigation's foreign key is on this type (the dependent): CSDL 4.01 §8.5.
-            sb.Append(">\n    <ReferentialConstraint Property=\"").Append(Xml(n.Property)).Append("\" ReferencedProperty=\"").Append(Xml(n.ReferencedProperty!)).Append("\"/>\n")
-                .Append("  </NavigationProperty>\n");
-        }
-
-        return sb.Append("</EntityType>").ToString();
-    }
-
-    private static string EnumCsdl(EnumModel en)
-    {
-        var sb = new StringBuilder();
-        sb.Append("<EnumType Name=\"").Append(Xml(en.Name)).Append("\" UnderlyingType=\"").Append(en.UnderlyingEdmType).Append('"');
-        if (en.IsFlags)
-        {
-            sb.Append(" IsFlags=\"true\"");
-        }
-
-        sb.Append(">\n");
-        for (var i = 0; i < en.Names.Count; i++)
-        {
-            sb.Append("  <Member Name=\"").Append(Xml(en.Names[i])).Append("\" Value=\"").Append(en.Values[i].ToString(CultureInfo.InvariantCulture)).Append("\"/>\n");
-        }
-
-        return sb.Append("</EnumType>").ToString();
-    }
-
-    /// <summary>As EdmTypes.Of in OpenAutoMapper.OData (a DateTime is an Edm.DateTimeOffset, as Microsoft.OData has it).</summary>
-    private static string EdmType(string kind) => kind switch
-    {
-        "DateOnly" => "Edm.Date",
-        "TimeOnly" => "Edm.TimeOfDay",
-        "DateTime" => "Edm.DateTimeOffset",
-        _ => "Edm." + kind,
-    };
-
-    private static string Xml(string text) => text.Replace("&", "&amp;").Replace("<", "&lt;").Replace("\"", "&quot;");
-
     private static string Literal(string text) => SymbolDisplay.FormatLiteral(text, quote: true);
 
     private static string Bool(bool value) => value ? "true" : "false";
 
-    /// <summary>Indented lines; a raw string literal's content is indented like its closing quotes.</summary>
+    /// <summary>Indented lines.</summary>
     private sealed class Writer
     {
         private readonly StringBuilder _sb = new();
@@ -239,15 +160,6 @@ internal static class ODataEmitter
             {
                 _sb.Append('\n');
             }
-        }
-
-        public void Raw(string content, string after)
-        {
-            _depth++;
-            Line("\"\"\"");
-            Line(content);
-            Line("\"\"\"" + after);
-            _depth--;
         }
 
         public void Open(string header)

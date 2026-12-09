@@ -153,7 +153,7 @@ public sealed class SnapshotTests
         run.CompilationErrors.Should().BeEmpty();
         run.GeneratedCodeWarnings.Should().BeEmpty();
         run.Source("@event").Should().Contain("partial class @event : ")
-            .And.Contain("new(0, \"class\", \"class\", ").And.Contain("<EntityType Name=\"event\">");
+            .And.Contain("new(0, \"class\", \"class\", ").And.Contain("\"Shop\", \"event\", __odata_members,");
     }
 
     [Theory]
@@ -175,8 +175,7 @@ public sealed class SnapshotTests
 
         run.GeneratorDiagnostics.Should().BeEmpty();
         run.CompilationErrors.Should().BeEmpty();
-        run.Source("Order").Should().Contain("new(\"Lines\", \"Lines\", true, \"OrderId\", static () => global::OpenAutoMapper.OData.ODataEntityType.Of<global::Shop.Line>())")
-            .And.Contain("<NavigationProperty Name=\"Lines\" Type=\"Collection(Shop.Line)\"/>");
+        run.Source("Order").Should().Contain("new(\"Lines\", \"Lines\", true, \"OrderId\", static () => global::OpenAutoMapper.OData.ODataEntityType.Of<global::Shop.Line>())");
     }
 
     [Fact]
@@ -199,9 +198,10 @@ public sealed class SnapshotTests
         run.GeneratedCodeWarnings.Should().BeEmpty();
         var source = run.Source("Legacy");
         source.Should().Contain("new(1, \"Name\", \"Name\", global::OpenAutoMapper.Sql.Composition.ValueKind.String, true)")
-            .And.Contain("<NavigationProperty Name=\"Parent\" Type=\"Default.Legacy\" Nullable=\"true\">")
-            .And.Contain("<ReferentialConstraint Property=\"ParentId\" ReferencedProperty=\"Id\"/>")
             .And.Contain("if (r.IsDBNull(i)) w.WriteNull(__Name);");
+        Json.ODataMetadata.ComposeCsdl([("Legacies", GeneratorHarness.EntityTypeOf(GeneratorHarness.Load(run.Emit())[0].GetType("Legacy")!))])
+            .Should().Contain("<NavigationProperty Name=\"Parent\" Type=\"Default.Legacy\" Nullable=\"true\">")
+            .And.Contain("<ReferentialConstraint Property=\"ParentId\" ReferencedProperty=\"Id\"/>");
     }
 
     private static Task Verify(string source, string typeName)

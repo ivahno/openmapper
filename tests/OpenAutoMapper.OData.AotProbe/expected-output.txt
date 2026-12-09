@@ -2,5 +2,5 @@
 {"Id":2,"Status":"Shipped"}
 {"Id":7,"OrderId":1,"ShipOn":"2026-12-08","ShipAt":"09:30:05.5","Status":"Shipped"}
 {"Id":8,"ShipAt":null}
-OpenAutoMapper.OData.AotProbe.OrderDto key=Id Id:Edm.Int32 Number:Edm.String Total:Edm.Decimal Status:OpenAutoMapper.OData.AotProbe.Status Note:Edm.String? Lines->*OpenAutoMapper.OData.AotProbe.LineDto on OrderId csdl=9 lines
-OpenAutoMapper.OData.AotProbe.LineDto key=Id Id:Edm.Int32 OrderId:Edm.Int32 ShipOn:Edm.Date ShipAt:Edm.TimeOfDay? Status:OpenAutoMapper.OData.AotProbe.Status Order->OpenAutoMapper.OData.AotProbe.OrderDto on OrderId csdl=11 lines
+OpenAutoMapper.OData.AotProbe.OrderDto key=Id Id:Edm.Int32 Number:Edm.String Total:Edm.Decimal Status:OpenAutoMapper.OData.AotProbe.Status Note:Edm.String? Lines->*OpenAutoMapper.OData.AotProbe.LineDto on OrderId
+OpenAutoMapper.OData.AotProbe.LineDto key=Id Id:Edm.Int32 OrderId:Edm.Int32 ShipOn:Edm.Date ShipAt:Edm.TimeOfDay? Status:OpenAutoMapper.OData.AotProbe.Status Order->OpenAutoMapper.OData.AotProbe.OrderDto on OrderId

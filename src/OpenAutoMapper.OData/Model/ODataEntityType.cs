@@ -7,15 +7,13 @@ namespace OpenAutoMapper.OData;
 /// <summary>An entity type as the OData generator describes it. Created only by generated code.</summary>
 public sealed class ODataEntityType
 {
-    public ODataEntityType(string ns, string name, ODataMember[] members, int[] key, ODataNavigation[] navigations, ODataEnumType[] enums, string csdl)
+    public ODataEntityType(string ns, string name, ODataMember[] members, int[] key, ODataNavigation[] navigations)
     {
         Namespace = ns;
         Name = name;
         Members = members;
         Key = key;
         Navigations = navigations;
-        Enums = enums;
-        Csdl = csdl;
         foreach (var navigation in navigations)
         {
             navigation.Declaring = this;
@@ -39,12 +37,6 @@ public sealed class ODataEntityType
     public int[] Key { get; }
 
     public ODataNavigation[] Navigations { get; }
-
-    /// <summary>Enum types the members use; their CSDL is written once per service.</summary>
-    public ODataEnumType[] Enums { get; }
-
-    /// <summary>The &lt;EntityType&gt; element.</summary>
-    public string Csdl { get; }
 
     /// <summary>ADR 0004 D9: an exact match, else a case-insensitive match when it is unambiguous.</summary>
     public ODataMember? FindMember(ReadOnlySpan<char> name) => Find(Members, name, static m => m.Name);
@@ -168,15 +160,17 @@ public sealed class ODataNavigation
 /// <summary>An enum type: member names and their values, in declaration order. Stored as its numbers.</summary>
 public sealed class ODataEnumType
 {
-    public ODataEnumType(string ns, string name, string[] names, long[] values, bool isFlags, string csdl)
+    public ODataEnumType(string ns, string name, string[] names, long[] values, bool isFlags)
     {
+        Namespace = ns;
         Name = name;
         FullName = ns + "." + name;
         Names = names;
         Values = values;
         IsFlags = isFlags;
-        Csdl = csdl;
     }
+
+    public string Namespace { get; }
 
     public string Name { get; }
 
@@ -188,8 +182,6 @@ public sealed class ODataEnumType
 
     /// <summary>Whether the enum is marked [Flags]: a value can then be a combination of members.</summary>
     public bool IsFlags { get; }
-
-    public string Csdl { get; }
 
     /// <summary>The value of a member name (exact match), or null.</summary>
     public long? ValueOf(string name)

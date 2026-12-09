@@ -1,53 +1,37 @@
 using System.Buffers;
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using OpenAutoMapper.Sql.Composition;
 
 namespace OpenAutoMapper.OData.Json;
 
-/// <summary>The service document and <c>$metadata</c> (CSDL) of a set of entity sets, from the generated fragments.</summary>
+/// <summary>The service document and <c>$metadata</c> (CSDL) of a set of entity sets, composed from their member tables.</summary>
 internal static class ODataMetadata
 {
     /// <summary>
-    /// CSDL: enum and entity types once each (also those only reachable by navigation), one Schema per namespace, and
-    /// the entity container in the namespace of the first entity set.
+    /// CSDL: each entity set's type and each enum type its members use, once each, one Schema per namespace, and the
+    /// entity container in the namespace of the first entity set. Every navigation leads to a mapped type (the service
+    /// checks it before it answers), so the sets' types are all the types.
     /// </summary>
     public static string ComposeCsdl(IReadOnlyList<(string Name, ODataEntityType Type)> sets)
     {
-        var types = new List<ODataEntityType>();
-        void Add(ODataEntityType t)
-        {
-            if (types.Exists(x => x.FullName == t.FullName))
-            {
-                return;
-            }
-
-            types.Add(t);
-            foreach (var n in t.Navigations)
-            {
-                Add(n.Target);
-            }
-        }
-
+        // Each entity type has its own instance of an enum type it uses: one per full name.
+        var enums = new List<(ODataEnumType Type, ValueKind Underlying)>();
         foreach (var (_, t) in sets)
         {
-            Add(t);
-        }
-
-        var enums = new List<ODataEnumType>();
-        foreach (var t in types)
-        {
-            foreach (var e in t.Enums)
+            foreach (var m in t.Members)
             {
-                if (!enums.Exists(x => x.FullName == e.FullName))
+                if (m.Enum is { } e && !enums.Exists(x => x.Type.FullName == e.FullName))
                 {
-                    enums.Add(e);
+                    enums.Add((e, m.Kind));
                 }
             }
         }
 
-        var containerNamespace = sets.Count > 0 ? sets[0].Type.Namespace : types.FirstOrDefault()?.Namespace ?? "Default";
-        var namespaces = types.Select(t => t.Namespace)
-            .Concat(enums.Select(e => e.FullName[..e.FullName.LastIndexOf('.')]))
+        var containerNamespace = sets.Count > 0 ? sets[0].Type.Namespace : "Default";
+        var namespaces = sets.Select(s => s.Type.Namespace)
+            .Concat(enums.Select(e => e.Type.Namespace))
             .Append(containerNamespace)
             .Distinct(StringComparer.Ordinal)
             .ToList();
@@ -59,19 +43,19 @@ internal static class ODataMetadata
         foreach (var ns in namespaces)
         {
             sb.Append("    <Schema Namespace=\"").Append(Escape(ns)).Append("\" xmlns=\"http://docs.oasis-open.org/odata/ns/edm\">\n");
-            foreach (var e in enums)
+            foreach (var (e, underlying) in enums)
             {
-                if (e.FullName == ns + "." + e.Name)
+                if (e.Namespace == ns)
                 {
-                    AppendFragment(sb, e.Csdl);
+                    AppendEnumType(sb, e, underlying);
                 }
             }
 
-            foreach (var t in types)
+            foreach (var (_, t) in sets)
             {
                 if (t.Namespace == ns)
                 {
-                    AppendFragment(sb, t.Csdl);
+                    AppendEntityType(sb, t);
                 }
             }
 
@@ -87,29 +71,53 @@ internal static class ODataMetadata
         return sb.ToString();
     }
 
-    /// <summary>
-    /// A type's CSDL element on lines of its own, at the schema's indentation. The generator writes it unindented and
-    /// without a final line break; any indentation all its lines share is replaced, so nested lines keep theirs.
-    /// </summary>
-    private static void AppendFragment(StringBuilder sb, string csdl)
+    private static void AppendEnumType(StringBuilder sb, ODataEnumType e, ValueKind underlying)
     {
-        var lines = csdl.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
-        var common = int.MaxValue;
-        foreach (var line in lines)
+        sb.Append("      <EnumType Name=\"").Append(Escape(e.Name)).Append("\" UnderlyingType=\"").Append(EdmTypes.Of(underlying)).Append('"');
+        sb.Append(e.IsFlags ? " IsFlags=\"true\">\n" : ">\n");
+        for (var i = 0; i < e.Names.Length; i++)
         {
-            if (!string.IsNullOrWhiteSpace(line))
-            {
-                common = Math.Min(common, line.Length - line.TrimStart().Length);
-            }
+            sb.Append("        <Member Name=\"").Append(Escape(e.Names[i])).Append("\" Value=\"").Append(e.Values[i].ToString(CultureInfo.InvariantCulture)).Append("\"/>\n");
         }
 
-        foreach (var line in lines)
+        sb.Append("      </EnumType>\n");
+    }
+
+    /// <summary>
+    /// An EntityType: its key, its properties (<c>Nullable="false"</c> where the C# member can't be null; a decimal has a
+    /// variable scale) and its navigations. A single-valued navigation's foreign key is on this type (the dependent), so it
+    /// has a ReferentialConstraint (CSDL 4.01 §8.5), and it is nullable when its foreign key is.
+    /// </summary>
+    private static void AppendEntityType(StringBuilder sb, ODataEntityType t)
+    {
+        sb.Append("      <EntityType Name=\"").Append(Escape(t.Name)).Append("\">\n        <Key>");
+        foreach (var k in t.Key)
         {
-            if (!string.IsNullOrWhiteSpace(line))
-            {
-                sb.Append("      ").Append(line, common, line.Length - common).Append('\n');
-            }
+            sb.Append("<PropertyRef Name=\"").Append(Escape(t.Members[k].Name)).Append("\"/>");
         }
+
+        sb.Append("</Key>\n");
+        foreach (var m in t.Members)
+        {
+            sb.Append("        <Property Name=\"").Append(Escape(m.Name)).Append("\" Type=\"").Append(Escape(m.EdmType)).Append('"');
+            sb.Append(m.Nullable ? "" : " Nullable=\"false\"").Append(m.Kind == ValueKind.Decimal && m.Enum is null ? " Scale=\"variable\"" : "").Append("/>\n");
+        }
+
+        foreach (var n in t.Navigations)
+        {
+            sb.Append("        <NavigationProperty Name=\"").Append(Escape(n.Name)).Append("\" Type=\"");
+            if (n.IsCollection)
+            {
+                sb.Append("Collection(").Append(Escape(n.Target.FullName)).Append(")\"/>\n");
+                continue;
+            }
+
+            sb.Append(Escape(n.Target.FullName)).Append("\" Nullable=\"").Append(n.ParentKey.Nullable ? "true" : "false").Append("\">\n")
+              .Append("          <ReferentialConstraint Property=\"").Append(Escape(n.ParentKey.Name)).Append("\" ReferencedProperty=\"").Append(Escape(n.ChildKey.Name)).Append("\"/>\n")
+              .Append("        </NavigationProperty>\n");
+        }
+
+        sb.Append("      </EntityType>\n");
     }
 
     private static void AppendContainer(StringBuilder sb, IReadOnlyList<(string Name, ODataEntityType Type)> sets)
@@ -118,25 +126,16 @@ internal static class ODataMetadata
         foreach (var (name, t) in sets)
         {
             sb.Append("        <EntitySet Name=\"").Append(Escape(name)).Append("\" EntityType=\"").Append(Escape(t.FullName)).Append('"');
-            var bindings = new List<(ODataNavigation Navigation, string Target)>();
-            foreach (var n in t.Navigations)
-            {
-                var target = sets.FirstOrDefault(s => s.Type.FullName == n.Target.FullName).Name;
-                if (target is not null)
-                {
-                    bindings.Add((n, target));
-                }
-            }
-
-            if (bindings.Count == 0)
+            if (t.Navigations.Length == 0)
             {
                 sb.Append("/>\n");
                 continue;
             }
 
             sb.Append(">\n");
-            foreach (var (n, target) in bindings)
+            foreach (var n in t.Navigations)
             {
+                var target = sets.First(s => ReferenceEquals(s.Type, n.Target)).Name;
                 sb.Append("          <NavigationPropertyBinding Path=\"").Append(Escape(n.Name)).Append("\" Target=\"").Append(Escape(target)).Append("\"/>\n");
             }
 

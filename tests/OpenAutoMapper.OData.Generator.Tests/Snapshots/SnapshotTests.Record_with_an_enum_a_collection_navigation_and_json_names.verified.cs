@@ -9,14 +9,7 @@ partial record OrderDto : global::OpenAutoMapper.OData.IODataEntity<global::Shop
     private static readonly global::OpenAutoMapper.OData.ODataEnumType __odata_enum0 = new("Shop", "OrderStatus",
         new string[] { "New", "Paid", "Shipped" },
         new long[] { 0, 1, 2 },
-        false,
-        """
-        <EnumType Name="OrderStatus" UnderlyingType="Edm.Int32">
-          <Member Name="New" Value="0"/>
-          <Member Name="Paid" Value="1"/>
-          <Member Name="Shipped" Value="2"/>
-        </EnumType>
-        """);
+        false);
 
     private static readonly global::OpenAutoMapper.OData.ODataMember[] __odata_members =
     {
@@ -27,30 +20,15 @@ partial record OrderDto : global::OpenAutoMapper.OData.IODataEntity<global::Shop
         new(4, "note", "Note", global::OpenAutoMapper.Sql.Composition.ValueKind.String, true),
     };
 
-    private const string __odata_csdl =
-        """
-        <EntityType Name="OrderDto">
-          <Key><PropertyRef Name="Id"/></Key>
-          <Property Name="Id" Type="Edm.Int32" Nullable="false"/>
-          <Property Name="Number" Type="Edm.String" Nullable="false"/>
-          <Property Name="Total" Type="Edm.Decimal" Nullable="false" Scale="variable"/>
-          <Property Name="Status" Type="Shop.OrderStatus" Nullable="false"/>
-          <Property Name="note" Type="Edm.String"/>
-          <NavigationProperty Name="Lines" Type="Collection(Shop.OrderLineDto)"/>
-        </EntityType>
-        """;
-
     private static readonly global::OpenAutoMapper.OData.ODataEntityType __odata_type = new(
         "Shop", "OrderDto", __odata_members,
         new int[] { 0 },
         new global::OpenAutoMapper.OData.ODataNavigation[]
         {
             new("Lines", "Lines", true, "OrderId", static () => global::OpenAutoMapper.OData.ODataEntityType.Of<global::Shop.OrderLineDto>()),
-        },
-        new global::OpenAutoMapper.OData.ODataEnumType[] { __odata_enum0 },
-        __odata_csdl);
+        });
 
-    /// <summary>The member table, key, navigations and CSDL of OrderDto (ADR 0004 D2).</summary>
+    /// <summary>The member table, key and navigations of OrderDto (ADR 0004 D2).</summary>
     static global::OpenAutoMapper.OData.ODataEntityType global::OpenAutoMapper.OData.IODataEntity<global::Shop.OrderDto>.EntityType => __odata_type;
 
     private static readonly global::System.Text.Json.JsonEncodedText __Id = global::System.Text.Json.JsonEncodedText.Encode("Id");

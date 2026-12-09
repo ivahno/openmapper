@@ -73,6 +73,10 @@ internal static class GeneratorHarness
         return stream.ToArray();
     }
 
+    /// <summary>The member table a compiled view model's generated code returns (<c>ODataEntityType.Of&lt;T&gt;()</c>).</summary>
+    public static ODataEntityType EntityTypeOf(Type type) =>
+        (ODataEntityType)typeof(ODataEntityType).GetMethod(nameof(ODataEntityType.Of))!.MakeGenericMethod(type).Invoke(null, null)!;
+
     /// <summary>Loads compiled images into one load context, so they resolve each other; everything else comes from the test's.</summary>
     public static Assembly[] Load(params byte[][] images)
     {

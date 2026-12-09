@@ -9,13 +9,7 @@ partial class NullableKinds : global::OpenAutoMapper.OData.IODataEntity<global::
     private static readonly global::OpenAutoMapper.OData.ODataEnumType __odata_enum0 = new("Kinds", "Mode",
         new string[] { "Off", "On" },
         new long[] { 0, 1099511627776 },
-        false,
-        """
-        <EnumType Name="Mode" UnderlyingType="Edm.Int64">
-          <Member Name="Off" Value="0"/>
-          <Member Name="On" Value="1099511627776"/>
-        </EnumType>
-        """);
+        false);
 
     private static readonly global::OpenAutoMapper.OData.ODataMember[] __odata_members =
     {
@@ -37,37 +31,12 @@ partial class NullableKinds : global::OpenAutoMapper.OData.IODataEntity<global::
         new(15, "Mode", "Mode", global::OpenAutoMapper.Sql.Composition.ValueKind.Int64, true, __odata_enum0),
     };
 
-    private const string __odata_csdl =
-        """
-        <EntityType Name="NullableKinds">
-          <Key><PropertyRef Name="Id"/></Key>
-          <Property Name="Id" Type="Edm.Int64" Nullable="false"/>
-          <Property Name="Boolean" Type="Edm.Boolean"/>
-          <Property Name="Byte" Type="Edm.Byte"/>
-          <Property Name="Int16" Type="Edm.Int16"/>
-          <Property Name="Int32" Type="Edm.Int32"/>
-          <Property Name="Int64" Type="Edm.Int64"/>
-          <Property Name="Single" Type="Edm.Single"/>
-          <Property Name="Double" Type="Edm.Double"/>
-          <Property Name="Decimal" Type="Edm.Decimal" Scale="variable"/>
-          <Property Name="String" Type="Edm.String"/>
-          <Property Name="Guid" Type="Edm.Guid"/>
-          <Property Name="DateTimeOffset" Type="Edm.DateTimeOffset"/>
-          <Property Name="DateTime" Type="Edm.DateTimeOffset"/>
-          <Property Name="DateOnly" Type="Edm.Date"/>
-          <Property Name="TimeOnly" Type="Edm.TimeOfDay"/>
-          <Property Name="Mode" Type="Kinds.Mode"/>
-        </EntityType>
-        """;
-
     private static readonly global::OpenAutoMapper.OData.ODataEntityType __odata_type = new(
         "Kinds", "NullableKinds", __odata_members,
         new int[] { 0 },
-        global::System.Array.Empty<global::OpenAutoMapper.OData.ODataNavigation>(),
-        new global::OpenAutoMapper.OData.ODataEnumType[] { __odata_enum0 },
-        __odata_csdl);
+        global::System.Array.Empty<global::OpenAutoMapper.OData.ODataNavigation>());
 
-    /// <summary>The member table, key, navigations and CSDL of NullableKinds (ADR 0004 D2).</summary>
+    /// <summary>The member table, key and navigations of NullableKinds (ADR 0004 D2).</summary>
     static global::OpenAutoMapper.OData.ODataEntityType global::OpenAutoMapper.OData.IODataEntity<global::Kinds.NullableKinds>.EntityType => __odata_type;
 
     private static readonly global::System.Text.Json.JsonEncodedText __Id = global::System.Text.Json.JsonEncodedText.Encode("Id");
