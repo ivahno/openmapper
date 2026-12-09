@@ -30,7 +30,7 @@ and data-modifying CTEs), `ON CONFLICT`, `RETURNING`, `LATERAL`, `DISTINCT ON`, 
 | | With a current description | Without one (new or changed query) |
 |---|---|---|
 | Build | Every result column checked against the row type: name, type, NOT NULL. Errors OMSQL010–012, OMSQL019. | Builds, with warning OMSQL021. |
-| Running | Reads by position after checking the column names once per result. | Maps members to columns by name once per result; a missing column throws `ShapeMismatchException`. |
+| Running | Reads by position after checking the column names once per result. | Maps members to columns by name once per result; a missing column throws `ShapeMismatchException`. A method returning `SqlSource<T>` (an OData base query) throws `InvalidOperationException` instead, so its entity set answers 500 until the query is described. |
 | Parameters | Checked against the SQL's placeholders either way (OMSQL003/004). | |
 
 ## Quick start
@@ -118,6 +118,8 @@ oam sql prepare --project . --connection-env CI_PG --check   # exit 1 when a des
 
 Projects with `TreatWarningsAsErrors` turn OMSQL021 into an error, which is a reasonable gate in CI; `oam sql prepare`
 builds with OMSQL021 kept a warning (every other warning stays an error), so it can describe what doesn't build yet.
+`prepare` reports what PostgreSQL says about each query, not how its columns fit the row type (OMSQL010–012): build
+after it, and the build does.
 
 ## NULL
 

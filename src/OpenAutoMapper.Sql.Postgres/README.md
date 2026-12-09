@@ -8,7 +8,8 @@ The package carries the SQL generator. It doesn't parse SQL: `oam sql prepare` a
 column against the row type (names, types, NOT NULL) and writes plain ADO.NET code with typed `NpgsqlParameter<T>`
 parameters. Whatever PostgreSQL accepts is supported: CTEs, `ON CONFLICT`, `RETURNING`, `LATERAL`, jsonb, arrays,
 full-text search. A query that isn't described yet still works, mapped by name and checked when it runs (warning
-OMSQL021).
+OMSQL021); only an OData base query (a method returning `SqlSource<T>`) throws until it is described, so its entity set
+answers 500.
 
 ```sh
 dotnet add package OpenAutoMapper.Sql.Postgres

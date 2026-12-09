@@ -65,7 +65,7 @@ and throws `ODataException(400, "MissingTenant", …)` when there is none (the g
 around `ShopData.Orders`. `$expand=Customer` reads the entity set mapped for the navigation's type, so its tenant filter
 applies too. `MapODataService` also takes the service's `ODataLimits` and its public URL. Under Native AOT, an app on
 PostgreSQL publishes with no trim or AOT warning; an app on SQL Server carries Microsoft.Data.SqlClient's own warnings.
-The generator reports mistakes in `[ODataEntity]` types as errors (OMODATA001–OMODATA009; OMODATA007 is retired).
+The generator reports mistakes in `[ODataEntity]` types as errors (OMODATA001–OMODATA010).
 
 - Guide: https://ivahno.github.io/openmapper/odata.html
 - Diagnostics: https://ivahno.github.io/openmapper/diagnostics.html

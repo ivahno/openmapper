@@ -12,7 +12,8 @@ Per entity set, three things. The generators write the rest.
 as another `[ODataEntity]`, or as a list of one, is a navigation: it is absent unless the request expands it. It joins
 on a foreign key the view model declares, by convention (`Customer` on `CustomerId`; `OrderDto.Lines` on
 `OrderLineDto.OrderId`) or with `[ForeignKey]`; the build checks it (OMODATA009). The OData generator implements
-`IODataEntity<T>` on the type: the member table, a JSON writer for the selected members, a reader and the CSDL.
+`IODataEntity<T>` on the type: the member table and a JSON writer for the selected members. Every other public property
+is an OData member, a computed one too (`LineTotal`).
 
 ```csharp
 [ODataEntity]
@@ -26,6 +27,10 @@ public sealed partial record OrderLineDto
     public long ProductId { get; init; }
     public byte Discount { get; init; }
 
+    // Computed: the base query returns it too (quantity * unit_price AS line_total), as it does every OData member, so
+    // the database filters and sorts on it.
+    public decimal LineTotal => Quantity * UnitPrice;
+
     [ForeignKey(nameof(ProductId))]   // not ProductDetailsId, the name the convention would look for
     public ProductDto? ProductDetails { get; init; }
 }
@@ -34,13 +39,14 @@ public sealed partial record OrderLineDto
 **2. A base query per provider** (`Data/*.Postgres.cs`, `Data/*.SqlServer.cs`): a `[Sql]` method that returns
 `SqlSource<T>`. It runs nothing. It describes the SQL, and OData wraps it as `SELECT … FROM (<base>) AS q WHERE …
 ORDER BY …`. Put mandatory filters, such as the tenant, in the base query as ordinary parameters. Columns meet members
-by name, ignoring case and underscores (`unit_price` fills `UnitPrice`). Navigations bind to no column. The base query
-is a single `SELECT` with no top-level `ORDER BY` or paging (OMSQL023, OMSQL024).
+by name, ignoring case and underscores (`unit_price` fills `UnitPrice`); every OData member needs one (OMSQL011), and
+navigations bind to none. The base query is a single `SELECT` with no top-level `ORDER BY` or paging (OMSQL023,
+OMSQL024).
 
 ```csharp
 public static partial class OrderData
 {
-    [Sql("SELECT l.id, l.order_id, l.product, l.quantity, l.unit_price, l.product_id, l.discount FROM order_lines l WHERE l.tenant_id = @tenantId")]
+    [Sql("SELECT l.id, l.order_id, l.product, l.quantity, l.unit_price, l.product_id, l.discount, l.quantity * l.unit_price AS line_total FROM order_lines l WHERE l.tenant_id = @tenantId")]
     public static partial SqlSource<OrderLineDto> Lines(PostgresSession session, int tenantId);
 }
 ```
@@ -51,21 +57,22 @@ The SQL Server twin (`Data/OrderData.SqlServer.cs`) is the same SQL over `dbo.` 
 request's session and user.
 
 ```csharp
-var odata = app.MapODataService<PostgresSession>("/odata", serviceRoot: serviceRoot);
-odata.MapEntitySet("Orders", (s, user) => OrderData.Orders(s, user.TenantId()));
-odata.MapEntitySet("OrderLines", (s, user) => OrderData.Lines(s, user.TenantId()));
-odata.MapEntitySet("Customers", (s, user) => CustomerData.Customers(s, user.TenantId()));
-odata.MapEntitySet("Products", (s, _) => ProductData.Products(s));
+return app.MapODataService<PostgresSession>("/odata", serviceRoot: serviceRoot)
+    .MapEntitySet("Orders", (s, user) => OrderData.Orders(s, user.TenantId()))
+    .MapEntitySet("OrderLines", (s, user) => OrderData.Lines(s, user.TenantId()))
+    .MapEntitySet("Customers", (s, user) => CustomerData.Customers(s, user.TenantId()))
+    .MapEntitySet("Products", (s, _) => ProductData.Products(s));
 ```
+
+`user.TenantId()` is the sample's own helper (`Endpoints/Tenant.cs`), not the library's: it reads the `tenant` claim and
+throws `ODataException(400, "MissingTenant", …)` without one.
 
 A navigation reads the entity set of its target type: `Orders?$expand=Lines` reads `OrderLines`, built for the same
 request, so the tenant filter is in every query, at any depth (`Customers?$expand=Orders($expand=Lines)`).
 
-`Program.cs` picks the provider, registers one session per request and maps the service on a route group, which
-requires the tenant policy when JWT is on. The tenant comes from the `X-Tenant` header in development, or from the
-JWT's `tenant` claim when `Auth:Enabled` is true (`Endpoints/Auth.cs`, `Endpoints/Tenant.cs`). `Endpoints/Rows.cs`
-shows the same query without the OData envelope (`ToListAsync`), with the library's error handling
-(`MapGetWithODataErrors`).
+`Program.cs` picks the provider, registers one session per request and maps the service, which requires the tenant
+policy when JWT is on. The tenant comes from the `X-Tenant` header in development, or from the JWT's `tenant` claim when
+`Auth:Enabled` is true (`Endpoints/Auth.cs`, `Endpoints/Tenant.cs`).
 
 `@odata.context` and `@odata.nextLink` are path-absolute (`/odata/$metadata#Orders`), so the `Host` header a client
 sends never reaches a payload. Set `OData:ServiceRoot` (the `serviceRoot` of `MapODataService`) to the public URL for

@@ -60,7 +60,7 @@ Guides: [SQL Mapping](https://ivahno.github.io/openmapper/sql.html) · [PostgreS
 `OpenAutoMapper.OData` serves `$select`, `$filter`, `$orderby`, `$expand`, `$apply`, paging, `$count` and `$metadata` over your view models from a minimal API that publishes with Native AOT. A request becomes one batch of parameterized SQL composed around a base query you write with `[Sql]`, which the build checks; the code that reads rows and writes JSON is generated, with no runtime reflection.
 
 ```bash
-dotnet add package OpenAutoMapper.OData.AspNetCore
+dotnet add package OpenAutoMapper.OData
 dotnet add package OpenAutoMapper.Sql.Postgres     # or OpenAutoMapper.Sql.SqlServer
 ```
 
@@ -92,15 +92,17 @@ public static partial class OrderData
 }
 
 var odata = app.MapODataService<PostgresSession>("/odata");
-odata.MapEntitySet("Orders", (session, user) => OrderData.Orders(session, user.TenantId()));
+odata.MapEntitySet("Orders", (session, user) => OrderData.Orders(session, user.TenantId()));       // TenantId(): your helper
 odata.MapEntitySet("OrderLines", (session, user) => OrderData.Lines(session, user.TenantId()));
 // GET /odata/Orders?$filter=Total gt 100&$orderby=Total desc&$top=10&$count=true&$expand=Lines
 ```
 
+`user.TenantId()` is your own helper, not part of the library: it reads the tenant from the user's claims and throws
+`ODataException(400, "MissingTenant", …)` when there is none. The guide shows one.
+
 | Package | What it is |
 |---|---|
-| [OpenAutoMapper.OData.AspNetCore](https://www.nuget.org/packages/OpenAutoMapper.OData.AspNetCore) | `MapODataService` and `MapEntitySet` for minimal APIs (brings `OpenAutoMapper.OData`) |
-| [OpenAutoMapper.OData](https://www.nuget.org/packages/OpenAutoMapper.OData) | `[ODataEntity]` and its generator, the query parser, the SQL composer, the JSON and `$metadata` writers |
+| [OpenAutoMapper.OData](https://www.nuget.org/packages/OpenAutoMapper.OData) | `[ODataEntity]` and its generator, the query parser, the SQL composer, the JSON and `$metadata` writers, and `MapODataService`/`MapEntitySet` for minimal APIs |
 
 Guide: [OData](https://ivahno.github.io/openmapper/odata.html)
 

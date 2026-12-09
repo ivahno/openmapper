@@ -318,7 +318,7 @@ Reported by the SQL generators (`OpenAutoMapper.Sql.SqlServer`, `OpenAutoMapper.
 | OMSQL008 | `SELECT *`. | List the columns. |
 | OMSQL009 | A result expression has no name. | Add `AS Name`. |
 | OMSQL010 | A result column has no member in the result type. | Add the member, or drop the column. |
-| OMSQL011 | A member of the result type has no result column. | Select it, or mark the member `[SqlIgnore]`. |
+| OMSQL011 | A member of the result type has no result column. For a `SqlSource<T>`, the members are `T`'s OData members (public readable properties, computed ones included, without `[ODataIgnore]` or `[JsonIgnore]`; navigations need none). | Select it, or mark the member `[SqlIgnore]` (for a `SqlSource<T>`, `[ODataIgnore]`). |
 | OMSQL012 | A column (or parameter) type doesn't fit the member (or method parameter), or a nullable column maps to a non-nullable member. | Change the member type or the SQL (`CAST`, `ISNULL`). |
 | OMSQL013 | A method returning one row (or a reference-type scalar) isn't nullable, but returns null when no row matches. | Declare `Task<T?>`. |
 | OMSQL014 | The SQL returns more than one result set. | Split it into several methods. |
@@ -328,18 +328,21 @@ Reported by the SQL generators (`OpenAutoMapper.Sql.SqlServer`, `OpenAutoMapper.
 | OMSQL018 | The generator failed on this method (a generator bug). | Please report it with the SQL. |
 | OMSQL019 | Two result columns have the same name, or two columns meet one member (`item_id` and `ItemId` both fill `ItemId`: columns match members ignoring case and underscores). | Give each a distinct alias, or drop one. |
 | OMSQL020 | The SQL is a constant, a concatenation or an interpolation instead of a string literal. | Write the SQL as a literal on the attribute (raw `"""` and verbatim `@""` literals work). For SQL built at runtime, use `[SqlReader]`. |
-| OMSQL021 | Warning (PostgreSQL): the query has no description, or its SQL or parameter types changed since it was described, so its result is mapped by name and checked when it runs. | Run `oam sql prepare` and build again (see [PostgreSQL](postgres.md)). |
+| OMSQL021 | Warning (PostgreSQL): the query has no description, or its SQL or parameter types changed since it was described. A method that returns rows maps its result by name and checks it when it runs; a method returning `SqlSource<T>` throws `InvalidOperationException`, so its OData entity set answers 500. | Run `oam sql prepare` and build again (see [PostgreSQL](postgres.md)). |
 | OMSQL022 | A method takes `ISqlSession` and the project has both the SQL Server and the PostgreSQL generator. | Take `SqlServerSession` or `PostgresSession`. |
 | OMSQL023 | A method returning `SqlSource<T>` has SQL that isn't a single `SELECT` (several statements, a data modification, `WITH XMLNAMESPACES`). | Keep one `SELECT`; OData composes around it. |
 | OMSQL024 | A method returning `SqlSource<T>` sorts, pages or redirects its rows at the top level of its SQL: `ORDER BY`, `TOP`, `OFFSET`/`FETCH`, `LIMIT`, `INTO`, `FOR` or `OPTION`. | Drop it (OData sorts and pages around the query), or move it into a subquery or CTE. |
+| OMSQL025 | A member of a `SqlSource<T>` view model is `[SqlIgnore]` but not `[ODataIgnore]`: it is still an OData member, which needs a column. | Mark it `[ODataIgnore]` to leave it out of OData, or select a column for it and remove `[SqlIgnore]`. |
 
 Result columns meet members by name, ignoring case and underscores (`created_at` fills `CreatedAt`), on both providers;
 a column with a member's exact name (ignoring case) wins. Until 1.3.0 the SQL Server generator ignored case only.
 
 ## OData diagnostics (OMODATA)
 
-Reported by the OData generator (`OpenAutoMapper.OData`) on `[ODataEntity]` types. All are errors, and a type with an
-error gets no generated code. See [OData](odata.md).
+Reported by the OData generator (`OpenAutoMapper.OData`) on `[ODataEntity]` types. All are errors. A type with an
+error in its members gets an implementation of `IODataEntity<T>` whose members throw, so a navigation to it or a
+`MapEntitySet` over it still compiles and the OMODATA error is the build's only one; a type whose declaration is wrong
+(OMODATA001, 002, 006) gets none. See [OData](odata.md).
 
 | Code | Meaning | Fix |
 |---|---|---|
@@ -349,9 +352,12 @@ error gets no generated code. See [OData](odata.md).
 | OMODATA004 | A member's type can't be exposed: not a supported scalar (`bool`, `byte`, `short`, `int`, `long`, `float`, `double`, `decimal`, `string`, `Guid`, `DateTime`, `DateTimeOffset`, `DateOnly`, `TimeOnly`, an enum over `byte`, `short`, `int` or `long`), an `[ODataEntity]`, or a list of one. There are no complex types. | Change the type, or mark the member `[ODataIgnore]`. |
 | OMODATA005 | Two members have the same OData name (`[JsonPropertyName]` or the C# name). | Rename one with `[JsonPropertyName]`, or mark it `[ODataIgnore]`. |
 | OMODATA006 | The type is `static` or `abstract`. | Use a concrete type. |
-| OMODATA007 | No constructor the generated reader can call: none is parameterless, and none has parameters that all match members by name. | Add one. |
 | OMODATA008 | An OData name isn't an identifier: a letter or `_`, then letters, digits or `_`, at most 128 characters. | Change the `[JsonPropertyName]`. |
 | OMODATA009 | A navigation has no usable foreign key. A single-valued navigation `X` joins the target's key with a member of this type (`XId`, or the one `[ForeignKey]` names); a collection joins this type's key with a member of the target (this type's name without a `Dto`, `ViewModel` or `Model` suffix plus `Id`, or the one `[ForeignKey]` names). The member is missing or not an OData member, the two aren't both integers, both strings or both Guids, or the key has several members. | Name the member with `[ForeignKey]` (`System.ComponentModel.DataAnnotations.Schema`) on the navigation, fix its type, or mark the navigation `[ODataIgnore]`. |
+| OMODATA010 | Two types take the same OData name (an entity type's or an enum type's: its C# namespace and its own name), such as nested types of one name in one namespace. `$metadata` and navigations need one type per name. | Rename one, or move it to another namespace. |
+
+OMODATA007 (no constructor a generated reader could call) was retired before 1.3.0: view models are never constructed,
+so their constructors don't matter. The number isn't reused.
 
 ## Suppressing Diagnostics
 

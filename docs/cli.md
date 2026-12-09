@@ -11,12 +11,13 @@ the table metadata and row types from a database, describes a project's PostgreS
 project against a database, and checks a project's wiring. It works with SQL Server and PostgreSQL.
 
 ```sh
-dotnet tool install -g OpenAutoMapper.Cli     # or as a local tool: dotnet new tool-manifest; dotnet tool install OpenAutoMapper.Cli
+dotnet tool install -g OpenAutoMapper.Cli     # or as a local tool: dotnet new tool-manifest; dotnet tool install --local OpenAutoMapper.Cli
 oam --version
 ```
 
-The tool runs on .NET 8, 10 or 11. Use the same version as your OpenAutoMapper packages (`oam doctor` checks the
-packages agree with each other).
+A local tool runs as `dotnet oam …` (for example `dotnet oam sql prepare …`), and `dotnet tool restore` installs it on
+another machine or in CI. The tool runs on .NET 8, 10 or 11. Use the same version as your OpenAutoMapper packages
+(`oam doctor` checks the packages agree with each other).
 
 | Command | Purpose |
 |---|---|

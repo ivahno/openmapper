@@ -158,12 +158,19 @@ build time), then the SQL's parameters, and no `CancellationToken`. OData wraps 
   `LIMIT`, `OFFSET`, `FETCH`, `INTO`) (OMSQL024); inside a subquery or a CTE they are fine;
 - every column has a unique name (OMSQL009, OMSQL019) and is listed: no `*` (OMSQL008).
 
-Its columns bind to `T`'s members by the same rules as rows (OMSQL010, OMSQL011, OMSQL012). A member whose type the
-provider can't read, a class or a collection of a class (`List<OrderLineDto>`, `CustomerDto`), is a navigation: it binds
-to no column, and OData fills it from a child source. On SQL Server a `WITH` list is moved before the composed `SELECT`,
-because SQL Server can't nest a CTE in a derived table; a column read through a CTE or a derived table has no store type
-at build time. On PostgreSQL the columns come from `oam sql prepare`, as for any query; until a source is described it
-builds with OMSQL021 and throws when called.
+Its columns bind to `T`'s members by the same name rules as rows (OMSQL010, OMSQL011, OMSQL012), but the members are
+`T`'s OData members, as the OData generator reads them: every public instance property with a public getter, own and
+inherited, computed ones included, without `[ODataIgnore]` or `[JsonIgnore]`. `T` is never constructed (OData writes
+each row as JSON), so setters and constructors don't matter; a computed member (`public string Display => …`) needs a
+column the query computes (`first || ' ' || last AS display`). `[SqlIgnore]` doesn't leave a member out here: it is
+error OMSQL025; use `[ODataIgnore]`. A member typed as an `[ODataEntity]`, or a collection of one (`List<OrderLineDto>`,
+`CustomerDto`), is a navigation: it binds to no column, and OData fills it from the entity set mapped for its type. On
+SQL Server a `WITH` list is moved before the composed `SELECT`, because SQL Server can't nest a CTE in a derived table,
+and its CTEs get a prefix of their own (`oa1a2b3c4d_priced`; an unaliased reference keeps the old name as its alias), so
+several bases' lists share a statement and none hides a table another base names; a column read through a CTE or a
+derived table has no store type at build time. On PostgreSQL the columns come from `oam sql prepare`, as for any
+query; until a source is described it builds with OMSQL021, and calling it throws `InvalidOperationException` (its
+entity set answers 500).
 
 ```csharp
 [Sql("""
@@ -174,7 +181,7 @@ builds with OMSQL021 and throws when called.
 public static partial SqlSource<OrderDto> Orders(SqlServerSession session, int tenantId);
 ```
 
-Result types are classes with settable properties or positional records (`[SqlIgnore]` on a member, or on a record's constructor parameter, leaves it out). For SQL written in code, readers check the result's column names once per result set and then read by position; a procedure's result is matched to members by name. The generated code follows your
+Result types of the other methods are classes with settable properties or positional records (`[SqlIgnore]` on a member, or on a record's constructor parameter, leaves it out). For SQL written in code, readers check the result's column names once per result set and then read by position; a procedure's result is matched to members by name. The generated code follows your
 project's nullable context, with or without nullable reference types.
 
 ## Parameters
