@@ -1,0 +1,79 @@
+namespace OpenAutoMapper.OData;
+
+/// <summary>
+/// A request the service can't answer, with the HTTP status and OData error code to report: 400 for client mistakes
+/// (syntax, unknown members, type errors, limits, unsupported features, each named), 404 for an unknown key, 501 for a
+/// navigation the endpoint declares no source for. Client input never yields a 500 (ADR 0004 D8).
+/// </summary>
+public sealed class ODataException : Exception
+{
+    public ODataException()
+        : this(400, "BadRequest", "The request is not valid.")
+    {
+    }
+
+    public ODataException(string message)
+        : this(400, "BadRequest", message)
+    {
+    }
+
+    public ODataException(string message, Exception innerException)
+        : base(message, innerException)
+    {
+        Status = 400;
+        Code = "BadRequest";
+    }
+
+    public ODataException(int status, string code, string message, string? target = null)
+        : this(status, code, message, target, null)
+    {
+    }
+
+    public ODataException(int status, string code, string message, string? target, Exception? innerException)
+        : base(message, innerException)
+    {
+        Status = status;
+        Code = code;
+        Target = target;
+    }
+
+    /// <summary>The HTTP status: 400, 404 or 501.</summary>
+    public int Status { get; }
+
+    /// <summary>The OData error code ("SyntaxError", "UnknownProperty", "NotSupported", …).</summary>
+    public string Code { get; }
+
+    /// <summary>The query option (or alias) the error is about, when there is one.</summary>
+    public string? Target { get; }
+
+    internal static ODataException BadRequest(string code, string message, string? target = null) => new(400, code, message, target);
+
+    internal static ODataException NotSupported(string feature, string? target = null) =>
+        new(400, "NotSupported", $"{feature} is not supported by this service.", target);
+}
+
+/// <summary>Per entity set limits (ADR 0004 D8 defaults).</summary>
+public sealed class ODataLimits
+{
+    public static ODataLimits Default { get; } = new();
+
+    /// <summary>Rows per response page (server-driven paging writes <c>@odata.nextLink</c> beyond it).</summary>
+    public int PageSize { get; init; } = 100;
+
+    /// <summary>The largest <c>$top</c> accepted, also inside <c>$expand</c>.</summary>
+    public int MaxTop { get; init; } = 100;
+
+    /// <summary>Operators, operands and calls per expression.</summary>
+    public int MaxNodeCount { get; init; } = 100;
+
+    public int MaxExpansionDepth { get; init; } = 2;
+
+    public int MaxAnyAllDepth { get; init; } = 2;
+
+    public int MaxInItems { get; init; } = 100;
+
+    public int MaxOrderByKeys { get; init; } = 5;
+
+    /// <summary>The longest query string, in characters.</summary>
+    public int MaxQueryLength { get; init; } = 4096;
+}
