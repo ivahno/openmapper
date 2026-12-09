@@ -17,7 +17,7 @@ SAMPLE = sys.argv[2] if len(sys.argv) > 2 else "http://127.0.0.1:5280"
 
 class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
-        if self.path in ("/", "/index.html"):
+        if self.path.split("?", 1)[0] in ("/", "/index.html"):
             with open(os.path.join(HERE, "grid.html"), "rb") as f:
                 return self._send(200, "text/html; charset=utf-8", f.read())
         if not self.path.startswith("/odata"):
