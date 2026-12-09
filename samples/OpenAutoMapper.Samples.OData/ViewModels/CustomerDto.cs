@@ -3,7 +3,7 @@ using OpenAutoMapper.OData;
 
 namespace OpenAutoMapper.Samples.OData;
 
-// What a developer writes (stand-in for the generated part: Generated/CustomerDto.OData.g.cs).
+// What a developer writes; the OData generator implements IODataEntity<CustomerDto> on it.
 [ODataEntity]
 public sealed partial record CustomerDto
 {

@@ -1,0 +1,46 @@
+// Scaffolded by oam sql scaffold. Edit freely; scaffolding again with --force overwrites this file.
+// Table metadata for build-time SQL checks. When the schema changes: oam sql scaffold --metadata-only --force
+using OpenAutoMapper.Sql;
+
+[assembly: SqlMetadata]
+[assembly: SqlDefaultSchema("dbo")]
+
+[assembly: SqlTable("dbo", "customers")]
+[assembly: SqlColumn("dbo", "customers", "id", "int", IsKey = true)]
+[assembly: SqlColumn("dbo", "customers", "name", "nvarchar(100)")]
+[assembly: SqlColumn("dbo", "customers", "country", "nvarchar(2)", IsNullable = true)]
+
+[assembly: SqlTable("dbo", "order_lines")]
+[assembly: SqlColumn("dbo", "order_lines", "id", "int", IsKey = true)]
+[assembly: SqlColumn("dbo", "order_lines", "tenant_id", "int")]
+[assembly: SqlColumn("dbo", "order_lines", "order_id", "int")]
+[assembly: SqlColumn("dbo", "order_lines", "product", "nvarchar(100)")]
+[assembly: SqlColumn("dbo", "order_lines", "quantity", "int")]
+[assembly: SqlColumn("dbo", "order_lines", "unit_price", "decimal(10,2)")]
+[assembly: SqlColumn("dbo", "order_lines", "product_id", "bigint")]
+[assembly: SqlColumn("dbo", "order_lines", "discount", "tinyint")]
+
+[assembly: SqlTable("dbo", "orders")]
+[assembly: SqlColumn("dbo", "orders", "id", "int", IsKey = true)]
+[assembly: SqlColumn("dbo", "orders", "tenant_id", "int")]
+[assembly: SqlColumn("dbo", "orders", "number", "varchar(20)")]
+[assembly: SqlColumn("dbo", "orders", "total", "decimal(12,2)")]
+[assembly: SqlColumn("dbo", "orders", "status", "int")]
+[assembly: SqlColumn("dbo", "orders", "created_at", "datetimeoffset(7)")]
+[assembly: SqlColumn("dbo", "orders", "note", "nvarchar(200)", IsNullable = true)]
+[assembly: SqlColumn("dbo", "orders", "customer_id", "int")]
+[assembly: SqlColumn("dbo", "orders", "tags", "smallint")]
+[assembly: SqlColumn("dbo", "orders", "due_date", "date")]
+[assembly: SqlColumn("dbo", "orders", "delivery_time", "time(7)", IsNullable = true)]
+[assembly: SqlColumn("dbo", "orders", "shipped_at", "datetime2(7)", IsNullable = true)]
+[assembly: SqlColumn("dbo", "orders", "is_gift", "bit", IsNullable = true)]
+[assembly: SqlColumn("dbo", "orders", "weight", "float", IsNullable = true)]
+[assembly: SqlColumn("dbo", "orders", "rating", "real", IsNullable = true)]
+[assembly: SqlColumn("dbo", "orders", "external_id", "uniqueidentifier")]
+[assembly: SqlColumn("dbo", "orders", "channel", "tinyint")]
+
+[assembly: SqlTable("dbo", "products")]
+[assembly: SqlColumn("dbo", "products", "id", "bigint", IsKey = true)]
+[assembly: SqlColumn("dbo", "products", "name", "nvarchar(100)")]
+[assembly: SqlColumn("dbo", "products", "category", "nvarchar(50)", IsNullable = true)]
+[assembly: SqlColumn("dbo", "products", "list_price", "decimal(10,2)")]

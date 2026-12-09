@@ -12,7 +12,10 @@
     Providers=all the ILC warnings stay warnings and eng/odata-sample-ci.sh fails on any IL warning that doesn't originate
     in SqlClient or System.Configuration.ConfigurationManager.
 
-    Generated/ holds hand-written stand-ins for what the OData and SQL generators emit (replaced at integration).
+    Generated code: the OData generator implements IODataEntity<T> on the [ODataEntity] view models (ViewModels/), and
+    the SQL generators write the [Sql] methods of Data/ that return SqlSource<T>: PostgreSQL's from Data/SqlDescriptions.cs
+    (oam sql prepare), SQL Server's from Data/SqlMetadata.SqlServer.cs (oam sql scaffold). README.md says how to
+    regenerate both.
   -->
   <PropertyGroup>
     <TargetFramework>net11.0</TargetFramework>
@@ -35,11 +38,27 @@
   <ItemGroup>
     <ProjectReference Include="../../src/OpenAutoMapper.OData.AspNetCore/OpenAutoMapper.OData.AspNetCore.csproj" />
     <ProjectReference Include="../../src/OpenAutoMapper.Sql.Postgres/OpenAutoMapper.Sql.Postgres.csproj" />
-    <ProjectReference Include="../../src/OpenAutoMapper.Sql.SqlServer/OpenAutoMapper.Sql.SqlServer.csproj" Condition="'$(Providers)' == 'all'" />
     <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" />
+    <!-- The generators the packages ship (OpenAutoMapper.OData, OpenAutoMapper.Sql.Postgres); neither has dependencies to
+         merge. A package reference brings them as analyzers by itself; a project reference has to say so. -->
+    <ProjectReference Include="../../src/OpenAutoMapper.OData.Generator/OpenAutoMapper.OData.Generator.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false" />
+    <ProjectReference Include="../../src/OpenAutoMapper.Sql.Postgres.Generator/OpenAutoMapper.Sql.Postgres.Generator.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false" />
   </ItemGroup>
 
+  <!-- SQL Server: the runtime and the merged SQL generator, as OpenAutoMapper.Sql.SqlServer ships it. -->
+  <ItemGroup Condition="'$(Providers)' == 'all'">
+    <ProjectReference Include="../../src/OpenAutoMapper.Sql.SqlServer/OpenAutoMapper.Sql.SqlServer.csproj" />
+    <ProjectReference Include="../../src/OpenAutoMapper.Sql.SqlServer.Generator/OpenAutoMapper.Sql.SqlServer.Generator.csproj"
+                      ReferenceOutputAssembly="false" />
+    <Analyzer Include="../../src/OpenAutoMapper.Sql.SqlServer.Generator/bin/$(Configuration)/netstandard2.0/merged/OpenAutoMapper.Sql.SqlServer.Generator.dll" />
+  </ItemGroup>
+
+  <!-- PostgreSQL only: every *.SqlServer.cs file (queries, endpoints, the scaffolded table metadata) stays out. -->
   <ItemGroup Condition="'$(Providers)' != 'all'">
-    <Compile Remove="**/*.SqlServer.cs;**/*.SqlServer.g.cs" />
+    <Compile Remove="**/*.SqlServer.cs" />
   </ItemGroup>
 </Project>
