@@ -449,6 +449,14 @@ internal sealed class FilterParser
         // Unprefixed names refer to $it (the entity set's row), also inside a lambda.
         if (_scope.Entity?.FindNavigation(name) is { } nav)
         {
+            // Inside a lambda, any/all over the row's own collection would read the whole collection again for every
+            // element of the outer one (quadratic); only paths from a lambda variable correlate on the element.
+            if (_lambdas.Count > 0)
+            {
+                throw ODataException.NotSupported(
+                    $"any/all over '{nav.Name}' inside a lambda that doesn't start from a lambda variable (write {_lambdas[^1].LambdaVariable}/…, not {nav.Name}/…)", _lx.Target);
+            }
+
             return NavigationPath(_scope, nav);
         }
 

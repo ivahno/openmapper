@@ -408,4 +408,28 @@ public class HardeningTests(ITestOutputHelper output)
         statement.Scope.Parameters[1].Should().BeOfType<NpgsqlParameter<DateTimeOffset>>();
         statement.Scope.Parameters[2].Should().BeOfType<NpgsqlParameter<DateOnly>>();
     }
+
+    // ---------------- F6: any/all inside a lambda over the root's collection ----------------
+
+    [Theory]
+    [InlineData("$filter=Lines/any(a: Lines/any(b: b/Id add a/Id eq -1))")]
+    [InlineData("$filter=Lines/all(a: Lines/any())")]
+    [InlineData("$filter=Lines/any(a: a/Qty gt 1 and not Lines/all(b: b/Qty gt a/Qty))")]
+    [InlineData("$filter=Lines/any(a: @x)&@x=Lines/any()")]
+    public void Any_all_inside_a_lambda_must_start_from_a_lambda_variable(string query)
+    {
+        // 210f450: Orders?$count=true&$filter=Lines/any(a: Lines/any(b: b/Id add a/Id eq -1)) (78 characters) re-read
+        // every line of the tenant for each line: 20 s of database time over 1 million lines.
+        var e = Assert.Throws<ODataException>(() => Composer.Query<TOrder>(query));
+        (e.Status, e.Code).Should().Be((400, "NotSupported"));
+        e.Message.Should().StartWith("any/all over 'Lines' inside a lambda that doesn't start from a lambda variable (write a/…, not Lines/…) is not supported by this service");
+    }
+
+    [Fact]
+    public void Lambdas_may_still_read_the_outer_row_and_nest_through_their_variable()
+    {
+        Composer.Sql(Sources.Postgres.All(Composer.Query<TOrder>("$filter=Lines/any(l: l/Qty gt 1 and Total lt 500) and Lines/any()")));
+        var customers = Composer.Query<TCustomer>("$filter=Orders/any(o: o/Lines/any(l: l/Qty gt 1) and o/Total gt 5)");
+        customers.Plan.Filter.Should().NotBeNull();
+    }
 }

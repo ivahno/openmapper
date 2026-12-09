@@ -864,4 +864,10 @@ CASES += [
          stage=S9, check=ids_where(lambda o, c: True)),
     Case("datetime-boundary", "/odata/Orders", {"$filter": "ShippedAt lt 9999-12-31T23:59:59.9999999Z", "$select": "Id"}, stage=S9,
          check=ids_where(lambda o, c: o["shipped_at"] is not None)),
+
+    # F6: any/all inside a lambda starts from a lambda variable (re-reading the root's collection there is quadratic).
+    Case("err-any-over-root-inside-lambda", "/odata/Orders", {"$count": "true", "$filter": "Lines/any(a: Lines/any(b: b/Id add a/Id eq -1))"}, status=400, stage=S9),
+    Case("any-nested-through-variable", "/odata/Customers", {"$filter": "Orders/any(o: o/Lines/any(l: l/Quantity ge 9) and o/Total gt 100)", "$select": "Id"}, stage=S9,
+         check=lambda b, c: expect([r["Id"] for r in b["value"]] == [cu["id"] for cu in customers_of(c) if any(
+             o["customer_id"] == cu["id"] and o["total"] > 100 and any(l["quantity"] >= 9 for l in c.lines_of(o["id"])) for o in c.orders())], f"{b}")),
 ]
