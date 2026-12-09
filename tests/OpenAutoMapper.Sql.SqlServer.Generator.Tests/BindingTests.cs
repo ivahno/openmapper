@@ -223,6 +223,19 @@ public sealed class BindingTests
     }
 
     [Fact]
+    public void A_member_left_unbound_is_still_reported_when_a_column_matches_it_only_ignoring_underscores()
+    {
+        // ItemId binds to ItemId by its exact name; Item_Id would otherwise stay at its default without a word.
+        var run = Run("""
+            [Sql("SELECT ItemId FROM dbo.Item;")]
+            public static partial Task<IReadOnlyList<TwinRow>> M(ISqlSession s, CancellationToken ct);
+            """);
+
+        run.Ids().Should().Equal("OMSQL011");
+        run.GeneratorDiagnostics.Single().GetMessage(System.Globalization.CultureInfo.InvariantCulture).Should().Contain("Item_Id");
+    }
+
+    [Fact]
     public void Two_columns_that_meet_one_member_are_a_duplicate()
     {
         var run = Run("""

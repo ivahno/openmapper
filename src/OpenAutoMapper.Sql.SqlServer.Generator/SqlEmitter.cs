@@ -313,6 +313,7 @@ internal static class SqlEmitter
         List<(MemberModel Member, int Ordinal, string? StoreType)> bindings = new();
         if (bind.Shape == ResultShape.Known)
         {
+            var ambiguous = new HashSet<string>(StringComparer.Ordinal);
             foreach (var column in bind.Columns)
             {
                 if (column.UnnamedExpression is not null)
@@ -336,6 +337,7 @@ internal static class SqlEmitter
                     var candidates = bindableMembers.Where(m => SqlColumnNames.Match(column.Name, m.Name)).ToList();
                     if (candidates.Count > 1)
                     {
+                        ambiguous.UnionWith(candidates.Select(m => m.Name));
                         report(SqlDiagnostics.InvalidMethod, new[] { method.QueryName, $"result column '{column.Name}' matches members {string.Join(" and ", candidates.Select(m => m.Name))} of '{element.TypeName}' ignoring underscores; alias it to one of them" });
                         continue;
                     }
@@ -367,7 +369,13 @@ internal static class SqlEmitter
             var complete = !bind.HasStar && bind.Columns.All(c => c.UnnamedExpression is null);
             foreach (var member in complete ? bindableMembers : Enumerable.Empty<MemberModel>())
             {
-                if (!bind.Columns.Any(c => SqlColumnNames.Match(c.Name, member.Name)))
+                // Bound, or named by a column (the rule before underscores counted, kept so nothing that built changes), or
+                // already reported as ambiguous. A column that only matches it ignoring underscores but filled another
+                // member doesn't count: the member would keep its default without a word.
+                var covered = bindings.Any(b => ReferenceEquals(b.Member, member))
+                    || bind.Columns.Any(c => string.Equals(c.Name, member.Name, StringComparison.OrdinalIgnoreCase))
+                    || ambiguous.Contains(member.Name);
+                if (!covered)
                 {
                     report(SqlDiagnostics.MemberWithoutColumn, new[] { method.QueryName, member.Name, element.TypeName });
                 }
