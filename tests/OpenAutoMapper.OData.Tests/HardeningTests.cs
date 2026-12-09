@@ -113,17 +113,18 @@ public class HardeningTests(ITestOutputHelper output)
     }
 
     [Fact]
-    public void With_the_nesting_limit_raised_the_SQL_still_grows_linearly()
+    public void Nested_functions_grow_the_SQL_linearly()
     {
         // 210f450: 10 levels wrote 265,365 characters for SQL Server, 12 levels 1,064,085 (x4 per 2 levels); 20 levels
-        // took 12 GiB of memory before SQL Server refused the statement.
-        var limits = new ODataLimits { MaxFunctionDepth = 64, MaxNodeCount = 1_000 };
-        int Size(Sources src, int levels) => Composer.Sql(src.All(Composer.Query<TOrder>(IndexOfBomb(levels), limits: limits))).Sql.Length;
-        int ms10 = Size(Sources.SqlServer, 10), ms20 = Size(Sources.SqlServer, 20), pg10 = Size(Sources.Postgres, 10), pg20 = Size(Sources.Postgres, 20);
-        output.WriteLine($"SQL Server: 10 levels {ms10} chars, 20 levels {ms20} chars; PostgreSQL: 10 levels {pg10}, 20 levels {pg20}");
-        ms20.Should().BeLessThan(2 * ms10 + 500, "each level adds the same text");
-        ms20.Should().BeLessThan(10_000);
-        pg20.Should().BeLessThan(2 * pg10 + 500);
+        // took 12 GiB of memory before SQL Server refused the statement. The nesting limit is now fixed (8 calls; a level
+        // here is 2), and each level adds the same text.
+        int Size(Sources src, int levels) => Composer.Sql(src.All(Composer.Query<TOrder>(IndexOfBomb(levels)))).Sql.Length;
+        foreach (var src in new[] { Sources.SqlServer, Sources.Postgres })
+        {
+            int one = Size(src, 1), two = Size(src, 2), three = Size(src, 3);
+            output.WriteLine($"{src.Dialect.GetType().Name}: 1 level {one} chars, 2 levels {two}, 3 levels {three}");
+            (three - two).Should().Be(two - one, "each level adds the same text");
+        }
     }
 
     [Fact]
@@ -157,7 +158,7 @@ public class HardeningTests(ITestOutputHelper output)
     {
         var e = Assert.Throws<ODataException>(() => Composer.Query<TOrder>(IndexOfBomb(levels)));
         (e.Status, e.Code).Should().Be((400, "LimitExceeded"));
-        e.Message.Should().StartWith("Function calls are nested more than 8 levels deep (MaxFunctionDepth)");
+        e.Message.Should().StartWith("Function calls are nested more than 8 levels deep");
     }
 
     [Fact]
@@ -236,20 +237,33 @@ public class HardeningTests(ITestOutputHelper output)
     }
 
     [Fact]
-    public void Apply_transformations_are_limited()
+    public void Apply_steps_are_bounded_by_the_node_budget()
     {
-        var steps = string.Join("/", Enumerable.Repeat("filter(Id gt 1)", 11));
-        var e = Assert.Throws<ODataException>(() => Composer.Query<TOrder>("$apply=" + steps));
+        // MaxApplyTransformations is gone: every filter(…) step costs at least one node, the cheapest (a Boolean member)
+        // exactly one, so 101 of them pass MaxNodeCount.
+        var e = Assert.Throws<ODataException>(() => Composer.Query<TOrder>("$apply=" + string.Join("/", Enumerable.Repeat("filter(Active)", 101))));
         (e.Status, e.Code, e.Target).Should().Be((400, "LimitExceeded", "$apply"));
-        e.Message.Should().StartWith("$apply allows at most 10 transformations (MaxApplyTransformations)");
-        Composer.Query<TOrder>("$apply=" + string.Join("/", Enumerable.Repeat("filter(Id gt 1)", 9)) + "/groupby((Status))");
+        e.Message.Should().StartWith("The request's expressions have more than 100 nodes in all");
+        Composer.Query<TOrder>("$apply=" + string.Join("/", Enumerable.Repeat("filter(Active)", 99)) + "/groupby((Status))");
+    }
+
+    [Fact]
+    public void An_in_list_is_bounded_by_the_node_budget()
+    {
+        // MaxInItems is gone: each item is a node, so the default MaxNodeCount (100) refuses an 'in' list long before 100
+        // items could matter; the operand and the operator count too.
+        var e = Assert.Throws<ODataException>(() => Composer.Query<TOrder>("$filter=" + InList(100)));
+        (e.Status, e.Code, e.Target).Should().Be((400, "LimitExceeded", "$filter"));
+        e.Message.Should().StartWith("The request's expressions have more than 100 nodes in all");
+        Composer.Query<TOrder>("$filter=" + InList(98));
+        Assert.Throws<ODataException>(() => Composer.Query<TOrder>("$filter=" + InList(99))).Code.Should().Be("LimitExceeded");
     }
 
     [Fact]
     public void A_round_trip_carries_at_most_2000_parameters()
     {
         // SQL Server refuses more than 2,100 parameters per command; the cap is the same on both providers.
-        var generous = new ODataLimits { MaxNodeCount = 100_000, MaxInItems = 10_000, MaxQueryLength = 1_000_000 };
+        var generous = new ODataLimits { MaxNodeCount = 100_000, MaxQueryLength = 1_000_000 };
         foreach (var src in new[] { Sources.SqlServer, Sources.Postgres })
         {
             var e = Assert.Throws<ODataException>(() => Composer.Sql(src.All(Composer.Query<TOrder>("$select=Id&$filter=" + InList(2_000), limits: generous))));

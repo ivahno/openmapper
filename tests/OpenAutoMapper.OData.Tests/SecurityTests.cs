@@ -131,7 +131,7 @@ public class SecurityTests
     [Fact]
     public void Limits_can_be_changed_per_entity_set()
     {
-        var limits = new ODataLimits { MaxTop = 10, MaxInItems = 2, MaxAnyAllDepth = 1, MaxExpansionDepth = 1 };
+        var limits = new ODataLimits { MaxTop = 10, MaxNodeCount = 4, MaxAnyAllDepth = 1, MaxExpansionDepth = 1 };
         Assert.Throws<ODataException>(() => Composer.Query<TOrder>("$top=11", limits: limits)).Code.Should().Be("LimitExceeded");
         Assert.Throws<ODataException>(() => Composer.Query<TOrder>("$filter=Id in (1,2,3)", limits: limits)).Code.Should().Be("LimitExceeded");
         Assert.Throws<ODataException>(() => Composer.Query<TOrder>("$expand=Lines($expand=Product)", limits: limits)).Code.Should().Be("LimitExceeded");

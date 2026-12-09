@@ -19,7 +19,8 @@ public sealed class ODataLimits
 
     /// <summary>
     /// Operators, operands and calls per request: $filter, every $apply step, every $expand option at every level and
-    /// every expansion of a parameter alias count together.
+    /// every expansion of a parameter alias count together. It also bounds what has no limit of its own: an <c>in</c> list
+    /// (each item is a node) and the <c>filter(…)</c> steps of <c>$apply</c> (each has at least one).
     /// </summary>
     public int MaxNodeCount { get; init; } = 100;
 
@@ -32,23 +33,11 @@ public sealed class ODataLimits
     /// <summary>any/all operators per request, over all its expressions (each is a correlated subquery).</summary>
     public int MaxAnyAllCount { get; init; } = 10;
 
-    /// <summary>Transformations in <c>$apply</c> (<c>filter(…)/filter(…)/groupby(…)</c> is 3).</summary>
-    public int MaxApplyTransformations { get; init; } = 10;
-
-    /// <summary>Items in one <c>in</c> list.</summary>
-    public int MaxInItems { get; init; } = 100;
-
     /// <summary>Keys in one <c>$orderby</c>.</summary>
     public int MaxOrderByKeys { get; init; } = 5;
 
     /// <summary>The longest query string, in characters.</summary>
     public int MaxQueryLength { get; init; } = 4096;
-
-    /// <summary>
-    /// How deep function calls may nest in an expression (<c>tolower(trim(Name))</c> is 2). SQL Server writes
-    /// <c>indexof</c> as a subquery and allows 32 nested subqueries in a statement, so keep it low.
-    /// </summary>
-    public int MaxFunctionDepth { get; init; } = 8;
 
     /// <summary>
     /// The most SQL one request may compose, in characters, over all the statements of its round trip; composition

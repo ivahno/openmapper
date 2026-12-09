@@ -920,4 +920,8 @@ CASES += [
          stage=S10, check=line_totals),
     Case("computed-member-aggregate", "/odata/OrderLines", {"$apply": "aggregate(LineTotal with sum as S)"}, stage=S10,
          check=lambda b, c: expect(dec(b["value"][0]["S"]) == sum(l["quantity"] * l["unit_price"] for l in c.lines()), f"{b}")),
+    # $apply has no step limit of its own: each filter(...) step costs at least a node of MaxNodeCount (100).
+    Case("apply-cheap-steps-within-node-budget", "/odata/Orders", {"$apply": "/".join(["filter(IsGift)"] * 99), "$count": "true", "$top": "0"},
+         stage=S10, check=lambda b, c: expect(b["@odata.count"] == sum(1 for o in c.orders() if o["is_gift"]), f"{b['@odata.count']}")),
+    Case("err-apply-cheap-steps-over-node-budget", "/odata/Orders", {"$apply": "/".join(["filter(IsGift)"] * 101)}, status=400, stage=S10),
 ]

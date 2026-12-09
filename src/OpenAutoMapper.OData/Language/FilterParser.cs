@@ -26,6 +26,12 @@ internal sealed class FilterParser
 {
     private const int MaxDepth = 64;
 
+    /// <summary>
+    /// How deep function calls may nest (<c>tolower(trim(Name))</c> is 2). Fixed: SQL Server writes <c>indexof</c> as a
+    /// subquery and allows 32 nested subqueries in a statement, so a higher limit would only bring back 500s.
+    /// </summary>
+    private const int MaxFunctionDepth = 8;
+
     private static readonly string[] _knownUnsupportedFunctions =
     [
         "matchesPattern", "fractionalseconds", "totalseconds", "totaloffsetminutes", "mindatetime", "maxdatetime",
@@ -547,9 +553,9 @@ internal sealed class FilterParser
         }
 
         // Nesting is bounded on its own: the SQL of a call nests its arguments (a subquery for indexof on SQL Server).
-        if (++_callDepth > _limits.MaxFunctionDepth)
+        if (++_callDepth > MaxFunctionDepth)
         {
-            throw _lx.Error("LimitExceeded", $"Function calls are nested more than {_limits.MaxFunctionDepth.ToString(CultureInfo.InvariantCulture)} levels deep (MaxFunctionDepth)");
+            throw _lx.Error("LimitExceeded", $"Function calls are nested more than {MaxFunctionDepth.ToString(CultureInfo.InvariantCulture)} levels deep");
         }
 
         _lx.Next();   // '('
@@ -726,11 +732,7 @@ internal sealed class FilterParser
                     throw ODataException.NotSupported("'in' with values other than literals", _lx.Target);
                 }
 
-                items.Add(Coerce(lit, left.Type));
-                if (items.Count > _limits.MaxInItems)
-                {
-                    throw _lx.Error("LimitExceeded", $"'in' accepts at most {_limits.MaxInItems.ToString(CultureInfo.InvariantCulture)} items");
-                }
+                items.Add(Coerce(lit, left.Type));   // each item is a node of the request's budget (MaxNodeCount)
 
                 if (_lx.Kind != Tok.Comma)
                 {

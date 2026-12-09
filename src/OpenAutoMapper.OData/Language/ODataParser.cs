@@ -545,13 +545,11 @@ internal static class ODataParser
 
     private static (ApplySpec?, Expr?) ParseApply(string text, Scope root, ExpressionBudget budget, IReadOnlyDictionary<string, string> aliases)
     {
-        var limits = budget.Limits;
         var lx = new Lexer(text, "$apply");
         Expr? preFilter = null;
         ODataMember[]? groups = null;
         var aggs = new List<(AggregateKind Kind, ODataMember? Source, string Alias)>();
         var grouped = false;
-        var steps = 0;
         while (true)
         {
             if (grouped)
@@ -559,11 +557,7 @@ internal static class ODataParser
                 throw ODataException.NotSupported($"Transformation '{lx.Span}' after groupby/aggregate", "$apply");
             }
 
-            if (++steps > limits.MaxApplyTransformations)
-            {
-                throw lx.Error("LimitExceeded", $"$apply allows at most {limits.MaxApplyTransformations.ToString(CultureInfo.InvariantCulture)} transformations (MaxApplyTransformations)");
-            }
-
+            // Each filter(…) step has at least one node, so the request's node budget (MaxNodeCount) bounds the steps.
             if (lx.IsWord("filter"))
             {
                 lx.Next();
