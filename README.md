@@ -91,6 +91,13 @@ public static partial class OrderData
     public static partial SqlSource<OrderLineDto> Lines(PostgresSession session, int tenantId);
 }
 
+// Program.cs: one PostgresSession per request (the service takes it from the request's services), then the service.
+var builder = WebApplication.CreateSlimBuilder(args);
+builder.Services.AddSingleton(new NpgsqlSlimDataSourceBuilder(builder.Configuration.GetConnectionString("shop")!).Build());
+builder.Services.AddScoped(sp => sp.GetRequiredService<NpgsqlDataSource>().CreateConnection());
+builder.Services.AddScoped(sp => new PostgresSession(sp.GetRequiredService<NpgsqlConnection>(), commandTimeout: 30));
+var app = builder.Build();
+
 var odata = app.MapODataService<PostgresSession>("/odata");
 odata.MapEntitySet("Orders", (session, user) => OrderData.Orders(session, user.TenantId()));       // TenantId(): your helper
 odata.MapEntitySet("OrderLines", (session, user) => OrderData.Lines(session, user.TenantId()));

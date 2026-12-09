@@ -619,9 +619,8 @@ The OData generator reports errors on `[ODataEntity]` types:
 | OMODATA009 | A navigation has no usable foreign key: no OData member of the conventional name or the `[ForeignKey]` name, a foreign key and key that aren't both integers, both strings or both Guids, or a target with a composite key. | Name the member with `[ForeignKey]` on the navigation, fix its type, or mark the navigation `[ODataIgnore]`. |
 | OMODATA010 | Two types (entity or enum types) take the same OData name: the same name in the same C# namespace, such as nested types of one name. | Rename one, or move it to another namespace. |
 
-OMODATA007 (no constructor a reader could call) was retired before 1.3.0: view models are never constructed. A type
-with errors in its members still gets an implementation of `IODataEntity<T>` whose members throw, so its OMODATA error
-is the build's only one.
+A type with errors in its members still gets an implementation of `IODataEntity<T>` whose members throw, so its OMODATA
+error is the build's only one.
 
 The SQL generators check the base queries. The codes that matter most here are OMSQL023 (not a single `SELECT`),
 OMSQL024 (top-level `ORDER BY`, paging or `INTO`), OMSQL008, OMSQL009 and OMSQL019 (column names), OMSQL010 to
@@ -647,8 +646,7 @@ described yet). See [Diagnostics](diagnostics.md#sql-diagnostics-omsql).
   `hassubset`, `hassubsequence`, `case` and `geo.*`.
 - In `$apply`: transformations other than `filter`, `groupby` and `aggregate`, anything after `groupby` or `aggregate`,
   and paths.
-- Queries without HTTP (parsing a query string and materializing view models outside an OData service): removed
-  before 1.3.0, deferred (ADR 0004 D5).
+- Queries without HTTP (deferred; ADR 0004 D5).
 - Two entity sets of one view model type in one service.
 - MVC controllers, and an IQueryable or EF Core path (deferred; ADR 0004 D4).
 - A camelCase naming switch: rename members with `[JsonPropertyName]`.
