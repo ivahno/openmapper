@@ -118,10 +118,49 @@ internal readonly record struct RowKey(long Number, string? Text, Guid Uuid)
     }
 }
 
+/// <summary>
+/// What one response may buffer (<see cref="ODataLimits.MaxResponseRows"/>, <see cref="ODataLimits.MaxResponseBytes"/>):
+/// rows read for the page and every expansion, and the JSON written for them, checked as each row is read.
+/// </summary>
+internal sealed class ResponseBudget(ODataLimits limits)
+{
+    private long _rows;
+    private long _childBytes;
+
+    /// <summary>One more row read; <paramref name="node"/> is the expansion it belongs to, or null for the page.</summary>
+    public void Row(ExpandNode? node)
+    {
+        if (++_rows > limits.MaxResponseRows)
+        {
+            throw ODataException.BadRequest("LimitExceeded",
+                $"The response would hold more than {limits.MaxResponseRows.ToString(System.Globalization.CultureInfo.InvariantCulture)} rows, counting expanded ones (MaxResponseRows); "
+                + (node is null ? "ask for fewer with $top." : $"narrow the expansion with $top, e.g. $expand={node.Spec.Navigation.Name}($top=10)."),
+                node is null ? "$top" : "$expand");
+        }
+    }
+
+    /// <summary>JSON buffered for expanded rows.</summary>
+    public void ChildBytes(long added)
+    {
+        _childBytes += added;
+        Bytes(0);
+    }
+
+    /// <summary>Checks the expanded rows' JSON plus <paramref name="page"/> bytes of the response body.</summary>
+    public void Bytes(long page)
+    {
+        if (_childBytes + page > limits.MaxResponseBytes)
+        {
+            throw ODataException.BadRequest("LimitExceeded",
+                $"The response would be larger than {limits.MaxResponseBytes.ToString(System.Globalization.CultureInfo.InvariantCulture)} bytes (MaxResponseBytes); ask for less with $top, $select or the options of $expand.");
+        }
+    }
+}
+
 /// <summary>The children of one page for one navigation, written per parent key as pre-serialized JSON.</summary>
 internal abstract class ChildBuffer
 {
-    public abstract Task ReadAsync(DbDataReader reader, CancellationToken cancellationToken);
+    public abstract Task ReadAsync(DbDataReader reader, ResponseBudget budget, CancellationToken cancellationToken);
 
     /// <summary>Writes <c>"Nav@odata.count"</c> (if asked) and <c>"Nav":[…]</c> or <c>"Nav":{…}|null</c> for the parent row.</summary>
     public abstract void WriteFor(Utf8JsonWriter writer, DbDataReader parent, int parentKeyOrdinal);
@@ -132,7 +171,7 @@ internal sealed class CollectionBuffer<TChild>(ExpandNode node, ChildLayout layo
 {
     private readonly Dictionary<RowKey, Entry> _byKey = [];
 
-    public override async Task ReadAsync(DbDataReader reader, CancellationToken cancellationToken)
+    public override async Task ReadAsync(DbDataReader reader, ResponseBudget budget, CancellationToken cancellationToken)
     {
         var spec = node.Spec;
         var childKind = node.Expansion.ChildKey.Kind;
@@ -140,6 +179,7 @@ internal sealed class CollectionBuffer<TChild>(ExpandNode node, ChildLayout layo
         var upTo = (long)spec.Skip + spec.Top;
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
+            budget.Row(node);
             if (!RowKey.TryRead(reader, layout.KeyOrdinal, childKind, out var key))
             {
                 continue;
@@ -162,6 +202,7 @@ internal sealed class CollectionBuffer<TChild>(ExpandNode node, ChildLayout layo
                 continue;   // a row that only carries the count
             }
 
+            var before = e.Json.WrittenCount;
             e.Json.Write(e.Rows++ == 0 ? "["u8 : ","u8);
             if (w is null)
             {
@@ -181,6 +222,7 @@ internal sealed class CollectionBuffer<TChild>(ExpandNode node, ChildLayout layo
 
             w.WriteEndObject();
             w.Flush();
+            budget.ChildBytes(e.Json.WrittenCount - before);
         }
 
         if (w is not null)
@@ -229,7 +271,7 @@ internal sealed class SingleBuffer<TChild>(ExpandNode node, ChildLayout layout, 
 {
     private readonly Dictionary<RowKey, byte[]> _byKey = [];
 
-    public override async Task ReadAsync(DbDataReader reader, CancellationToken cancellationToken)
+    public override async Task ReadAsync(DbDataReader reader, ResponseBudget budget, CancellationToken cancellationToken)
     {
         var childKind = node.Expansion.ChildKey.Kind;
         var buffer = new ArrayBufferWriter<byte>(256);
@@ -238,6 +280,7 @@ internal sealed class SingleBuffer<TChild>(ExpandNode node, ChildLayout layout, 
         {
             while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
             {
+                budget.Row(node);
                 if (!RowKey.TryRead(reader, layout.KeyOrdinal, childKind, out var key) || _byKey.ContainsKey(key))
                 {
                     continue;
@@ -254,6 +297,7 @@ internal sealed class SingleBuffer<TChild>(ExpandNode node, ChildLayout layout, 
 
                 w.WriteEndObject();
                 w.Flush();
+                budget.ChildBytes(buffer.WrittenCount);
                 _byKey[key] = buffer.WrittenSpan.ToArray();
             }
         }

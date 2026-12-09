@@ -338,4 +338,7 @@ internal sealed class ODataQueryPlan
 
     /// <summary>Key value of a lookup by key (<see cref="ODataRequestKind.Entity"/>).</summary>
     public SqlValue? Key { get; init; }
+
+    /// <summary>The limits the request was parsed under; composition and execution apply the rest of them.</summary>
+    public required ODataLimits Limits { get; init; }
 }

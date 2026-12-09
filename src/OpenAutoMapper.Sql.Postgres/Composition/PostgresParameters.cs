@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using Npgsql;
 using NpgsqlTypes;
 using OpenAutoMapper.Sql.Composition;
@@ -52,6 +53,48 @@ public static class PostgresParameters
         return p;
     }
 
+    /// <summary>
+    /// Npgsql sends <see cref="DateTime"/>, <see cref="DateTimeOffset"/> and <see cref="DateOnly"/> MinValue and MaxValue
+    /// as -infinity and infinity (unless an application turns that off for the whole process), which compare wrongly
+    /// and make EXTRACT fail (0A000). Such a value goes as text, with the SQL type to cast it to; null for any other value.
+    /// Fractions are cut to microseconds, as Npgsql cuts every other value.
+    /// </summary>
+    internal static (string Text, string SqlType)? TextForInfinity(string? storeType, SqlValue value)
+    {
+        const string Timestamp = "yyyy-MM-dd HH:mm:ss.ffffff";
+        switch (value.Kind)
+        {
+            case ValueKind.DateTimeOffset:
+            {
+                var utc = value.Time.UtcDateTime;
+                return utc == DateTime.MinValue || utc == DateTime.MaxValue
+                    ? (utc.ToString(Timestamp, CultureInfo.InvariantCulture) + "+00", "timestamp with time zone")
+                    : null;
+            }
+
+            case ValueKind.DateTime:
+            {
+                var dt = value.DateTime;
+                if (dt != DateTime.MinValue && dt != DateTime.MaxValue)
+                {
+                    return null;
+                }
+
+                var text = dt.ToString(Timestamp, CultureInfo.InvariantCulture);
+                return TypeOf(storeType) == NpgsqlDbType.TimestampTz ? (text + "+00", "timestamp with time zone") : (text, "timestamp without time zone");
+            }
+
+            case ValueKind.DateOnly:
+            {
+                var d = value.DateOnly;
+                return d == DateOnly.MinValue || d == DateOnly.MaxValue ? (d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), "date") : null;
+            }
+
+            default:
+                return null;
+        }
+    }
+
     private static bool Fits(SqlValue value, NpgsqlDbType type) => value.Kind switch
     {
         ValueKind.Boolean => type == NpgsqlDbType.Boolean,
@@ -62,8 +105,8 @@ public static class PostgresParameters
             NpgsqlDbType.Bigint or NpgsqlDbType.Numeric => true,
             _ => false,
         },
-        ValueKind.Single => type is NpgsqlDbType.Real or NpgsqlDbType.Double,
-        ValueKind.Double => type == NpgsqlDbType.Double,
+        ValueKind.Single => type is NpgsqlDbType.Real or NpgsqlDbType.Double && float.IsFinite((float)value.Dbl),
+        ValueKind.Double => type == NpgsqlDbType.Double && double.IsFinite(value.Dbl),
         ValueKind.Decimal => type == NpgsqlDbType.Numeric,
         ValueKind.String => type is NpgsqlDbType.Text or NpgsqlDbType.Varchar or NpgsqlDbType.Char,
         ValueKind.Guid => type == NpgsqlDbType.Uuid,

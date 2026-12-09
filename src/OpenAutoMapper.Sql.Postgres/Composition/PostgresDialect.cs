@@ -14,8 +14,9 @@ namespace OpenAutoMapper.Sql.Postgres;
 /// <summary>
 /// The composition dialect of this provider (ADR 0004 D3): what OData's composer needs to write and run SQL here.
 /// Generated <c>[Sql]</c> methods that return <c>SqlSource&lt;T&gt;</c> pass <see cref="Instance"/>.
-/// "Quoted" identifiers, LIMIT/OFFSET, positional $n parameters per statement (typed <c>NpgsqlParameter&lt;T&gt;</c>,
-/// unnamed), NULLS FIRST/LAST to match OData's null ordering, and an <see cref="NpgsqlBatch"/> for one round trip.
+/// "Quoted" identifiers, LIMIT/OFFSET, LIKE … ESCAPE '!', positional $n parameters per statement (typed
+/// <c>NpgsqlParameter&lt;T&gt;</c>, unnamed), NULLS FIRST/LAST to match OData's null ordering, and an
+/// <see cref="NpgsqlBatch"/> for one round trip.
 /// </summary>
 public sealed class PostgresDialect : ISqlDialect
 {
@@ -29,7 +30,8 @@ public sealed class PostgresDialect : ISqlDialect
 
     public bool PagingNeedsOrderBy => false;
 
-    public string LikeEscapeClause => @" ESCAPE '\'";
+    // '!' rather than '\': with standard_conforming_strings=off, '\' inside a literal escapes the quote that ends it.
+    public string LikeEscapeClause => " ESCAPE '!'";
 
     public void AppendIdentifier(StringBuilder sb, string identifier)
     {
@@ -56,7 +58,7 @@ public sealed class PostgresDialect : ISqlDialect
     public string EscapeLike(string literal)
     {
         ArgumentNullException.ThrowIfNull(literal);
-        return literal.Replace(@"\", @"\\", StringComparison.Ordinal).Replace("%", @"\%", StringComparison.Ordinal).Replace("_", @"\_", StringComparison.Ordinal);
+        return literal.Replace("!", "!!", StringComparison.Ordinal).Replace("%", "!%", StringComparison.Ordinal).Replace("_", "!_", StringComparison.Ordinal);
     }
 
     public void AppendFunction(SqlWriter writer, ScalarFunction scalarFunction, ValueKind argumentKind, ReadOnlySpan<Action<SqlWriter>> arguments)
@@ -109,15 +111,18 @@ public sealed class PostgresDialect : ISqlDialect
                 w.Append(") - 1)");
                 break;
             case ScalarFunction.Substring:
+                // substr takes integer positions: a bigint argument (a bigint column, or arithmetic that stays Edm.Int64)
+                // would find no function (42883). A value beyond integer is then a data error (22003), as on SQL Server.
                 w.Append("substr(");
                 args[0](w);
-                w.Append(", (");
+                w.Append(", CAST(");
                 args[1](w);
-                w.Append(") + 1");
+                w.Append(" AS integer) + 1");
                 if (args.Length > 2)
                 {
-                    w.Append(", ");
+                    w.Append(", CAST(");
                     args[2](w);
+                    w.Append(" AS integer)");
                 }
 
                 w.Append(')');
@@ -293,9 +298,17 @@ public sealed class PostgresDialect : ISqlDialect
     public bool IsDataError(DbException exception) =>
         exception is PostgresException { SqlState: { } state } && state.StartsWith("22", StringComparison.Ordinal);
 
+    /// <summary>
+    /// Npgsql's command timeout (an <see cref="NpgsqlException"/> over a <see cref="TimeoutException"/>, for commands and
+    /// batches), the server's statement_timeout (57014) or lock_timeout (55P03). A cancelled token throws
+    /// OperationCanceledException instead.
+    /// </summary>
+    public bool IsTimeout(DbException exception) =>
+        exception is NpgsqlException { InnerException: TimeoutException } or PostgresException { SqlState: "57014" or "55P03" };
+
     private sealed class Scope : ParameterScope
     {
-        private readonly Dictionary<SqlParam, int> _ordinals = new(ReferenceEqualityComparer.Instance);
+        private readonly Dictionary<SqlParam, string> _placeholders = new(ReferenceEqualityComparer.Instance);
         private readonly List<DbParameter> _parameters = [];
         private readonly List<SqlParam> _order = [];
 
@@ -303,17 +316,36 @@ public sealed class PostgresDialect : ISqlDialect
 
         public override string Placeholder(SqlParam parameter)
         {
-            if (!_ordinals.TryGetValue(parameter, out var n))
+            if (_placeholders.TryGetValue(parameter, out var placeholder))
             {
-                _parameters.Add(parameter.IsBaseParameter
-                    ? parameter.CreateBaseParameter()
-                    : PostgresParameters.FromStoreType(parameter.StoreType, parameter.Value));
-                _order.Add(parameter);
-                n = _parameters.Count;
-                _ordinals[parameter] = n;
+                return placeholder;
             }
 
-            return "$" + n.ToString(CultureInfo.InvariantCulture);
+            string? cast = null;
+            if (parameter.IsBaseParameter)
+            {
+                _parameters.Add(parameter.CreateBaseParameter());
+            }
+            else if (PostgresParameters.TextForInfinity(parameter.StoreType, parameter.Value) is var (text, sqlType))
+            {
+                // A date Npgsql would send as ±infinity: text, cast here to the type it stands for.
+                _parameters.Add(new NpgsqlParameter<string> { TypedValue = text });
+                cast = sqlType;
+            }
+            else
+            {
+                _parameters.Add(PostgresParameters.FromStoreType(parameter.StoreType, parameter.Value));
+            }
+
+            _order.Add(parameter);
+            placeholder = "$" + _parameters.Count.ToString(CultureInfo.InvariantCulture);
+            if (cast is not null)
+            {
+                placeholder = "CAST(" + placeholder + " AS " + cast + ")";
+            }
+
+            _placeholders[parameter] = placeholder;
+            return placeholder;
         }
 
         public override IEnumerable<(string Placeholder, SqlParam Parameter)> Describe() =>

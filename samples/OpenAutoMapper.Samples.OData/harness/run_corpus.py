@@ -87,7 +87,7 @@ def main():
         try:
             status, body, raw = get(conn, url, headers_for(case, a.stage, a.token))
             expect(status == case.status, f"HTTP {status} != {case.status}: {raw[:300]}")
-            if status >= 400:
+            if status >= 400 and case.odata_error:
                 expect(isinstance(body, dict) and "code" in body.get("error", {}), f"not an OData error body: {raw[:200]}")
             elif isinstance(case.check, tuple):
                 _, size, pred = case.check
@@ -95,7 +95,7 @@ def main():
             elif case.check:
                 case.check(body, ctx)
             passed += 1
-            note = f"  [{body['error']['code']}]" if status >= 400 else ""
+            note = (f"  [{body['error']['code']}]" if case.odata_error else "  [not an OData error]") if status >= 400 else ""
             print(f"PASS {case.name}{note}")
         except Fail as e:
             failed += 1

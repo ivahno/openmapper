@@ -25,6 +25,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `OpenAutoMapper.Sql.Composition`: the composition contract the generated `SqlSource<T>` code and the OData composer share (`ISqlDialect`, `SqlSourceDescription`, `SqlValue`, ...). `PostgresDialect` and `SqlServerDialect` implement it: quoting, paging, `LIKE` escaping, function and aggregate templates, typed parameters, and one round trip per request. PostgreSQL gains a runtime parameter factory, `PostgresParameters.FromStoreType`.
 - Sample `OpenAutoMapper.Samples.OData`: a minimal API over PostgreSQL and SQL Server with nested `$expand`, optional JWT and a `ToListAsync` endpoint, published with Native AOT and run in CI against both databases (`eng/odata-sample-ci.sh`: a query corpus on each provider, parity between them, hand-written SQL, fuzzing, JWT). `eng/odata-aot-probe.sh` publishes and runs the generator's code under Native AOT on every OS. The release dry run packs and checks both OData packages, and the package smoke test builds and runs a consumer of `OpenAutoMapper.OData.AspNetCore`, the mapper and the SQL Server provider (each generator an analyzer once).
 
+### Security
+
+- OData (ADR 0004 D8), from a security review of the 1.3.0 OData support: the cost of a request is bounded and client
+  input yields a 400 that names the reason, never a 500. SQL Server's `indexof` no longer writes its arguments twice
+  (nested calls doubled the SQL per level), and new limits cap function nesting (`MaxFunctionDepth`), composed SQL
+  (`MaxSqlLength`), `$apply` steps, any/all operators and parameters per round trip, and the rows and bytes of a
+  response (`MaxResponseRows`, `MaxResponseBytes`). `MaxNodeCount` covers the whole request. `@odata.context` and
+  `@odata.nextLink` no longer come from the `Host` header: they are path-absolute unless
+  `ODataServiceBuilder.ServiceRoot` is set. Timeouts are a 503. Option names compare ignoring ASCII case only. Both
+  dialects escape LIKE with `!`. PostgreSQL sends the CLR's date boundaries as dates, not ±infinity.
+
 ### Changed
 
 - SQL Server: the generator binds a result column to a member ignoring underscores as well as case (`created_at` fills `CreatedAt`), as the PostgreSQL generator, the runtime and `oam sql verify` already did, so the same snake_case SQL builds against both providers. A column of a member's exact name (ignoring case) wins; a column that matches two members only ignoring underscores is OMSQL002, two columns that meet one member are OMSQL019, and a member no column filled is still OMSQL011. Queries that built before generate the same code.

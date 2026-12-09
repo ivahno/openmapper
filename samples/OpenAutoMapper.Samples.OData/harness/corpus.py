@@ -22,9 +22,10 @@ LINE_MEMBERS = ["Id", "OrderId", "Product", "Quantity", "UnitPrice", "ProductId"
 
 class Case:
     def __init__(self, name, path, params=None, status=200, check=None, stage=1, headers=None, raw_query=None,
-                 collation=False, parity=True):
+                 collation=False, parity=True, odata_error=True):
         self.name, self.path, self.params, self.status, self.check = name, path, params or {}, status, check
         self.stage, self.headers, self.raw_query, self.collation, self.parity = stage, headers or {}, raw_query, collation, parity
+        self.odata_error = odata_error   # False: a 4xx from ASP.NET Core itself (host filtering), not an OData error body
 
 
 class Ctx:
@@ -776,4 +777,131 @@ CASES += [
     Case("rows-tolist", "/rows/Orders", {"$filter": "Total gt 1000", "$orderby": "Total desc", "$top": "3", "$select": "Id,Total"}, stage=S8, check=rows_top),
     Case("rows-expand-not-supported", "/rows/Orders", {"$expand": "Lines"}, status=400, stage=S8),
     Case("rows-count-not-supported", "/rows/Orders", {"$count": "true"}, status=400, stage=S8),
+]
+
+
+# ---------------- stage 9: the security review's findings: bounded cost, a 400 (or 503) instead of a 500 ----------------
+
+def nested_indexof(levels, needle="0"):
+    """indexof(E(k),needle) with E(0) = Number, E(k+1) = substring(Number,indexof(E(k),'0')): 2k+1 nested calls."""
+    e = "Number"
+    for _ in range(levels):
+        e = f"substring(Number,indexof({e},'0'))"
+    return f"indexof({e},'{needle}')"
+
+
+def nested_indexof_on(levels, field, inner, needle):
+    """nested_indexof over any string member (a lambda path such as l/Product): 2k+1 nested calls, k+1 of them indexof."""
+    e = field
+    for _ in range(levels):
+        e = f"substring({field},indexof({e},'{inner}'))"
+    return f"indexof({e},'{needle}')"
+
+
+def nested_indexof_value(levels, number, needle="0"):
+    e = number
+    for _ in range(levels):
+        e = number[e.find("0"):]   # every Number (SO-0001…) holds a '0'
+    return e.find(needle)
+
+
+def customers_all_orders_lines(body, ctx):
+    expect([r["Id"] for r in body["value"]] == [c["id"] for c in customers_of(ctx)], "customers")
+    for r in body["value"]:
+        mine = sorted(o["id"] for o in ctx.orders() if o["customer_id"] == r["Id"])
+        expect([x["Id"] for x in r["Orders"]] == mine, f"customer {r['Id']}: orders {[x['Id'] for x in r['Orders']]} != {mine}")
+        for x in r["Orders"]:
+            lines = sorted(l["id"] for l in ctx.lines_of(x["Id"]))
+            expect([l["Id"] for l in x["Lines"]] == lines, f"order {x['Id']}: lines {[l['Id'] for l in x['Lines']]} != {lines}")
+
+
+S9 = 9
+CASES += [
+    # F1: each argument of a function is written once (SQL Server's indexof was a template that doubled per level).
+    Case("indexof-nested-deepest", "/odata/Orders", {"$filter": nested_indexof(3, "7") + " eq 3", "$select": "Id"}, stage=S9,
+         check=ids_where(lambda o, c: nested_indexof_value(3, o["number"], "7") == 3)),
+    Case("indexof-nested-in-any-and-expand", "/odata/Orders",
+         {"$filter": "Lines/any(l: indexof(substring(l/Product,indexof(l/Product,'g')),'g') eq 0)", "$select": "Id",
+          "$expand": "Lines($filter=indexof(substring(Product,indexof(Product,'d')),'d') eq 0;$select=Id)"}, stage=S9, collation=True),
+    # Every nesting limit at its maximum at once: 4 indexof (7 calls, SQL Server subqueries) inside any/all nested 2 deep,
+    # and in a $filter of an expansion at depth 2. Both databases must accept the statement.
+    Case("nesting-limits-all-at-their-maximum", "/odata/Customers",
+         {"$filter": "Orders/any(o: o/Lines/any(l: " + nested_indexof_on(3, "l/Product", "g", "t") + " ge 0))", "$select": "Id",
+          "$expand": "Orders($select=Id;$expand=Lines($select=Id;$filter=" + nested_indexof_on(3, "Product", "g", "t") + " ge 0))"},
+         stage=S9, collation=True),
+    Case("err-indexof-nested-too-deep", "/odata/Orders", {"$filter": nested_indexof(4) + " eq 0"}, status=400, stage=S9),
+    Case("err-indexof-bomb-10", "/odata/Orders", {"$filter": nested_indexof(10) + " eq 1", "$select": "Id"}, status=400, stage=S9),
+
+    # F2: one node budget (MaxNodeCount 100) and one any/all count (MaxAnyAllCount 10) per request; $apply has at most 10 steps.
+    Case("err-apply-filter-chain-over-budget", "/odata/Orders", {"$apply": "/".join([f"filter(Id in ({','.join(str(i) for i in range(1, 61))}))"] * 2), "$count": "true"},
+         status=400, stage=S9),
+    Case("err-filter-and-expand-filter-over-budget", "/odata/Orders",
+         {"$filter": f"Id in ({','.join(str(i) for i in range(1, 61))})", "$expand": f"Lines($filter=Id in ({','.join(str(i) for i in range(1, 61))}))"}, status=400, stage=S9),
+    Case("err-alias-in-two-options-over-budget", "/odata/Orders",
+         raw_query="%24apply=filter(%40c)&%24filter=%40c&%40c=Id%20in%20(" + "%2C".join(str(i) for i in range(1, 61)) + ")", status=400, stage=S9),
+    Case("filter-and-expand-filter-within-budget", "/odata/Orders",
+         {"$filter": f"Id in ({','.join(str(i) for i in range(1, 31))})", "$select": "Id", "$expand": f"Lines($filter=Quantity in ({','.join(str(i) for i in range(1, 31))});$select=Id)"},
+         stage=S9, check=ids_where(lambda o, c: o["id"] <= 30)),
+    Case("err-any-count-over-budget", "/odata/Orders", {"$filter": " or ".join(["Lines/any()"] * 11)}, status=400, stage=S9),
+    Case("any-count-within-budget", "/odata/Orders", {"$filter": " or ".join(["Lines/any()"] * 10), "$select": "Id"}, stage=S9,
+         check=ids_where(lambda o, c: bool(c.lines_of(o["id"])))),
+    Case("err-apply-too-many-steps", "/odata/Orders", {"$apply": "/".join(["filter(Id gt 1)"] * 11)}, status=400, stage=S9),
+
+    # F3: every child statement returns at most MaxResponseRows + 1 rows (LIMIT, or ORDER BY … OFFSET 0 ROWS FETCH NEXT);
+    # the seed is far below the budget, so the reviewer's option-less nested expansion answers in full here.
+    Case("expand-nested-without-options", "/odata/Customers", {"$expand": "Orders($expand=Lines)", "$select": "Id"}, stage=S9, check=customers_all_orders_lines),
+
+    # F4: the Host header reaches no URL of a payload (they are path-absolute), and AllowedHosts turns other hosts away.
+    Case("context-and-next-link-are-path-absolute", "/odata/Orders", {"$select": "Id", "$top": "3"}, headers={"Prefer": "odata.maxpagesize=2"}, stage=S9,
+         check=lambda b, c: expect(b["@odata.context"] == "/odata/$metadata#Orders(Id)" and b["@odata.nextLink"] == "/odata/Orders?%24select=Id&%24top=1&%24skip=2", f"{b}")),
+    Case("err-forged-host", "/odata/Orders", {"$top": "1"}, headers={"Host": "attacker.example"}, status=400, stage=S9, odata_error=False),
+    Case("err-forged-host-service-document", "/odata", headers={"Host": "attacker.example:5280"}, status=400, stage=S9, odata_error=False),
+
+    # F5a: substring's positions are integers on both providers (bigint arithmetic was 42883 on PostgreSQL, a 500).
+    Case("substring-literal-arithmetic", "/odata/Orders", {"$filter": "substring(Number, 1 add 2) eq '0007'", "$select": "Id"}, stage=S9,
+         check=ids_where(lambda o, c: o["number"][3:] == "0007")),
+    Case("substring-bigint-column", "/odata/OrderLines", {"$filter": "substring(Product, ProductId sub 9000000000) eq 'dget'"}, stage=S9,
+         check=lines_where(lambda l: l["product"][l["product_id"] - 9000000000:] == "dget")),
+    Case("err-substring-beyond-int", "/odata/Orders", {"$filter": "substring(Number, Id add 3000000000) eq 'x'"}, status=400, stage=S9),
+    # F5b: a double beyond Edm.Single stays a double (SQL Server refused an infinite real, 8023, a 500).
+    Case("single-vs-huge-double", "/odata/Orders", {"$filter": "Rating lt 1e300 and not (Rating gt 3.5e38)", "$select": "Id"}, stage=S9,
+         check=ids_where(lambda o, c: o["rating"] is not None)),
+    # F5c: the CLR's date boundaries are dates on PostgreSQL, not ±infinity (EXTRACT failed with 0A000, a 500).
+    Case("year-of-min-datetimeoffset", "/odata/Orders", {"$filter": "year(0001-01-01T00:00:00Z) eq 1 and year(0001-01-01T05:00:00+05:00) eq 1", "$select": "Id"},
+         stage=S9, check=ids_where(lambda o, c: True)),
+    Case("year-of-max-datetimeoffset", "/odata/Orders", {"$filter": "year(9999-12-31T23:59:59.9999999Z) eq 9999 and day(9999-12-31T23:59:59.9999999Z) eq 31", "$select": "Id"},
+         stage=S9, check=ids_where(lambda o, c: True)),
+    Case("year-of-date-boundaries", "/odata/Orders", {"$filter": "year(0001-01-01) eq 1 and year(9999-12-31) eq 9999", "$select": "Id"}, stage=S9,
+         check=ids_where(lambda o, c: True)),
+    Case("date-boundaries-compare", "/odata/Orders",
+         {"$filter": "DueDate gt 0001-01-01 and DueDate lt 9999-12-31 and CreatedAt gt 0001-01-01T00:00:00Z and CreatedAt lt 9999-12-31T23:59:59.9999999Z", "$select": "Id"},
+         stage=S9, check=ids_where(lambda o, c: True)),
+    Case("datetime-boundary", "/odata/Orders", {"$filter": "ShippedAt lt 9999-12-31T23:59:59.9999999Z", "$select": "Id"}, stage=S9,
+         check=ids_where(lambda o, c: o["shipped_at"] is not None)),
+
+    # F6: any/all inside a lambda starts from a lambda variable (re-reading the root's collection there is quadratic).
+    Case("err-any-over-root-inside-lambda", "/odata/Orders", {"$count": "true", "$filter": "Lines/any(a: Lines/any(b: b/Id add a/Id eq -1))"}, status=400, stage=S9),
+    Case("any-nested-through-variable", "/odata/Customers", {"$filter": "Orders/any(o: o/Lines/any(l: l/Quantity ge 9) and o/Total gt 100)", "$select": "Id"}, stage=S9,
+         check=lambda b, c: expect([r["Id"] for r in b["value"]] == [cu["id"] for cu in customers_of(c) if any(
+             o["customer_id"] == cu["id"] and o["total"] > 100 and any(l["quantity"] >= 9 for l in c.lines_of(o["id"])) for o in c.orders())], f"{b}")),
+
+    # F7: option names compare ignoring ASCII case only: $s\u212Aip (KELVIN SIGN) was $skip.
+    Case("err-kelvin-skip", "/odata/Orders", raw_query="%24s%E2%84%AAip=5", status=400, stage=S9),
+    Case("err-dotless-i-filter", "/odata/Orders", raw_query="%24f%C4%B1lter=Id%20eq%201", status=400, stage=S9),
+    Case("kelvin-without-dollar-is-a-custom-option", "/odata/Orders", raw_query="s%E2%84%AAip=5&%24select=Id", stage=S9, check=ids_where(lambda o, c: True)),
+    Case("ascii-case-insensitive-option", "/odata/Orders", raw_query="%24SKIP=5&%24ORDERBY=Id&%24Select=Id", stage=S9,
+         check=lambda b, c: expect(ids(b) == sorted(o["id"] for o in c.orders())[5:], f"{ids(b)}")),
+
+    # F8: LIKE escapes with '!' (ESCAPE '\' broke PostgreSQL with standard_conforming_strings=off): '!' itself, '%', '_',
+    # '[' and a backslash are matched literally.
+    Case("like-escape-bang-and-percent", "/odata/Orders", {"$filter": "contains(CustomerName,'0%_') or contains(CustomerName,'!') or startswith(CustomerName,'!%')",
+                                                           "$select": "Id"}, stage=S9,
+         check=ids_where(lambda o, c: "0%_" in o["customer_name"] or "!" in o["customer_name"])),
+    Case("like-escape-backslash", "/odata/Orders", {"$filter": "contains(CustomerName,'\\') or endswith(CustomerName,'[!]')", "$select": "Id"}, stage=S9,
+         check=ids_where(lambda o, c: False)),
+
+    # F10: /rows (ToListAsync outside the OData service) answers what the client causes with a JSON error too.
+    Case("rows-data-error", "/rows/Orders", {"$filter": "Total div (Id sub Id) gt 1"}, status=400, stage=S9),
+    Case("rows-substring-beyond-int", "/rows/Orders", {"$filter": "substring(Number, Id add 3000000000) eq 'x'"}, status=400, stage=S9),
+    Case("rows-limit", "/rows/Orders", {"$filter": nested_indexof(4) + " eq 0"}, status=400, stage=S9),
 ]

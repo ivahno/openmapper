@@ -22,6 +22,11 @@ SEEDS = [
     ("$filter", "round(Weight) eq 3 and floor(Total) gt ceiling(Rating) and ExternalId ne 1afd4fbc-240d-50f6-893c-ad87e2db260b and IsGift"),
     ("$expand", "Customer($select=Name;$expand=Orders($top=2;$select=Id)),Lines($skip=1;$expand=ProductDetails($select=Name))"),
     ("$apply", "groupby((Tags,IsGift),aggregate(Weight with sum as W,DueDate with min as D,Channel with average as C))"),
+    # The security review's shapes: chained filter steps, nested indexof, nested any/all, nested expansions.
+    ("$apply", "filter(Id in (1,2,3,4,5,6,7,8,9,10))/filter(Total gt 5)/filter(Lines/any(l: l/Quantity gt 1))/groupby((Status))"),
+    ("$filter", "indexof(substring(Number,indexof(substring(Number,indexof(Number,'0')),'0')),'7') eq 3"),
+    ("$filter", "Lines/any(a: a/Quantity gt 1 and Total gt 5) and Lines/all(b: b/Quantity ge 1)"),
+    ("$expand", "Customer($expand=Orders($expand=Lines;$top=3)),Lines($expand=ProductDetails)"),
 ]
 ALPHABET = list("()',/:;$ =-+.0123456789abcdefgqxyzAZ\t\\%_[]*\"@") + ["é", "☃", "😀", "eq", "and", "null", "''", "any(", "Lines/", "add", "mod", "has",
                                                                         "@a", "length(", "2026-01-01", "12:00:00", "1e9"]
@@ -56,6 +61,9 @@ TEMPLATES = [
     ("$filter", "concat(Number,'{s}') eq '{s}'"), ("$filter", "Total div {d} gt 1"), ("$filter", "Id mul {i} gt 0"), ("$filter", "Total add {d} lt {d}"),
     ("$filter", "Id mod {i} eq 0"), ("$filter", "round(Weight) eq {d}"), ("$filter", "year(CreatedAt) eq {i}"), ("$filter", "second(DeliveryTime) eq {i}"),
     ("$filter", "-Total lt {d}"), ("$expand", "Lines($expand=ProductDetails($select=Name);$top={n};$skip={n})"), ("$expand", "Customer($expand=Orders($top={n}))"),
+    ("$filter", "year({t}) eq {i}"), ("$filter", "day({date}) eq {i}"), ("$filter", "hour({t}) lt {i}"), ("$filter", "date({t}) eq DueDate"),
+    ("$filter", "substring(Number,Id add {i}) eq '{s}'"), ("$filter", "substring(Number,{i} add {i},Id) eq '{s}'"), ("$filter", "Rating gt {d} or Rating lt {d}"),
+    ("$filter", "indexof(substring(CustomerName,indexof(Number,'{s}')),'{s}') eq {i}"), ("$filter", "Lines/any(l: indexof(l/Product,'{s}') eq {i})"),
 ]
 ALIAS_TEMPLATES = ["Total gt @x", "Status eq @x", "Id in (@x,1)", "@x", "DueDate le @x", "contains(Note,@x)"]
 ALIAS_VALUES = ["1000", "'Paid'", "'Bogus'", "null", "2026-01-01", "Total gt 5", "@y", "'%_['", "9223372036854775808", "''"]
@@ -69,7 +77,8 @@ def literal_value(kind, rnd):
         v = rnd.choice(STRINGS) if rnd.random() < 0.8 else "".join(rnd.choice("ab%_[]'\\") for _ in range(rnd.randint(1, 8)))
         return v.replace("'", "''")
     if kind == "d":
-        return rnd.choice(["0", "-1", "0.001", "1000.005", "99999999999999999999.99", "-0.5", "12345678901234567890123456789", str(rnd.uniform(-1e6, 1e6))[:18]])
+        return rnd.choice(["0", "-1", "0.001", "1000.005", "99999999999999999999.99", "-0.5", "12345678901234567890123456789", str(rnd.uniform(-1e6, 1e6))[:18],
+                           "1e300", "-1e300", "3.5e38", "1.7976931348623157e308"])
     if kind == "i":
         return rnd.choice(["0", "-1", "2147483647", "2147483648", "-2147483649", "9223372036854775807", "9223372036854775808", str(rnd.randint(-10, 100))])
     if kind == "n":

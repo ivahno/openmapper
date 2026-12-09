@@ -54,14 +54,14 @@ public class ComposedSqlTests
 
         // Nested first: products of the lines on the page of lines of the page of orders.
         statements[0].Should().StartWith("SELECT c2.\"name\", c2.\"id\" FROM (\nSELECT p.id, p.name FROM products p\n) AS c2 WHERE c2.\"id\" IN (SELECT c1p.\"product_id\" FROM (SELECT c1.\"product_id\", c1.\"order_id\", ROW_NUMBER() OVER (PARTITION BY c1.\"order_id\" ORDER BY c1.\"qty\" DESC, c1.\"id\") AS \"oa_rn\"");
-        statements[0].Should().EndWith("AS c1p WHERE c1p.\"oa_rn\" > $5 AND c1p.\"oa_rn\" <= $6)");
+        statements[0].Should().EndWith("AS c1p WHERE c1p.\"oa_rn\" > $5 AND c1p.\"oa_rn\" <= $6) LIMIT $7");
 
         // The lines: numbered per order, with the per-order count, and the first row kept to carry it.
         statements[1].Should().StartWith("SELECT c1p.\"id\", c1p.\"order_id\", c1p.\"product_id\", c1p.\"oa_rn\", c1p.\"oa_cnt\" FROM (SELECT c1.\"id\", c1.\"order_id\", c1.\"product_id\", ROW_NUMBER() OVER (PARTITION BY c1.\"order_id\" ORDER BY c1.\"qty\" DESC, c1.\"id\") AS \"oa_rn\", COUNT(*) OVER (PARTITION BY c1.\"order_id\") AS \"oa_cnt\" FROM (\nSELECT l.id, l.order_id, l.qty, l.product_id FROM lines l WHERE l.tenant_id = $2\n) AS c1 WHERE c1.\"order_id\" IN (SELECT q.\"id\" FROM (\n" + PgBase + "$1\n) AS q ORDER BY q.\"id\" LIMIT $3) AND c1.\"qty\" > $4)");
-        statements[1].Should().EndWith("WHERE (c1p.\"oa_rn\" > $5 AND c1p.\"oa_rn\" <= $6 OR c1p.\"oa_rn\" = 1) ORDER BY c1p.\"order_id\", c1p.\"oa_rn\"");
+        statements[1].Should().EndWith("WHERE (c1p.\"oa_rn\" > $5 AND c1p.\"oa_rn\" <= $6 OR c1p.\"oa_rn\" = 1) ORDER BY c1p.\"order_id\", c1p.\"oa_rn\" LIMIT $7");
 
         // The single-valued customer: no numbering, keyed by the order's customer_id.
-        statements[2].Should().Be("SELECT c3.\"name\", c3.\"id\" FROM (\nSELECT c.id, c.name FROM customers c WHERE c.tenant_id = $2\n) AS c3 WHERE c3.\"id\" IN (SELECT q.\"customer_id\" FROM (\n" + PgBase + "$1\n) AS q ORDER BY q.\"id\" LIMIT $3)");
+        statements[2].Should().Be("SELECT c3.\"name\", c3.\"id\" FROM (\nSELECT c.id, c.name FROM customers c WHERE c.tenant_id = $2\n) AS c3 WHERE c3.\"id\" IN (SELECT q.\"customer_id\" FROM (\n" + PgBase + "$1\n) AS q ORDER BY q.\"id\" LIMIT $3) LIMIT $4");
 
         // The page selects every expansion's parent key besides $select.
         statements[3].Should().Be("SELECT q.\"id\", q.\"customer_id\" FROM (\n" + PgBase + "$1\n) AS q ORDER BY q.\"id\" LIMIT $2");
@@ -97,8 +97,8 @@ public class ComposedSqlTests
     [Theory]
     [InlineData("postgres", "length(Name) eq 3", "char_length(q.\"name\") = $2")]
     [InlineData("postgres", "indexof(Name,'a') eq 0", "(strpos(q.\"name\", $2) - 1) = $3")]
-    [InlineData("postgres", "substring(Name,1) eq 'b'", "substr(q.\"name\", ($2) + 1) = $3")]
-    [InlineData("postgres", "substring(Name,1,2) eq 'b'", "substr(q.\"name\", ($2) + 1, $3) = $4")]
+    [InlineData("postgres", "substring(Name,1) eq 'b'", "substr(q.\"name\", CAST($2 AS integer) + 1) = $3")]
+    [InlineData("postgres", "substring(Name,1,2) eq 'b'", "substr(q.\"name\", CAST($2 AS integer) + 1, CAST($3 AS integer)) = $4")]
     [InlineData("postgres", "concat(Name,'c') eq 'd'", "(q.\"name\" || $2) = $3")]
     [InlineData("postgres", "trim(Name) eq 'e'", "btrim(q.\"name\") = $2")]
     [InlineData("postgres", "year(Created) eq 2026", "CAST(EXTRACT(YEAR FROM ((q.\"created_at\") AT TIME ZONE 'UTC')) AS integer) = $2")]
@@ -114,8 +114,8 @@ public class ComposedSqlTests
     [InlineData("postgres", "Id add 1 mul 2 gt -Total", "(q.\"id\" + ($2 * $3)) > (-q.\"total\")")]
     [InlineData("postgres", "Id mod 2 eq 1 and Total div 2 gt 1", "(q.\"id\" % $2) = $3 AND (q.\"total\" / $4) > $5")]
     [InlineData("sqlserver", "length(Name) eq 3", "(DATALENGTH(CAST(q.[name] AS nvarchar(max))) / 2) = @p1")]
-    [InlineData("sqlserver", "indexof(Name,'a') eq 0", "(CASE WHEN DATALENGTH(@p1) = 0 THEN LEN(LEFT(q.[name], 0)) ELSE CHARINDEX(@p1, q.[name]) - 1 END) = @p2")]
-    [InlineData("sqlserver", "substring(Name,1) eq 'b'", "SUBSTRING(q.[name], (@p1) + 1, 2147483647) = @p2")]
+    [InlineData("sqlserver", "indexof(Name,'a') eq 0", "(SELECT CHARINDEX(oa_f.n, oa_f.h) - SIGN(DATALENGTH(oa_f.n)) FROM (SELECT q.[name] AS h, @p1 AS n) AS oa_f) = @p2")]
+    [InlineData("sqlserver", "substring(Name,1) eq 'b'", "SUBSTRING(q.[name], CAST(@p1 AS int) + 1, 2147483647) = @p2")]
     [InlineData("sqlserver", "concat(Name,'c') eq 'd'", "(CAST(q.[name] AS nvarchar(max)) + @p1) = @p2")]
     [InlineData("sqlserver", "trim(Name) eq 'e'", "LTRIM(RTRIM(q.[name])) = @p1")]
     [InlineData("sqlserver", "year(Created) eq 2026", "DATEPART(year, SWITCHOFFSET(q.[created_at], '+00:00')) = @p1")]
@@ -135,10 +135,10 @@ public class ComposedSqlTests
     public void Like_patterns_are_escaped_parameters()
     {
         var pg = Sql(Sources.Postgres, "$filter=contains(Name,'50%_\\') and startswith(Note,'a') and endswith(Name,'[z')&$select=Id");
-        pg.Sql.Should().Contain("q.\"name\" LIKE $2 ESCAPE '\\'").And.Contain("q.\"note\" LIKE $3 ESCAPE '\\'").And.Contain("q.\"name\" LIKE $4 ESCAPE '\\'");
-        pg.Parameters.Select(p => p.Parameter.Value.Str).Should().Contain(["%50\\%\\_\\\\%", "a%", "%[z"]);
+        pg.Sql.Should().Contain("q.\"name\" LIKE $2 ESCAPE '!'").And.Contain("q.\"note\" LIKE $3 ESCAPE '!'").And.Contain("q.\"name\" LIKE $4 ESCAPE '!'");
+        pg.Parameters.Select(p => p.Parameter.Value.Str).Should().Contain(["%50!%!_\\%", "a%", "%[z"]);
         var ms = Sql(Sources.SqlServer, "$filter=endswith(Name,'[z')&$select=Id");
-        ms.Parameters.Single(p => !p.Parameter.IsBaseParameter && p.Parameter.Value.Kind == ValueKind.String).Parameter.Value.Str.Should().Be("%\\[z");
+        ms.Parameters.Single(p => !p.Parameter.IsBaseParameter && p.Parameter.Value.Kind == ValueKind.String).Parameter.Value.Str.Should().Be("%![z");
     }
 
     [Fact]
@@ -188,7 +188,10 @@ public class ComposedSqlTests
         var query = q.ApplyTo(Sources.SqlServer.Orders(withCte: true)).Expand(o => o.Lines, Sources.SqlServer.Lines(withCte: true), o => o.Id, l => l.OrderId);
         var e = Assert.Throws<ODataException>(() => Composer.Sql(query));
         e.Status.Should().Be(501);
-        e.Message.Should().ContainAll("Test.Data.Orders", "Test.Data.Lines").And.EndWith(
+
+        // The client learns nothing about the base queries; the server's log gets the details (the inner exception).
+        e.Message.Should().Be("This endpoint can't compose this request; the service's log has the details.").And.NotContain("Test.Data");
+        e.InnerException!.Message.Should().ContainAll("Test.Data.Orders", "Test.Data.Lines").And.EndWith(
             " both start with WITH (common table expressions), and one statement can hold one hoisted WITH list; this request needs both. Write one of the base queries without WITH.");
 
         // Without the expansion, the same sources compose.

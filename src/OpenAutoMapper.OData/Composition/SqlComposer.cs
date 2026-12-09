@@ -39,6 +39,11 @@ internal sealed class SqlComposer
     private const string RowNumber = "oa_rn";
     private const string RowCount = "oa_cnt";
 
+    /// <summary>Parameters per round trip, on both providers: SQL Server refuses a command with more than 2,100.</summary>
+    internal const int MaxParameters = 2000;
+
+    private const string NotComposable = "This endpoint can't compose this request; the service's log has the details.";
+
     private readonly ODataQueryPlan _plan;
     private readonly SqlSource _root;
     private readonly ISqlDialect _d;
@@ -52,8 +57,12 @@ internal sealed class SqlComposer
     private List<SqlSource>? _statementSources;
     private SqlParam? _parentTake;
     private SqlParam? _skip;
+    private SqlParam? _rowCap;
     private int _lambdaDepth;
     private int _nextNodeId;
+    private int _composedLength;
+    private readonly List<ParameterScope> _scopes = [];
+    private CancellationToken _cancellationToken;
 
     public SqlComposer(ODataQueryPlan plan, SqlSource root, IReadOnlyDictionary<(string Type, string Navigation), Expansion> expansions)
     {
@@ -94,9 +103,15 @@ internal sealed class SqlComposer
         return nodes;
     }
 
-    /// <summary>Composes count + children + page for one request, for one round trip.</summary>
-    public ComposedBatch Compose(int take, bool fetchOneMore)
+    /// <summary>
+    /// Composes count + children + page for one request, for one round trip. Stops with a 400 as soon as the SQL passes
+    /// <see cref="ODataLimits.MaxSqlLength"/>, and between statements when <paramref name="cancellationToken"/> is cancelled.
+    /// </summary>
+    public ComposedBatch Compose(int take, bool fetchOneMore, CancellationToken cancellationToken = default)
     {
+        _cancellationToken = cancellationToken;
+        _composedLength = 0;
+        _scopes.Clear();
         var batchScope = _d.CreateBatchScope();
         var statements = new List<ComposedStatement>();
         var wantCount = _plan.Count || _plan.Kind == ODataRequestKind.Count;
@@ -112,6 +127,7 @@ internal sealed class SqlComposer
         {
             _parentTake = new SqlParam(SqlValue.Of(take));
             _skip = _plan.Skip > 0 ? new SqlParam(SqlValue.Of(_plan.Skip)) : null;
+            _rowCap = new SqlParam(SqlValue.Of((long)_plan.Limits.MaxResponseRows + 1));
             foreach (var node in PostOrder(_nodes))
             {
                 ChildLayout layout = null!;
@@ -151,6 +167,7 @@ internal sealed class SqlComposer
 
     private ComposedStatement Statement(ParameterScope batchScope, Action<SqlWriter> write)
     {
+        _cancellationToken.ThrowIfCancellationRequested();
         var scope = _d.CreateStatementScope(batchScope);
 
         // The base query's own parameters take the first numbers ($1…) or their own names (@tenantId) in every statement.
@@ -166,7 +183,7 @@ internal sealed class SqlComposer
         _statementSources = null;
         if (withs.Count == 0)
         {
-            return new ComposedStatement(body.ToString(), scope);
+            return Finished(body.ToString(), scope);
         }
 
         var head = new SqlWriter(_d, scope);
@@ -182,7 +199,42 @@ internal sealed class SqlComposer
         }
 
         head.Append('\n').Append(body.ToString());
-        return new ComposedStatement(head.ToString(), scope);
+        return Finished(head.ToString(), scope);
+    }
+
+    private ComposedStatement Finished(string sql, ParameterScope scope)
+    {
+        _composedLength += sql.Length;
+        CheckLength(null);
+
+        // SQL Server's statements share the batch's scope; PostgreSQL's each have their own (and repeat the base's).
+        if (!_scopes.Exists(x => ReferenceEquals(x, scope)))
+        {
+            _scopes.Add(scope);
+        }
+
+        if (_scopes.Sum(x => x.Parameters.Count) > MaxParameters)
+        {
+            throw ODataException.BadRequest("LimitExceeded",
+                $"The request needs more than {MaxParameters.ToString(CultureInfo.InvariantCulture)} parameters (one per literal, per statement on PostgreSQL); use fewer values.");
+        }
+
+        return new ComposedStatement(sql, scope);
+    }
+
+    /// <summary>
+    /// The SQL of the round trip so far (finished statements and the one being written) must stay within
+    /// <see cref="ODataLimits.MaxSqlLength"/>. Checked as predicates and values are written, so no input makes the text
+    /// grow far past the limit before the request is refused.
+    /// </summary>
+    private void CheckLength(SqlWriter? w)
+    {
+        var max = _plan.Limits.MaxSqlLength;
+        if (_composedLength + (w?.Sb.Length ?? 0) > max)
+        {
+            throw ODataException.BadRequest("LimitExceeded",
+                $"The request needs more than {max.ToString(CultureInfo.InvariantCulture)} characters of SQL (MaxSqlLength); simplify $filter, $apply or $expand.");
+        }
     }
 
     /// <summary>
@@ -208,8 +260,10 @@ internal sealed class SqlComposer
 
             if (result.Count > 0)
             {
-                throw new ODataException(501, "NotImplemented",
-                    $"{result[0].Description.Name} and {s.Description.Name} both start with WITH (common table expressions), and one statement can hold one hoisted WITH list; this request needs both. Write one of the base queries without WITH.");
+                // The base queries' names are the application's internals: the client gets a generic message, and the
+                // service's log the details (hosting logs the inner exception's message).
+                throw new ODataException(501, "NotImplemented", NotComposable, null, new InvalidOperationException(
+                    $"{result[0].Description.Name} and {s.Description.Name} both start with WITH (common table expressions), and one statement can hold one hoisted WITH list; this request needs both. Write one of the base queries without WITH."));
             }
 
             result.Add(s);
@@ -222,6 +276,7 @@ internal sealed class SqlComposer
     {
         _statementSources?.Add(source);
         w.Append("(\n").Template(source.Description.Sql, source.Parameters).Append("\n)");
+        CheckLength(w);
     }
 
     private Expansion ExpansionFor(ODataEntityType declaring, ODataNavigation nav) =>
@@ -350,6 +405,12 @@ internal sealed class SqlComposer
             w.Append(" AS ").Append(node.Alias).Append(" WHERE ").Column(node.Alias, Col(scope, expansion.ChildKey).Column).Append(" IN (");
             AppendParentKeys(w, node);
             w.Append(')');
+            if (_d.PagingNeedsOrderBy)
+            {
+                w.Append(" ORDER BY (SELECT NULL)");
+            }
+
+            _d.AppendPaging(w, _rowCap!, null);   // no statement returns more rows than the response may hold, plus one
             return new ChildLayout(written, keyOrdinal, -1, -1, nestedKeys);
         }
 
@@ -380,6 +441,7 @@ internal sealed class SqlComposer
         }
 
         w.Append(" ORDER BY ").Column(alias, Col(scope, expansion.ChildKey).Column).Append(", ").Column(alias, RowNumber);
+        _d.AppendPaging(w, _rowCap!, null);
         return new ChildLayout(written, keyOrdinal, rowNumberOrdinal, countOrdinal, nestedKeys);
     }
 
@@ -601,6 +663,7 @@ internal sealed class SqlComposer
 
     private void AppendPred(SqlWriter w, Pred p)
     {
+        CheckLength(w);
         switch (p)
         {
             case PConst c:
@@ -750,6 +813,7 @@ internal sealed class SqlComposer
 
     private void AppendValue(SqlWriter w, VExpr v, VExpr? peer)
     {
+        CheckLength(w);
         switch (v)
         {
             case VMember m:
@@ -887,7 +951,8 @@ internal sealed class SqlComposer
 
         var source = SourceOf(scope);
         var column = source.Description.FindColumn(m.ClrName)
-            ?? throw new ODataException(501, "NotImplemented", $"Property '{m.Name}' binds to no column of {source.Description.Name}.", m.Name);
+            ?? throw new ODataException(501, "NotImplemented", $"Property '{m.Name}' can't be read on this endpoint; the service's log has the details.", m.Name,
+                new InvalidOperationException($"Property '{m.Name}' binds to no column of {source.Description.Name}."));
         return (column.Name, column.StoreType);
     }
 

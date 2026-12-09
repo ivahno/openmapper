@@ -118,7 +118,8 @@ public sealed class ODataSqlQuery<T>
     internal Language.ODataQueryPlan Plan => _query.Plan;
 
     /// <summary>The statements of one round trip (tests and logs).</summary>
-    internal ComposedBatch Compose(int take, bool fetchOneMore) => new SqlComposer(_query.Plan, _source, _expansions).Compose(take, fetchOneMore);
+    internal ComposedBatch Compose(int take, bool fetchOneMore, CancellationToken cancellationToken = default) =>
+        new SqlComposer(_query.Plan, _source, _expansions).Compose(take, fetchOneMore, cancellationToken);
 
     private static ODataMember ByClrName(ODataEntityType type, string clrName) =>
         Array.Find(type.Members, m => m.ClrName == clrName)
@@ -155,7 +156,7 @@ public sealed class ODataSqlQuery<T>
         }
 
         var take = Math.Min(plan.Top ?? int.MaxValue, _query.Request.PageSize);
-        var batch = Compose(take, fetchOneMore: false);
+        var batch = Compose(take, fetchOneMore: false, cancellationToken);
         var list = new List<T>();
         if (batch.Statements.Count == 0)
         {
@@ -180,6 +181,10 @@ public sealed class ODataSqlQuery<T>
         catch (DbException e) when (_source.Dialect.IsDataError(e))
         {
             throw DataError(e);
+        }
+        catch (DbException e) when (!cancellationToken.IsCancellationRequested && _source.Dialect.IsTimeout(e))
+        {
+            throw Timeout(e);
         }
         finally
         {
@@ -206,9 +211,14 @@ public sealed class ODataSqlQuery<T>
     private static ODataException DataError(DbException e) =>
         new(400, "DataError", "The database could not evaluate the query over the data (for example a division by zero, an arithmetic overflow or an invalid function argument).", null, e);
 
+    /// <summary>A command that ran past its timeout: the service is busy with it, not broken, so a 503.</summary>
+    private static ODataException Timeout(DbException e) =>
+        new(503, "QueryTimeout", "The query took longer than the service allows; ask for less (a narrower $filter, a smaller $top, fewer $expand).", null, e);
+
     /// <summary>
     /// Runs the request in one round trip and writes the whole response into a pooled buffer, so that any error before
-    /// the end still becomes a proper status (the page is bounded by the page size).
+    /// the end still becomes a proper status. What it buffers is bounded by <see cref="ODataLimits.MaxResponseRows"/> and
+    /// <see cref="ODataLimits.MaxResponseBytes"/>.
     /// </summary>
     internal async Task<ODataResponse> ExecuteAsync(Action<IReadOnlyList<ComposedStatement>>? log, CancellationToken cancellationToken)
     {
@@ -228,7 +238,7 @@ public sealed class ODataSqlQuery<T>
             fetchOneMore = limit > take;
         }
 
-        var batch = Compose(take, fetchOneMore);
+        var batch = Compose(take, fetchOneMore, cancellationToken);
         log?.Invoke(batch.Statements);
 
         var body = new PooledBufferWriter();
@@ -237,10 +247,12 @@ public sealed class ODataSqlQuery<T>
             if (batch.Statements.Count == 0)
             {
                 // $top=0 without $count: nothing to ask the database.
-                await WriteCollectionAsync(body, null, null, batch, [], cancellationToken).ConfigureAwait(false);
+                await WriteCollectionAsync(body, null, null, batch, [], new ResponseBudget(plan.Limits), cancellationToken).ConfigureAwait(false);
                 return new ODataResponse(200, ODataJson.ContentType, body);
             }
 
+            // Opening the connection stays outside the classification: a connect or pool timeout is the server's
+            // failure (a 500, logged with its stack), not a query the client should narrow.
             var connection = _source.Session.Connection;
             var opened = await EnsureOpenAsync(connection, cancellationToken).ConfigureAwait(false);
             try
@@ -251,6 +263,14 @@ public sealed class ODataSqlQuery<T>
                     return await ReadAsync(composed.Reader, batch, body, cancellationToken).ConfigureAwait(false);
                 }
             }
+            catch (DbException e) when (_source.Dialect.IsDataError(e))
+            {
+                throw DataError(e);
+            }
+            catch (DbException e) when (!cancellationToken.IsCancellationRequested && _source.Dialect.IsTimeout(e))
+            {
+                throw Timeout(e);
+            }
             finally
             {
                 if (opened)
@@ -258,11 +278,6 @@ public sealed class ODataSqlQuery<T>
                     await connection.CloseAsync().ConfigureAwait(false);
                 }
             }
-        }
-        catch (DbException e) when (_source.Dialect.IsDataError(e))
-        {
-            body.Dispose();
-            throw DataError(e);
         }
         catch
         {
@@ -299,12 +314,13 @@ public sealed class ODataSqlQuery<T>
             return new ODataResponse(200, "text/plain", body);
         }
 
+        var budget = new ResponseBudget(plan.Limits);
         var buffers = new Dictionary<ExpandNode, ChildBuffer>();
         foreach (var (node, layout) in batch.Children)
         {
             await NextResultAsync().ConfigureAwait(false);
             var buffer = node.Expansion.CreateBuffer(node, layout, node.Children.Select(c => buffers[c]).ToArray());
-            await buffer.ReadAsync(r, ct).ConfigureAwait(false);
+            await buffer.ReadAsync(r, budget, ct).ConfigureAwait(false);
             buffers[node] = buffer;
         }
 
@@ -321,20 +337,22 @@ public sealed class ODataSqlQuery<T>
                 throw new ODataException(404, "NotFound", $"No {_query.Request.EntitySet} entity has that key.");
             }
 
+            budget.Row(null);
             using var w = new Utf8JsonWriter(body);
             w.WriteStartObject();
             w.WriteString(ODataJson.Context, ContextUrl(entity: true));
             WriteRow(w, r, batch, roots);
             w.WriteEndObject();
             w.Flush();
+            budget.Bytes(body.WrittenCount);
             return new ODataResponse(200, ODataJson.ContentType, body);
         }
 
-        await WriteCollectionAsync(body, batch.HasPage ? r : null, count, batch, roots, ct).ConfigureAwait(false);
+        await WriteCollectionAsync(body, batch.HasPage ? r : null, count, batch, roots, budget, ct).ConfigureAwait(false);
         return new ODataResponse(200, ODataJson.ContentType, body);
     }
 
-    private async Task WriteCollectionAsync(PooledBufferWriter body, DbDataReader? r, long? count, ComposedBatch batch, ChildBuffer[] roots, CancellationToken ct)
+    private async Task WriteCollectionAsync(PooledBufferWriter body, DbDataReader? r, long? count, ComposedBatch batch, ChildBuffer[] roots, ResponseBudget budget, CancellationToken ct)
     {
         var plan = _query.Plan;
         using var w = new Utf8JsonWriter(body);
@@ -358,10 +376,12 @@ public sealed class ODataSqlQuery<T>
                     break;
                 }
 
+                budget.Row(null);
                 w.WriteStartObject();
                 WriteRow(w, r, batch, roots);
                 w.WriteEndObject();
                 written++;
+                budget.Bytes(w.BytesCommitted + w.BytesPending);
             }
         }
 

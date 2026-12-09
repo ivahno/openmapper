@@ -15,7 +15,7 @@ namespace OpenAutoMapper.Sql.SqlServer;
 /// <summary>
 /// The composition dialect of this provider (ADR 0004 D3): what OData's composer needs to write and run SQL here.
 /// Generated <c>[Sql]</c> methods that return <c>SqlSource&lt;T&gt;</c> pass <see cref="Instance"/>.
-/// [Bracketed] identifiers, OFFSET … ROWS FETCH NEXT … ROWS ONLY (needs ORDER BY), LIKE … ESCAPE with '[' escaped too,
+/// [Bracketed] identifiers, OFFSET … ROWS FETCH NEXT … ROWS ONLY (needs ORDER BY), LIKE … ESCAPE '!' with '[' escaped too,
 /// named parameters typed by <see cref="SqlServerParameters.FromStoreType"/> (widened when a value doesn't fit the
 /// column) and shared by all statements of one command (one round trip), COUNT_BIG and casts so aggregates have the
 /// provider-neutral kinds.
@@ -36,7 +36,8 @@ public sealed class SqlServerDialect : ISqlDialect
 
     public bool PagingNeedsOrderBy => true;
 
-    public string LikeEscapeClause => @" ESCAPE '\'";
+    // '!', as PostgreSQL's dialect: an escape character no string literal mode reads differently.
+    public string LikeEscapeClause => " ESCAPE '!'";
 
     public void AppendIdentifier(StringBuilder sb, string identifier)
     {
@@ -70,8 +71,8 @@ public sealed class SqlServerDialect : ISqlDialect
     public string EscapeLike(string literal)
     {
         ArgumentNullException.ThrowIfNull(literal);
-        return literal.Replace(@"\", @"\\", StringComparison.Ordinal).Replace("%", @"\%", StringComparison.Ordinal)
-            .Replace("_", @"\_", StringComparison.Ordinal).Replace("[", @"\[", StringComparison.Ordinal);
+        return literal.Replace("!", "!!", StringComparison.Ordinal).Replace("%", "!%", StringComparison.Ordinal)
+            .Replace("_", "!_", StringComparison.Ordinal).Replace("[", "![", StringComparison.Ordinal);
     }
 
     public void AppendFunction(SqlWriter writer, ScalarFunction scalarFunction, ValueKind argumentKind, ReadOnlySpan<Action<SqlWriter>> arguments)
@@ -122,26 +123,27 @@ public sealed class SqlServerDialect : ISqlDialect
                 w.Append(" AS nvarchar(max))) / 2)");
                 break;
             case ScalarFunction.IndexOf:
-                // CHARINDEX('', x) is 0 where OData's indexof(x,'') is 0, not -1; LEN(LEFT(x, 0)) is 0, or null for a null x.
-                w.Append("(CASE WHEN DATALENGTH(");
-                args[1](w);
-                w.Append(") = 0 THEN LEN(LEFT(");
+                // Each argument is written once, in a derived table: a template that repeats one doubles the SQL per
+                // nesting level. CHARINDEX('', x) is 0 where OData's indexof(x,'') is 0, not -1, so subtract
+                // SIGN(DATALENGTH(needle)), which is 0 for '' and 1 otherwise; a null argument gives null.
+                w.Append("(SELECT CHARINDEX(oa_f.n, oa_f.h) - SIGN(DATALENGTH(oa_f.n)) FROM (SELECT ");
                 args[0](w);
-                w.Append(", 0)) ELSE CHARINDEX(");
+                w.Append(" AS h, ");
                 args[1](w);
-                w.Append(", ");
-                args[0](w);
-                w.Append(") - 1 END)");
+                w.Append(" AS n) AS oa_f)");
                 break;
             case ScalarFunction.Substring:
+                // int positions, as PostgreSQL's: a bigint beyond int is an arithmetic overflow (8115) on both providers.
                 w.Append("SUBSTRING(");
                 args[0](w);
-                w.Append(", (");
+                w.Append(", CAST(");
                 args[1](w);
-                w.Append(") + 1, ");
+                w.Append(" AS int) + 1, ");
                 if (args.Length > 2)
                 {
+                    w.Append("CAST(");
                     args[2](w);
+                    w.Append(" AS int)");
                 }
                 else
                 {
@@ -289,6 +291,9 @@ public sealed class SqlServerDialect : ISqlDialect
     public bool IsDataError(DbException exception) =>
         exception is SqlException e && Array.IndexOf(_dataErrors, e.Number) >= 0;
 
+    /// <summary>SqlClient's command timeout ("Execution Timeout Expired") is error number -2; a cancelled token is not.</summary>
+    public bool IsTimeout(DbException exception) => exception is SqlException { Number: -2 };
+
     private sealed class Scope : ParameterScope
     {
         private readonly Dictionary<SqlParam, string> _names = new(ReferenceEqualityComparer.Instance);
@@ -325,9 +330,11 @@ public sealed class SqlServerDialect : ISqlDialect
             }
             else
             {
-                var storeType = StoreTypeFor(parameter);
-                _parameters.Add(SqlServerParameters.FromStoreType(name, storeType, Box(parameter.Value)));
-                _order.Add((name, new SqlParam(parameter.Value, storeType)));   // for logs: the type actually sent
+                // SQL Server has no infinite real (8023): a single beyond its range travels as float.
+                var value = parameter.Value is { Kind: ValueKind.Single } single && !float.IsFinite((float)single.Dbl) ? SqlValue.Of(single.Dbl) : parameter.Value;
+                var storeType = StoreTypeFor(new SqlParam(value, parameter.StoreType));
+                _parameters.Add(SqlServerParameters.FromStoreType(name, storeType, Box(value)));
+                _order.Add((name, new SqlParam(value, storeType)));   // for logs: the type actually sent
             }
 
             return name;
@@ -381,8 +388,8 @@ public sealed class SqlServerDialect : ISqlDialect
             _ => false,
         },
         ValueKind.Decimal => t.Type == SqlDbType.Decimal && v.Dec.Scale <= t.Scale && IntegerDigits(v.Dec) <= t.Precision - t.Scale,
-        ValueKind.Single => t.Type is SqlDbType.Real or SqlDbType.Float,
-        ValueKind.Double => t.Type == SqlDbType.Float,
+        ValueKind.Single => t.Type is SqlDbType.Real or SqlDbType.Float && float.IsFinite((float)v.Dbl),
+        ValueKind.Double => t.Type == SqlDbType.Float && double.IsFinite(v.Dbl),
         ValueKind.String => t.Type is SqlDbType.NVarChar or SqlDbType.NChar
             || (t.Type is SqlDbType.VarChar or SqlDbType.Char && IsAscii(v.Str!)),
         ValueKind.Guid => t.Type == SqlDbType.UniqueIdentifier,

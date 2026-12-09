@@ -20,17 +20,21 @@ internal static class ODataParser
 
     private static readonly string[] _forbiddenOnSingle = ["filter", "orderby", "top", "skip", "count"];
 
-    /// <summary>The canonical name of a query option, or null for a custom option (ignored).</summary>
+    /// <summary>
+    /// The canonical name of a query option, or null for a custom option (ignored). Names compare ignoring ASCII case
+    /// only: culture or Unicode case rules would fold '$s\u212Aip' (KELVIN SIGN) into $skip or '$f\u0131lter' (dotless i)
+    /// into $filter, so a name with any non-ASCII character is never a system option.
+    /// </summary>
     public static string? Canonical(string name, bool nested = false)
     {
         var bare = name.StartsWith('$') ? name[1..] : name;
-        var lower = bare.ToLowerInvariant();
-        if (Array.IndexOf(_supported, lower) >= 0)
+        var lower = System.Text.Ascii.IsValid(bare) ? bare.ToLowerInvariant() : null;
+        if (lower is not null && Array.IndexOf(_supported, lower) >= 0)
         {
             return lower;
         }
 
-        if (Array.IndexOf(_unsupported, lower) >= 0)
+        if (lower is not null && Array.IndexOf(_unsupported, lower) >= 0)
         {
             throw ODataException.NotSupported($"Query option '{name}'", name);
         }
@@ -92,8 +96,10 @@ internal static class ODataParser
         ODataLimits limits)
     {
         var root = Scope.Of(type);
+        var budget = new ExpressionBudget(limits);
         string? Get(string k) => options.TryGetValue(k, out var v) ? v : null;
-        if (Get("format") is { } format && !format.Equals("json", StringComparison.OrdinalIgnoreCase) && !format.StartsWith("application/json", StringComparison.OrdinalIgnoreCase))
+        if (Get("format") is { } format && !System.Text.Ascii.EqualsIgnoreCase(format, "json")
+            && !(format.Length >= 16 && System.Text.Ascii.EqualsIgnoreCase(format.AsSpan(0, 16), "application/json")))
         {
             throw ODataException.NotSupported($"$format={format}", "$format");
         }
@@ -124,12 +130,12 @@ internal static class ODataParser
         Expr? applyFilter = null;
         if (Get("apply") is { } a)
         {
-            (apply, applyFilter) = ParseApply(a, root, limits, aliases);
+            (apply, applyFilter) = ParseApply(a, root, budget, aliases);
         }
 
         var output = apply?.Output ?? root;
 
-        var filter = Get("filter") is { } f ? ParseFilter(f, output, "$filter", limits, aliases) : null;
+        var filter = Get("filter") is { } f ? ParseFilter(f, output, "$filter", budget, aliases) : null;
         if (applyFilter is not null)
         {
             filter = filter is null ? applyFilter : new LogicalExpr(false, applyFilter, filter);
@@ -145,7 +151,7 @@ internal static class ODataParser
                 throw ODataException.NotSupported("$expand together with $apply", "$expand");
             }
 
-            expand = ParseExpand(ex, type, limits, aliases, depth: 1);
+            expand = ParseExpand(ex, type, budget, aliases, depth: 1);
         }
 
         var (select, explicitSelect) = Get("select") is { } s ? ParseSelect(s, output, expand, "$select") : (output.Members, false);
@@ -180,6 +186,7 @@ internal static class ODataParser
             Count = count,
             Expand = expand,
             Key = keyValue,
+            Limits = limits,
         };
     }
 
@@ -199,8 +206,8 @@ internal static class ODataParser
     }
 
     private static bool ParseBool(string text, string target) =>
-        text.Equals("true", StringComparison.OrdinalIgnoreCase) ? true
-        : text.Equals("false", StringComparison.OrdinalIgnoreCase) ? false
+        System.Text.Ascii.EqualsIgnoreCase(text, "true") ? true
+        : System.Text.Ascii.EqualsIgnoreCase(text, "false") ? false
         : throw ODataException.BadRequest("InvalidValue", $"{target} must be true or false.", target);
 
     private static SqlValue ParseKey(ODataEntityType type, string text)
@@ -361,8 +368,9 @@ internal static class ODataParser
 
     // ---------------- $expand ----------------
 
-    private static ExpandSpec[] ParseExpand(string text, ODataEntityType parent, ODataLimits limits, IReadOnlyDictionary<string, string> aliases, int depth)
+    private static ExpandSpec[] ParseExpand(string text, ODataEntityType parent, ExpressionBudget budget, IReadOnlyDictionary<string, string> aliases, int depth)
     {
+        var limits = budget.Limits;
         if (depth > limits.MaxExpansionDepth)
         {
             throw ODataException.BadRequest("LimitExceeded", $"$expand is limited to depth {limits.MaxExpansionDepth.ToString(CultureInfo.InvariantCulture)}.", "$expand");
@@ -443,7 +451,7 @@ internal static class ODataParser
             var target = nav.Target;
             var scope = Scope.Of(target);
             string? Get(string k) => options.TryGetValue(k, out var v) ? v : null;
-            var nested = Get("expand") is { } ne ? ParseExpand(ne, target, limits, aliases, depth + 1) : [];
+            var nested = Get("expand") is { } ne ? ParseExpand(ne, target, budget, aliases, depth + 1) : [];
             var (select, explicitSelect) = Get("select") is { } s ? ParseSelect(s, scope, nested, $"$expand({name})/$select") : (target.Members, false);
             result.Add(new ExpandSpec
             {
@@ -451,7 +459,7 @@ internal static class ODataParser
                 Scope = scope,
                 Select = select,
                 SelectExplicit = explicitSelect,
-                Filter = Get("filter") is { } f ? ParseFilter(f, scope, $"$expand({name})/$filter", limits, aliases) : null,
+                Filter = Get("filter") is { } f ? ParseFilter(f, scope, $"$expand({name})/$filter", budget, aliases) : null,
                 OrderBy = Get("orderby") is { } o ? ParseOrderBy(o, scope, $"$expand({name})/$orderby", limits) : [],
                 Top = Get("top") is { } t ? ParseInt(t, $"$expand({name})/$top", limits.MaxTop) : limits.MaxTop,
                 Skip = Get("skip") is { } sk ? ParseInt(sk, $"$expand({name})/$skip", int.MaxValue) : 0,
@@ -527,13 +535,15 @@ internal static class ODataParser
 
     // ---------------- $apply ----------------
 
-    private static (ApplySpec?, Expr?) ParseApply(string text, Scope root, ODataLimits limits, IReadOnlyDictionary<string, string> aliases)
+    private static (ApplySpec?, Expr?) ParseApply(string text, Scope root, ExpressionBudget budget, IReadOnlyDictionary<string, string> aliases)
     {
+        var limits = budget.Limits;
         var lx = new Lexer(text, "$apply");
         Expr? preFilter = null;
         ODataMember[]? groups = null;
         var aggs = new List<(AggregateKind Kind, ODataMember? Source, string Alias)>();
         var grouped = false;
+        var steps = 0;
         while (true)
         {
             if (grouped)
@@ -541,11 +551,16 @@ internal static class ODataParser
                 throw ODataException.NotSupported($"Transformation '{lx.Span}' after groupby/aggregate", "$apply");
             }
 
+            if (++steps > limits.MaxApplyTransformations)
+            {
+                throw lx.Error("LimitExceeded", $"$apply allows at most {limits.MaxApplyTransformations.ToString(CultureInfo.InvariantCulture)} transformations (MaxApplyTransformations)");
+            }
+
             if (lx.IsWord("filter"))
             {
                 lx.Next();
                 lx.Expect(Tok.LParen, "'('");
-                var e = new FilterParser(lx, root, limits, aliases).ParseBoolExpr();
+                var e = new FilterParser(lx, root, budget, aliases).ParseBoolExpr();
                 lx.Expect(Tok.RParen, "')'");
                 preFilter = preFilter is null ? e : new LogicalExpr(false, preFilter, e);
             }
@@ -714,10 +729,10 @@ internal static class ODataParser
 
     // ---------------- $filter ----------------
 
-    private static Expr ParseFilter(string text, Scope scope, string target, ODataLimits limits, IReadOnlyDictionary<string, string> aliases)
+    private static Expr ParseFilter(string text, Scope scope, string target, ExpressionBudget budget, IReadOnlyDictionary<string, string> aliases)
     {
         var lx = new Lexer(text, target);
-        var e = new FilterParser(lx, scope, limits, aliases).ParseBoolExpr();
+        var e = new FilterParser(lx, scope, budget, aliases).ParseBoolExpr();
         lx.ExpectEnd();
         return e;
     }

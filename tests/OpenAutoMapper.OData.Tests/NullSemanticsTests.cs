@@ -32,8 +32,8 @@ public class NullSemanticsTests
     [InlineData("Ratio gt 5", "(q.\"ratio\" IS NOT NULL AND q.\"ratio\" > $2)")]
     [InlineData("not (Ratio gt 5)", "(q.\"ratio\" IS NULL OR q.\"ratio\" <= $2)")]
     // contains on null is null, and not(null) is null: null rows are excluded both ways.
-    [InlineData("contains(Note,'x')", "(q.\"note\" IS NOT NULL AND q.\"note\" LIKE $2 ESCAPE '\\')")]
-    [InlineData("not contains(Note,'x')", "(q.\"note\" IS NOT NULL AND q.\"note\" NOT LIKE $2 ESCAPE '\\')")]
+    [InlineData("contains(Note,'x')", "(q.\"note\" IS NOT NULL AND q.\"note\" LIKE $2 ESCAPE '!')")]
+    [InlineData("not contains(Note,'x')", "(q.\"note\" IS NOT NULL AND q.\"note\" NOT LIKE $2 ESCAPE '!')")]
     [InlineData("contains(Note,null)", "FALSE")]
     [InlineData("not contains(Note,null)", "FALSE")]
     // A function of a nullable value is null when it is: guarded as a whole; ne still includes it.

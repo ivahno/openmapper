@@ -97,12 +97,12 @@ public static class ODataQuery
 /// <summary>What the response needs to know about the request: URLs, the raw options (for nextLink), the page size.</summary>
 internal sealed class ODataRequestInfo
 {
-    /// <summary>scheme://host/pathbase/prefix, without a trailing '/'.</summary>
+    /// <summary>The configured absolute service root, or /pathbase/prefix; without a trailing '/'.</summary>
     public required string ServiceRoot { get; init; }
 
     public required string EntitySet { get; init; }
 
-    /// <summary>The request URL without its query string.</summary>
+    /// <summary>The collection's URL without a query string (path-absolute unless a service root is configured).</summary>
     public required string RequestUrl { get; init; }
 
     public required IReadOnlyList<KeyValuePair<string, string>> RawQuery { get; init; }

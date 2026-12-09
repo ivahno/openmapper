@@ -24,12 +24,15 @@ public sealed class HostingTests : IAsyncLifetime
     private HttpClient _client = null!;
     private Func<IReadOnlyList<ComposedStatement>, DataTable[]> _results = _ => [];
     private CannedDialect _dialect = null!;
+    private ODataServiceBuilder _rooted = null!;
+    private readonly List<(LogLevel Level, string Message, Exception? Exception)> _logs = [];
 
     public async Task InitializeAsync()
     {
         var builder = WebApplication.CreateSlimBuilder();
         builder.WebHost.UseTestServer();
         builder.Logging.ClearProviders();
+        builder.Logging.AddProvider(new ListLogger(_logs));
         builder.Services.AddScoped<FakeSession>();
         _app = builder.Build();
         _dialect = new CannedDialect(PostgresDialect.Instance, s => _results(s));
@@ -43,6 +46,14 @@ public sealed class HostingTests : IAsyncLifetime
         odata.MapEntitySet<TProduct, FakeSession>("Products", (q, s, _) => q.ApplyTo(new Sources(s, _dialect).Products()));
         odata.MapEntitySet<TCustomer, FakeSession>("Tenantless", (q, s, user) =>
             throw new ODataException(400, "MissingTenant", "No tenant."));
+        _rooted = _app.MapODataService("/rooted");
+        _rooted.ServiceRoot = new Uri("https://api.example.com/v1/odata/");
+        _rooted.MapEntitySet<TOrder, FakeSession>("Orders", (q, s, _) => q.ApplyTo(new Sources(s, _dialect).Orders()));
+        _rooted.MapEntitySet<TOrder, FakeSession>("Ctes", (q, s, _) =>
+        {
+            var src = new Sources(s, _dialect);
+            return q.ApplyTo(src.Orders(withCte: true)).Expand(o => o.Lines, src.Lines(withCte: true), o => o.Id, l => l.OrderId);
+        });
         await _app.StartAsync();
         _client = _app.GetTestClient();
     }
@@ -78,7 +89,7 @@ public sealed class HostingTests : IAsyncLifetime
         status.Should().Be(HttpStatusCode.OK);
         type.Should().StartWith("application/json");
         response.Headers.GetValues("OData-Version").Should().Equal("4.0");
-        json.GetProperty("@odata.context").GetString().Should().Be("http://localhost/odata/$metadata");
+        json.GetProperty("@odata.context").GetString().Should().Be("/odata/$metadata");
         json.GetProperty("value").EnumerateArray().Select(v => v.GetProperty("name").GetString()).Should().Equal("Orders", "Bare", "Products", "Tenantless");
     }
 
@@ -106,10 +117,10 @@ public sealed class HostingTests : IAsyncLifetime
         status.Should().Be(HttpStatusCode.OK);
         type.Should().Be("application/json; odata.metadata=minimal; odata.streaming=true");
         response.Headers.GetValues("Preference-Applied").Should().Equal("odata.maxpagesize=2");
-        json.GetProperty("@odata.context").GetString().Should().Be("http://localhost/odata/$metadata#Orders(Id,Name)");
+        json.GetProperty("@odata.context").GetString().Should().Be("/odata/$metadata#Orders(Id,Name)");
         json.GetProperty("@odata.count").GetInt64().Should().Be(5);
         json.GetProperty("value").GetRawText().Should().Be("""[{"Id":1,"Name":"a"},{"Id":2,"Name":"b"}]""");
-        json.GetProperty("@odata.nextLink").GetString().Should().Be("http://localhost/odata/Orders?%24select=Id%2CName&%24count=true&foo=bar&%24skip=2");
+        json.GetProperty("@odata.nextLink").GetString().Should().Be("/odata/Orders?%24select=Id%2CName&%24count=true&foo=bar&%24skip=2");
         _dialect.Executed.Last()[^1].Sql.Should().EndWith("LIMIT $2");
     }
 
@@ -118,11 +129,56 @@ public sealed class HostingTests : IAsyncLifetime
     {
         _results = s => [Page((1, "a"), (2, "b"), (3, "c"))];
         var (_, _, json, _) = await GetAsync("/odata/Orders?$select=Id,Name&$top=5&$skip=4", "odata.maxpagesize=2");
-        json.GetProperty("@odata.nextLink").GetString().Should().Be("http://localhost/odata/Orders?%24select=Id%2CName&%24top=3&%24skip=6");
+        json.GetProperty("@odata.nextLink").GetString().Should().Be("/odata/Orders?%24select=Id%2CName&%24top=3&%24skip=6");
 
         _results = s => [Page((1, "a"), (2, "b"))];
         (_, _, json, _) = await GetAsync("/odata/Orders?$select=Id,Name&$top=2", "odata.maxpagesize=2");
         json.TryGetProperty("@odata.nextLink", out _).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task A_forged_Host_header_reaches_no_URL_of_the_payload()
+    {
+        // 210f450 built @odata.context, @odata.nextLink and the service document from the request's Host header.
+        _results = s => s.Count == 2 ? [Table.Count(5), Page((1, "a"), (2, "b"), (3, "c"))] : [Page((1, "a"))];
+        foreach (var url in new[] { "http://attacker.example/odata/Orders?$select=Id,Name&$count=true", "http://attacker.example/odata", "http://attacker.example/odata/Orders(1)?$select=Id,Name" })
+        {
+            var (status, _, json, _) = await GetAsync(url, "odata.maxpagesize=2");
+            status.Should().Be(HttpStatusCode.OK);
+            json.GetRawText().Should().NotContain("attacker").And.Contain("\"@odata.context\":\"/odata/$metadata");
+        }
+    }
+
+    [Fact]
+    public async Task A_configured_service_root_makes_the_URLs_absolute()
+    {
+        _results = s => [Page((1, "a"), (2, "b"), (3, "c"))];
+        var (_, _, json, _) = await GetAsync("http://attacker.example/rooted/Orders?$select=Id,Name", "odata.maxpagesize=2");
+        json.GetProperty("@odata.context").GetString().Should().Be("https://api.example.com/v1/odata/$metadata#Orders(Id,Name)");
+        json.GetProperty("@odata.nextLink").GetString().Should().Be("https://api.example.com/v1/odata/Orders?%24select=Id%2CName&%24skip=2");
+        (_, _, json, _) = await GetAsync("http://attacker.example/rooted");
+        json.GetProperty("@odata.context").GetString().Should().Be("https://api.example.com/v1/odata/$metadata");
+
+        Assert.Throws<ArgumentException>(() => _rooted.ServiceRoot = new Uri("/odata", UriKind.Relative));
+        Assert.Throws<ArgumentException>(() => _rooted.ServiceRoot = new Uri("ftp://example.com/odata"));
+        Assert.Throws<ArgumentException>(() => _rooted.ServiceRoot = new Uri("https://example.com/odata?x=1"));
+        _rooted.ServiceRoot.Should().Be(new Uri("https://api.example.com/v1/odata/"));
+    }
+
+    [Fact]
+    public async Task The_slim_builder_rejects_hosts_outside_AllowedHosts()
+    {
+        // What the native sample relies on besides relative URLs: CreateSlimBuilder wires host filtering.
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Logging.ClearProviders();
+        builder.Configuration["AllowedHosts"] = "localhost;127.0.0.1";
+        await using var app = builder.Build();
+        app.MapODataService("/odata");
+        await app.StartAsync();
+        using var client = app.GetTestClient();
+        (await client.GetAsync("http://localhost/odata")).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await client.GetAsync("http://attacker.example/odata")).StatusCode.Should().Be(HttpStatusCode.BadRequest);
     }
 
     [Fact]
@@ -131,7 +187,7 @@ public sealed class HostingTests : IAsyncLifetime
         _results = s => [Page((7, "g"))];
         var (status, _, json, _) = await GetAsync("/odata/Orders(7)?$select=Id,Name");
         status.Should().Be(HttpStatusCode.OK);
-        json.GetRawText().Should().Be("""{"@odata.context":"http://localhost/odata/$metadata#Orders(Id,Name)/$entity","Id":7,"Name":"g"}""");
+        json.GetRawText().Should().Be("""{"@odata.context":"/odata/$metadata#Orders(Id,Name)/$entity","Id":7,"Name":"g"}""");
 
         _results = s => [Page()];
         (status, _, json, _) = await GetAsync("/odata/Orders(8)");
@@ -162,7 +218,7 @@ public sealed class HostingTests : IAsyncLifetime
         status.Should().Be(HttpStatusCode.OK);
         json.GetProperty("value").GetRawText().Should().Be(
             """[{"Id":1,"Lines":[{"Id":11},{"Id":12}],"Customer":{"Name":"Acme"}},{"Id":2,"Lines":[{"Id":21}],"Customer":null},{"Id":3,"Lines":[],"Customer":null}]""");
-        json.GetProperty("@odata.context").GetString().Should().Be("http://localhost/odata/$metadata#Orders(Id,Lines(Id),Customer(Name))");
+        json.GetProperty("@odata.context").GetString().Should().Be("/odata/$metadata#Orders(Id,Lines(Id),Customer(Name))");
     }
 
     [Fact]
@@ -229,6 +285,37 @@ public sealed class HostingTests : IAsyncLifetime
         status.Should().Be(HttpStatusCode.InternalServerError);
         json.GetProperty("error").GetProperty("code").GetString().Should().Be("ServerError");
         json.GetProperty("error").GetProperty("message").GetString().Should().Be("The request failed on the server.");
+    }
+
+    [Fact]
+    public async Task A_command_timeout_is_a_503_logged_as_one_warning_line()
+    {
+        // 210f450: a generic 500, logged at Error with the whole stack trace, for every request that timed out.
+        _results = s => throw new FakeTimeout();
+        var (status, _, json, _) = await GetAsync("/odata/Orders?$filter=Name ne 'x'");
+        status.Should().Be(HttpStatusCode.ServiceUnavailable);
+        json.GetProperty("error").GetProperty("code").GetString().Should().Be("QueryTimeout");
+        json.GetProperty("error").GetProperty("message").GetString().Should().Be("The query took longer than the service allows; ask for less (a narrower $filter, a smaller $top, fewer $expand).");
+        var entry = _logs.Where(l => l.Level >= LogLevel.Warning).Should().ContainSingle("one line, and nothing at Error").Subject;
+        entry.Level.Should().Be(LogLevel.Warning);
+        entry.Exception.Should().BeNull("no stack trace");
+        entry.Message.Should().Be("OData request for Orders answered 503 QueryTimeout: Execution Timeout Expired.");
+
+        var rows = Assert.ThrowsAsync<ODataException>(() => new Sources(new FakeSession(), _dialect).All(ODataQuery.Parse<TOrder>("$select=Id")).ToListAsync());
+        (await rows).Status.Should().Be(503);
+    }
+
+    [Fact]
+    public async Task A_501_tells_the_client_no_base_query_name_and_logs_the_details()
+    {
+        // 210f450 answered "Test.Data.Orders and Test.Data.Lines both start with WITH …": internal method names.
+        var (status, _, json, _) = await GetAsync("/rooted/Ctes?$expand=Lines");
+        status.Should().Be(HttpStatusCode.NotImplemented);
+        var message = json.GetProperty("error").GetProperty("message").GetString();
+        message.Should().Be("This endpoint can't compose this request; the service's log has the details.");
+        var entry = _logs.Where(l => l.Level >= LogLevel.Warning).Should().ContainSingle("one line, and nothing at Error").Subject;
+        (entry.Level, entry.Exception).Should().Be((LogLevel.Warning, (Exception?)null));
+        entry.Message.Should().StartWith("OData request for Ctes answered 501 NotImplemented: Test.Data.").And.ContainAll("Test.Data.Orders", "Test.Data.Lines", "both start with WITH");
     }
 
     [Fact]

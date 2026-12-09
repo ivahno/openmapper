@@ -59,6 +59,11 @@ which serves the service document and `$metadata`. The tenant comes from the `X-
 the JWT's `tenant` claim when `Auth:Enabled` is true (`Endpoints/Auth.cs`, `Endpoints/Tenant.cs`).
 `Endpoints/RowsEndpoints.cs` shows the same query without the OData envelope (`ToListAsync`).
 
+`@odata.context` and `@odata.nextLink` are path-absolute (`/odata/$metadata#Orders`), so the `Host` header a client
+sends never reaches a payload. Set `OData:ServiceRoot` (`ODataServiceBuilder.ServiceRoot`) to the public URL for
+absolute ones, for example behind a proxy. `AllowedHosts` in `appsettings.json` lets in only `localhost`, `127.0.0.1`
+and `[::1]`; add the names the service answers to when you deploy it.
+
 ## What the build checks it against
 
 | File | Written by | Used by |

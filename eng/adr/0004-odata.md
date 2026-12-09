@@ -281,6 +281,9 @@ The Npgsql 42601 result, OMSQL022 and the numbers come from the author's logs.
     for `$metadata`.
   - **Controllers:** they use the same types through a model binder (`AddControllers().AddODataQueries()`).
   - **Paging:** server-driven paging writes `@odata.nextLink`.
+  - **URLs:** `@odata.context`, `@odata.nextLink` and the service document's URL are path-absolute
+    (`/odata/$metadata#Orders`, which OData JSON 4.01 §4.3 and §4.5.1 allow), or start with
+    `ODataServiceBuilder.ServiceRoot` when it is set. The request's `Host` header never reaches a payload.
 - **D6 — Syntax supported in 1.3.0.**
   - **`$select`:** members, complex paths, `*`.
   - **`$filter` operators:** `eq ne gt ge lt le and or not in has`, arithmetic, parentheses, parameter aliases.
@@ -323,7 +326,20 @@ The Npgsql 42601 result, OMSQL022 and the numbers come from the author's logs.
     capability opt-in.
   - **Limits** (per entity set, overridable): page size and MaxTop 100; MaxNodeCount 100; MaxExpansionDepth 2;
     MaxAnyAllDepth 2; MaxInItems 100; MaxOrderByKeys 5; query length 4096 characters.
-  - **Errors:** client input never produces a 500. A NUL character or a malformed literal is a 400.
+  - **Limits added by the 1.3.0 security review** (overridable unless marked fixed):
+    - MaxNodeCount and MaxAnyAllCount (10) are budgets of the whole request: `$filter`, every `$apply` step, every
+      `$expand` option at every level and every expansion of a parameter alias count together. MaxAnyAllDepth stays a
+      nesting limit within one expression.
+    - MaxFunctionDepth 8 (function calls nested in an expression); MaxApplyTransformations 10.
+    - MaxSqlLength 256 KiB: the SQL of one round trip, checked while it is written. Every dialect template writes each
+      argument once, so the SQL grows linearly with the expression.
+    - At most 2,000 parameters per round trip (fixed: SQL Server refuses more than 2,100).
+    - MaxResponseRows 25,000 (the page and every expanded row; each child statement returns at most one more) and
+      MaxResponseBytes 32 MiB (the buffered JSON).
+    - Inside a lambda, any/all must start from a lambda variable (re-reading the root's collection is quadratic).
+  - **Errors:** client input never produces a 500. A NUL character or a malformed literal is a 400; a limit exceeded
+    is a 400 that names the limit. A query that runs past its command or statement timeout is a 503 (`QueryTimeout`),
+    logged as one warning line. A 501 names nothing internal: the details go to the log.
 - **D9 — Names.** A member's OData name is its JSON name: `[JsonPropertyName]` or the C# name. An assembly attribute
   selects camelCase. Query identifiers match exactly; a case-insensitive match is accepted only when it is
   unambiguous.
