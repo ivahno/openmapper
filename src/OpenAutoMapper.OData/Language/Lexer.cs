@@ -312,7 +312,9 @@ internal sealed class Lexer
 
             _pos = p;
             Length = p - Start;
-            if (!TimeOnly.TryParseExact(Span, _timeFormats, CultureInfo.InvariantCulture, DateTimeStyles.None, out var time))
+            // OData's hours are 00-23 (.NET would read 24:00 as midnight).
+            if (Span[0] > '2' || (Span[0] == '2' && Span[1] > '3')
+                || !TimeOnly.TryParseExact(Span, _timeFormats, CultureInfo.InvariantCulture, DateTimeStyles.None, out var time))
             {
                 throw Error("InvalidLiteral", $"Invalid Edm.TimeOfDay literal '{Span}' (expected e.g. 13:20:00)");
             }

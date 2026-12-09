@@ -114,6 +114,8 @@ public sealed class ODataSqlQuery<T>
         return this;
     }
 
+    internal Language.ODataQueryPlan Plan => _query.Plan;
+
     /// <summary>The statements of one round trip (tests and logs).</summary>
     internal ComposedBatch Compose(int take, bool fetchOneMore) => new SqlComposer(_query.Plan, _source, _expansions).Compose(take, fetchOneMore);
 
