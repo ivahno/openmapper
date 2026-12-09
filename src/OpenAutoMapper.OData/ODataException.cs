@@ -109,6 +109,10 @@ public sealed class ODataLimits
     /// </summary>
     public int MaxResponseRows { get; init; } = 25_000;
 
-    /// <summary>The most JSON one response may buffer, in bytes, expanded children included (a 400 beyond it).</summary>
+    /// <summary>
+    /// The most JSON one response may buffer, in bytes (a 400 beyond it). It bounds memory: an expanded row's JSON is
+    /// counted in its child buffer and again where it is copied into its parent's row or the body, so a response with
+    /// one level of collection expansion is refused at a little over half of it.
+    /// </summary>
     public long MaxResponseBytes { get; init; } = 32L * 1024 * 1024;
 }

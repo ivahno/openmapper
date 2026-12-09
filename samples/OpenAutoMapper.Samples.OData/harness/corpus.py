@@ -790,6 +790,14 @@ def nested_indexof(levels, needle="0"):
     return f"indexof({e},'{needle}')"
 
 
+def nested_indexof_on(levels, field, inner, needle):
+    """nested_indexof over any string member (a lambda path such as l/Product): 2k+1 nested calls, k+1 of them indexof."""
+    e = field
+    for _ in range(levels):
+        e = f"substring({field},indexof({e},'{inner}'))"
+    return f"indexof({e},'{needle}')"
+
+
 def nested_indexof_value(levels, number, needle="0"):
     e = number
     for _ in range(levels):
@@ -815,6 +823,12 @@ CASES += [
     Case("indexof-nested-in-any-and-expand", "/odata/Orders",
          {"$filter": "Lines/any(l: indexof(substring(l/Product,indexof(l/Product,'g')),'g') eq 0)", "$select": "Id",
           "$expand": "Lines($filter=indexof(substring(Product,indexof(Product,'d')),'d') eq 0;$select=Id)"}, stage=S9, collation=True),
+    # Every nesting limit at its maximum at once: 4 indexof (7 calls, SQL Server subqueries) inside any/all nested 2 deep,
+    # and in a $filter of an expansion at depth 2. Both databases must accept the statement.
+    Case("nesting-limits-all-at-their-maximum", "/odata/Customers",
+         {"$filter": "Orders/any(o: o/Lines/any(l: " + nested_indexof_on(3, "l/Product", "g", "t") + " ge 0))", "$select": "Id",
+          "$expand": "Orders($select=Id;$expand=Lines($select=Id;$filter=" + nested_indexof_on(3, "Product", "g", "t") + " ge 0))"},
+         stage=S9, collation=True),
     Case("err-indexof-nested-too-deep", "/odata/Orders", {"$filter": nested_indexof(4) + " eq 0"}, status=400, stage=S9),
     Case("err-indexof-bomb-10", "/odata/Orders", {"$filter": nested_indexof(10) + " eq 1", "$select": "Id"}, status=400, stage=S9),
 

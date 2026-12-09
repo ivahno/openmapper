@@ -281,6 +281,47 @@ public sealed class FakeSession : ISqlSession
     public DbCommand CreateCommand(string sql) => throw new NotSupportedException("The fake session runs no commands.");
 }
 
+/// <summary>A session whose closed connection fails to open with <paramref name="failure"/>.</summary>
+public sealed class ClosedSession(Exception failure) : ISqlSession
+{
+    public DbConnection Connection { get; } = new FailingConnection(failure);
+
+    public DbTransaction? Transaction => null;
+
+    public int? CommandTimeout => null;
+
+    public DbCommand CreateCommand(string sql) => throw new NotSupportedException("The closed session runs no commands.");
+}
+
+[SuppressMessage("Design", "CA1063:Implement IDisposable correctly", Justification = "Nothing to dispose.")]
+internal sealed class FailingConnection(Exception failure) : DbConnection
+{
+    [AllowNull]
+    public override string ConnectionString { get; set; } = "";
+
+    public override string Database => "fake";
+
+    public override string DataSource => "fake";
+
+    public override string ServerVersion => "0";
+
+    public override ConnectionState State => ConnectionState.Closed;
+
+    public override void ChangeDatabase(string databaseName)
+    {
+    }
+
+    public override void Close()
+    {
+    }
+
+    public override void Open() => throw failure;
+
+    protected override DbTransaction BeginDbTransaction(IsolationLevel isolationLevel) => throw new NotSupportedException();
+
+    protected override DbCommand CreateDbCommand() => throw new NotSupportedException();
+}
+
 [SuppressMessage("Design", "CA1063:Implement IDisposable correctly", Justification = "Nothing to dispose.")]
 internal sealed class FakeConnection : DbConnection
 {

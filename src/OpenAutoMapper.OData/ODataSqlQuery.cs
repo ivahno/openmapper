@@ -251,6 +251,8 @@ public sealed class ODataSqlQuery<T>
                 return new ODataResponse(200, ODataJson.ContentType, body);
             }
 
+            // Opening the connection stays outside the classification: a connect or pool timeout is the server's
+            // failure (a 500, logged with its stack), not a query the client should narrow.
             var connection = _source.Session.Connection;
             var opened = await EnsureOpenAsync(connection, cancellationToken).ConfigureAwait(false);
             try
@@ -261,6 +263,14 @@ public sealed class ODataSqlQuery<T>
                     return await ReadAsync(composed.Reader, batch, body, cancellationToken).ConfigureAwait(false);
                 }
             }
+            catch (DbException e) when (_source.Dialect.IsDataError(e))
+            {
+                throw DataError(e);
+            }
+            catch (DbException e) when (!cancellationToken.IsCancellationRequested && _source.Dialect.IsTimeout(e))
+            {
+                throw Timeout(e);
+            }
             finally
             {
                 if (opened)
@@ -268,16 +278,6 @@ public sealed class ODataSqlQuery<T>
                     await connection.CloseAsync().ConfigureAwait(false);
                 }
             }
-        }
-        catch (DbException e) when (_source.Dialect.IsDataError(e))
-        {
-            body.Dispose();
-            throw DataError(e);
-        }
-        catch (DbException e) when (!cancellationToken.IsCancellationRequested && _source.Dialect.IsTimeout(e))
-        {
-            body.Dispose();
-            throw Timeout(e);
         }
         catch
         {

@@ -511,4 +511,15 @@ public class HardeningTests(ITestOutputHelper output)
         d.IsTimeout(new PostgresException("division by zero", "ERROR", "ERROR", "22012")).Should().BeFalse();
         d.IsTimeout(new NpgsqlException("Exception while reading from stream", new IOException())).Should().BeFalse();
     }
+
+    [Fact]
+    public async Task A_timeout_while_opening_the_connection_stays_a_server_failure()
+    {
+        // A connect or pool timeout looks like a command timeout to the driver; it isn't the client's query.
+        var dialect = new CannedDialect(PostgresDialect.Instance, _ => [Orders(1)]);
+        var q = Composer.Query<TOrder>("$select=Id").ApplyTo(new Sources(new ClosedSession(new FakeTimeout()), dialect).Orders());
+        await Assert.ThrowsAsync<FakeTimeout>(() => q.ExecuteAsync(null, CancellationToken.None));
+        await Assert.ThrowsAsync<FakeTimeout>(() => q.ToListAsync());
+        dialect.Executed.Should().BeEmpty();
+    }
 }
