@@ -309,7 +309,7 @@ Reported by the SQL generators (`OpenAutoMapper.Sql.SqlServer`, `OpenAutoMapper.
 | Code | Meaning | Usual fix |
 |---|---|---|
 | OMSQL001 | The SQL doesn't parse (T-SQL, SQL Server 2022 syntax), or contains `GO` (a tool's batch separator, not T-SQL). | Fix the SQL; the message gives the line and column. Split batches into several methods. |
-| OMSQL002 | Unsupported method shape: not `partial`, a containing type that isn't partial or is generic, no `ISqlSession`/`SqlServerSession` first or `CancellationToken` last, `ref`/`out` parameters, an unsupported return type, a `SqlSource<T>` method that takes `ISqlSession` or a `CancellationToken` or whose `T` isn't a class or record, SQL that returns no rows behind a method that expects rows, or `Task<int>` (a row count) on SQL whose last statement isn't an INSERT, UPDATE, DELETE or MERGE (`PRINT`, `SET`, `COMMIT` and the end of a `TRY` block reset `@@ROWCOUNT`). | Declare `static partial Task<...> M(ISqlSession session, ..., CancellationToken ct)` in a partial type; for a row count, end the SQL (each `IF`/`ELSE` branch) with the data modification. |
+| OMSQL002 | Unsupported method shape: not `partial`, a containing type that isn't partial or is generic, no `ISqlSession`/`SqlServerSession` first or `CancellationToken` last, `ref`/`out` parameters, an unsupported return type, a `SqlSource<T>` method that takes `ISqlSession` or a `CancellationToken` or whose `T` isn't a class or record, SQL that returns no rows behind a method that expects rows, `Task<int>` (a row count) on SQL whose last statement isn't an INSERT, UPDATE, DELETE or MERGE (`PRINT`, `SET`, `COMMIT` and the end of a `TRY` block reset `@@ROWCOUNT`), or (SQL Server) a result column that matches two members only ignoring underscores (`item_id` with members `ItemId` and `Item_Id`). | Declare `static partial Task<...> M(ISqlSession session, ..., CancellationToken ct)` in a partial type; for a row count, end the SQL (each `IF`/`ELSE` branch) with the data modification; alias an ambiguous column to the member's exact name. |
 | OMSQL003 | The SQL uses a parameter the method doesn't declare. | Add the method parameter (names match without `@`, case-insensitively). |
 | OMSQL004 | A method parameter isn't used by the SQL. | Remove it or use it. |
 | OMSQL005 | A parameter's SQL type can't be inferred (it isn't compared with or assigned to a column, e.g. inside a function call or a procedure argument). | Add `[SqlParam("varchar(20)")]` (or `IsTableType = true` with the table type name). |
@@ -326,12 +326,31 @@ Reported by the SQL generators (`OpenAutoMapper.Sql.SqlServer`, `OpenAutoMapper.
 | OMSQL016 | Unknown SQL Server type name in metadata or `[SqlParam]`. | Fix the type name. |
 | OMSQL017 | A parameter meets columns of different types. | Choose one with `[SqlParam("...")]`. |
 | OMSQL018 | The generator failed on this method (a generator bug). | Please report it with the SQL. |
-| OMSQL019 | Two result columns have the same name. | Give each a distinct alias. |
+| OMSQL019 | Two result columns have the same name, or two columns meet one member (`item_id` and `ItemId` both fill `ItemId`: columns match members ignoring case and underscores). | Give each a distinct alias, or drop one. |
 | OMSQL020 | The SQL is a constant, a concatenation or an interpolation instead of a string literal. | Write the SQL as a literal on the attribute (raw `"""` and verbatim `@""` literals work). For SQL built at runtime, use `[SqlReader]`. |
 | OMSQL021 | Warning (PostgreSQL): the query has no description, or its SQL or parameter types changed since it was described, so its result is mapped by name and checked when it runs. | Run `oam sql prepare` and build again (see [PostgreSQL](postgres.md)). |
 | OMSQL022 | A method takes `ISqlSession` and the project has both the SQL Server and the PostgreSQL generator. | Take `SqlServerSession` or `PostgresSession`. |
 | OMSQL023 | A method returning `SqlSource<T>` has SQL that isn't a single `SELECT` (several statements, a data modification, `WITH XMLNAMESPACES`). | Keep one `SELECT`; OData composes around it. |
 | OMSQL024 | A method returning `SqlSource<T>` sorts, pages or redirects its rows at the top level of its SQL: `ORDER BY`, `TOP`, `OFFSET`/`FETCH`, `LIMIT`, `INTO`, `FOR` or `OPTION`. | Drop it (OData sorts and pages around the query), or move it into a subquery or CTE. |
+
+Result columns meet members by name, ignoring case and underscores (`created_at` fills `CreatedAt`), on both providers;
+a column with a member's exact name (ignoring case) wins. Until 1.3.0 the SQL Server generator ignored case only.
+
+## OData diagnostics (OMODATA)
+
+Reported by the OData generator (`OpenAutoMapper.OData`) on `[ODataEntity]` types. All are errors, and a type with an
+error gets no generated code. See [OData](odata.md).
+
+| Code | Meaning | Fix |
+|---|---|---|
+| OMODATA001 | The type, or a type containing it, isn't `partial`. | Add `partial`. |
+| OMODATA002 | The type is generic, or nested in a generic type. | Use a non-generic type. |
+| OMODATA003 | No key: no `[Key]` member (System.ComponentModel.DataAnnotations) and no member named `Id`, or the key is nullable. | Mark a non-nullable member `[Key]`, or name it `Id`. |
+| OMODATA004 | A member's type can't be exposed: not a supported scalar (`bool`, `byte`, `short`, `int`, `long`, `float`, `double`, `decimal`, `string`, `Guid`, `DateTime`, `DateTimeOffset`, `DateOnly`, `TimeOnly`, an enum over `byte`, `short`, `int` or `long`), an `[ODataEntity]`, or a list of one. There are no complex types. | Change the type, or mark the member `[ODataIgnore]`. |
+| OMODATA005 | Two members have the same OData name (`[JsonPropertyName]` or the C# name). | Rename one with `[JsonPropertyName]`, or mark it `[ODataIgnore]`. |
+| OMODATA006 | The type is `static` or `abstract`. | Use a concrete type. |
+| OMODATA007 | No constructor the generated reader can call: none is parameterless, and none has parameters that all match members by name. | Add one. |
+| OMODATA008 | An OData name isn't an identifier: a letter or `_`, then letters, digits or `_`, at most 128 characters. | Change the `[JsonPropertyName]`. |
 
 ## Suppressing Diagnostics
 

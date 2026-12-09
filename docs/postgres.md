@@ -100,6 +100,9 @@ transaction and an optional timeout in seconds. You own the connection.
 Snake_case columns map to PascalCase members: `item_id` reads into `ItemId` (names are compared ignoring case, then
 also ignoring underscores), so no aliases are needed.
 
+A `byte` member reads a `smallint` column (PostgreSQL has no one-byte integer). The read is checked, as for an enum:
+a value outside 0–255 throws instead of wrapping.
+
 ## Keeping descriptions current
 
 The description of a query is keyed by its SQL and its parameter types: change either, and the build warns

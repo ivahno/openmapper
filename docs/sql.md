@@ -141,14 +141,14 @@ A `[Sql]` method is `static partial` in a `partial` (non-generic) type. It takes
 | `Task<int>`, `Task<long>`, `Task<string?>`, ... | A scalar: the first column of the first row (`SELECT COUNT(*) ...`, `OUTPUT INSERTED.Id`). |
 | `Task<int>` on SQL that returns no rows | The number of rows the last INSERT, UPDATE, DELETE or MERGE changed. It works under `SET NOCOUNT ON`. |
 | `Task` | Runs the SQL, returns nothing. |
-| `SqlSource<T>` | Runs nothing: a base query that OData composes around (see below). |
+| `SqlSource<T>` | Runs nothing: a base query that [OData](odata.md) composes around (see below). |
 
 `Task<int>` is a row count only when the statement that runs last modifies data: `PRINT`, `SET`, `COMMIT` and the
 end of a `TRY` block reset the count, so SQL that ends with one is an error (OMSQL002), not a silent 0.
 
 ### Base queries for OData (`SqlSource<T>`)
 
-A method that returns `SqlSource<T>` describes its query without running it, so it is synchronous: it takes the
+A method that returns `SqlSource<T>` is the base query of an [OData](odata.md) entity set. It describes its query without running it, so it is synchronous: it takes the
 provider's session (`SqlServerSession` or `PostgresSession`, not `ISqlSession`, because the SQL dialect is fixed at
 build time), then the SQL's parameters, and no `CancellationToken`. OData wraps the query as a derived table
 (`SELECT … FROM (<base>) AS q WHERE … ORDER BY …`), so the build checks more than for other methods:

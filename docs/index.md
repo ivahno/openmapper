@@ -8,6 +8,8 @@ nav_order: 1
 
 Welcome to the OpenAutoMapper documentation. OpenAutoMapper is a Native AOT-first, high-performance object mapper for .NET, powered by Roslyn source generators.
 
+> **New in 1.3:** [OData](odata.md) over view models: `$filter`, `$orderby`, `$expand`, `$apply`, paging and `$metadata`, composed as parameterized SQL around a build-time-checked `[Sql]` query and served by a minimal API that publishes with Native AOT.
+>
 > **New in 1.2:** [PostgreSQL](postgres.md) (`OpenAutoMapper.Sql.Postgres`): queries checked at build time against what PostgreSQL itself describes, Native AOT with Npgsql. Since 1.1: [SQL Mapping](sql.md), build-time SQL without an ORM, and [the `oam` tool](cli.md).
 
 ## Why OpenAutoMapper?

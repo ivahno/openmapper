@@ -1,0 +1,575 @@
+---
+layout: default
+title: OData
+nav_order: 12
+---
+
+# OData
+
+`OpenAutoMapper.OData` serves OData queries over your view models: `$select`, `$filter`, `$orderby`, `$expand`,
+`$apply` (group by and aggregate), `$top`, `$skip`, `$count`, server-driven paging and `$metadata`, so that grids,
+generic OData clients and your own front end can query an API without an endpoint per query.
+
+It is native. Each request becomes one batch of parameterized SQL, composed around a base query that you write
+with [`[Sql]`](sql.md) and that the build checks against the database. The code that reads rows and writes JSON is
+generated at build time. Nothing is reflected or compiled at runtime, so a minimal API that uses it publishes with
+Native AOT.
+
+Why not Microsoft.AspNetCore.OData? It applies a query as LINQ built at runtime over an `IQueryable`, and EF Core can't
+run such queries under Native AOT. Microsoft's page on Native AOT support in ASP.NET Core lists MVC and OData as not
+supported. This library takes the other route: everything a request can name is a member of a view model, which the
+generator knows at build time, so the request is data that generated code interprets.
+
+| Package | What it holds |
+|---|---|
+| `OpenAutoMapper.OData` | `[ODataEntity]` and its generator, the query parser, the SQL composer, the JSON and `$metadata` writers. No ASP.NET Core and no database driver. |
+| `OpenAutoMapper.OData.AspNetCore` | `MapODataService` and `MapEntitySet` for minimal APIs. Brings `OpenAutoMapper.OData` and its generator. |
+
+You also need a SQL provider: `OpenAutoMapper.Sql.Postgres` or `OpenAutoMapper.Sql.SqlServer`.
+
+## Requirements
+
+- .NET SDK 10.0.100 or later to build. Projects can target net8.0, net10.0 or net11.0.
+- ASP.NET Core minimal APIs. Controllers aren't supported.
+- SQL Server: `InvariantGlobalization=false`, as for any SQL Server project (see [SQL Mapping](sql.md#requirements)).
+
+## Install
+
+```sh
+dotnet add package OpenAutoMapper.OData.AspNetCore
+dotnet add package OpenAutoMapper.Sql.Postgres        # or OpenAutoMapper.Sql.SqlServer
+dotnet tool install -g OpenAutoMapper.Cli             # oam: describes PostgreSQL queries, scaffolds SQL Server metadata
+```
+
+## Walk-through
+
+The example serves orders and their lines, per tenant, from PostgreSQL. The SQL Server variant differs only where
+shown. The complete, runnable version is the [sample](#sample).
+
+<!-- API: update after simplification -->
+### 1. The view model
+
+The view model is the OData contract. Mark it `[ODataEntity]` and make it `partial`: the OData generator implements
+`IODataEntity<T>` on it (the member table, a JSON writer for the selected members, a reader, and its `$metadata`).
+
+```csharp
+using System.ComponentModel.DataAnnotations;
+using OpenAutoMapper.OData;
+
+namespace Shop;
+
+[ODataEntity]
+public sealed partial record OrderDto
+{
+    [Key] public int Id { get; init; }
+    public string Number { get; init; } = "";
+    public decimal Total { get; init; }
+    public OrderStatus Status { get; init; }
+    public DateTimeOffset CreatedAt { get; init; }
+    public int CustomerId { get; init; }
+    public string CustomerName { get; init; } = "";
+    public string? Note { get; init; }
+
+    public List<OrderLineDto> Lines { get; init; } = [];   // a navigation: written only when expanded
+}
+
+[ODataEntity]
+public sealed partial record OrderLineDto
+{
+    [Key] public int Id { get; init; }
+    public int OrderId { get; init; }
+    public string Product { get; init; } = "";
+    public int Quantity { get; init; }
+}
+
+public enum OrderStatus { New, Paid, Shipped, Cancelled }
+```
+
+- **Members.** Every public property with a public getter is an OData property, in declaration order (base types
+  first). Its name is its `[JsonPropertyName]`, else the C# name. `[ODataIgnore]` or `[JsonIgnore]` leaves a member
+  out.
+- **Types.** `bool`, `byte`, `short`, `int`, `long`, `float`, `double`, `decimal`, `string`, `Guid`, `DateTime`,
+  `DateTimeOffset`, `DateOnly`, `TimeOnly`, enums over `byte`, `short`, `int` or `long`, and their nullable forms.
+  Any other type is error OMODATA004: there are no complex (nested) types.
+- **Navigations.** A member typed as another `[ODataEntity]`, or as `List<T>`, `IReadOnlyList<T>`, `IList<T>`,
+  `ICollection<T>`, `IEnumerable<T>` or `T[]` of one, is a navigation. It is absent from the payload unless the request
+  expands it.
+- **Key.** The member marked `[Key]`, else the one named `Id`. It can't be nullable. Lookup by key (`Orders(5)`) needs a
+  single key member.
+- **Construction.** The generated reader calls the parameterless constructor, or a constructor whose parameters all
+  match members by name, and sets the rest through `init` or `set` accessors.
+- **Namespace.** The C# namespace is the `$metadata` namespace (`Default` for the global namespace).
+
+### 2. The base query
+
+The base query is a `[Sql]` method that returns `SqlSource<T>`. It runs nothing: it describes the SQL, and OData
+wraps it as `SELECT … FROM (<base>) AS q WHERE … ORDER BY …`. Put the mandatory filters in it, such as the tenant, as
+ordinary parameters: every request composes around them and can only narrow the result.
+
+```csharp
+using OpenAutoMapper.Sql;
+using OpenAutoMapper.Sql.Postgres;
+
+namespace Shop.Data;
+
+public static partial class OrderData
+{
+    [Sql("""
+        SELECT o.id, o.number, o.total, o.status, o.created_at, o.customer_id, c.name AS customer_name, o.note
+        FROM orders o JOIN customers c ON c.id = o.customer_id
+        WHERE o.tenant_id = @tenantId
+        """)]
+    public static partial SqlSource<OrderDto> Orders(PostgresSession session, int tenantId);
+
+    [Sql("SELECT l.id, l.order_id, l.product, l.quantity FROM order_lines l WHERE l.tenant_id = @tenantId")]
+    public static partial SqlSource<OrderLineDto> Lines(PostgresSession session, int tenantId);
+}
+```
+
+On SQL Server, write the same SQL over `dbo.` tables and take a `SqlServerSession`
+(`using OpenAutoMapper.Sql.SqlServer;`).
+
+The rules (details in [SQL Mapping](sql.md#base-queries-for-odata-sqlsourcet)):
+
+- The method is synchronous. It takes the provider's session type (not `ISqlSession`), then the SQL's parameters, and
+  no `CancellationToken`.
+- The SQL is a single `SELECT` (OMSQL023). Its top level has no `ORDER BY`, no paging (`TOP`, `LIMIT`,
+  `OFFSET`/`FETCH`) and no `INTO` (OMSQL024). Subqueries and CTEs may use them.
+- Every column has a unique, explicit name (OMSQL008, OMSQL009, OMSQL019).
+- Columns meet members by name, ignoring case and underscores: `customer_name` fills `CustomerName`. Every scalar
+  member needs a column (OMSQL010, OMSQL011, OMSQL012). Navigations bind to no column.
+- An enum member reads an integer column holding the enum's numbers.
+- On SQL Server, a `WITH` list is moved in front of the composed statement, because SQL Server can't nest a CTE in a
+  derived table. PostgreSQL nests it as written.
+
+### 3. Let the build check the SQL
+
+**PostgreSQL** describes each query without running it. `oam sql prepare` asks it and writes the answer into your
+project as `SqlDescriptions.cs`. Commit that file. The build then checks every column against the view model:
+
+```sh
+export SHOP_PG='Host=localhost;Database=shop;Username=app;Password=...'
+oam sql prepare --project . --connection-env SHOP_PG            # after changing a query or the schema
+oam sql prepare --project . --connection-env SHOP_PG --check    # in CI: exit 1 when the file is out of date
+```
+
+Until a query is described, it builds with warning OMSQL021, and calling the method throws
+`InvalidOperationException`, so its entity set answers 500. See [PostgreSQL](postgres.md).
+
+**SQL Server** needs the table metadata, written by `oam sql scaffold`. The generator parses the SQL and binds it to
+the metadata, so a changed query needs nothing more:
+
+```sh
+export SHOP_SQL='Server=localhost;Database=shop;Integrated Security=true;TrustServerCertificate=true'
+oam sql scaffold --connection-env SHOP_SQL --metadata-only --output Data           # writes Data/SqlMetadata.cs
+oam sql scaffold --connection-env SHOP_SQL --metadata-only --force --output Data   # after a migration
+```
+
+See [The oam Tool](cli.md).
+
+<!-- API: update after simplification -->
+### 4. The endpoints
+
+```csharp
+using Npgsql;
+using OpenAutoMapper.OData;
+using OpenAutoMapper.Sql.Postgres;
+using Shop;
+using Shop.Data;
+
+var builder = WebApplication.CreateSlimBuilder(args);
+
+// One session per request over a pooled data source. The connection starts closed: OData opens it for the request.
+builder.Services.AddSingleton(new NpgsqlSlimDataSourceBuilder(builder.Configuration.GetConnectionString("shop")!).Build());
+builder.Services.AddScoped(sp => sp.GetRequiredService<NpgsqlDataSource>().CreateConnection());
+builder.Services.AddScoped(sp => new PostgresSession(sp.GetRequiredService<NpgsqlConnection>(), commandTimeout: 30));
+
+var app = builder.Build();
+
+var odata = app.MapODataService("/odata");      // the service document and /odata/$metadata
+odata.MapEntitySet<OrderDto, PostgresSession>("Orders", (q, session, user) =>
+{
+    var tenant = user.TenantId();
+    return q.ApplyTo(OrderData.Orders(session, tenant))
+            .Expand(o => o.Lines, OrderData.Lines(session, tenant), o => o.Id, l => l.OrderId);
+});
+odata.MapEntitySet<OrderLineDto, PostgresSession>("OrderLines", (q, session, user) =>
+    q.ApplyTo(OrderData.Lines(session, user.TenantId())));
+
+app.Run();
+```
+
+Each entity set answers `GET /odata/Orders` (the collection), `GET /odata/Orders/$count` (the number of matching
+rows, as `text/plain`; takes `$filter`) and `GET /odata/Orders(5)` or `Orders(Id=5)` (one entity or 404; takes
+`$select` and `$expand`). The handler gets the validated query, the session (from the request's services) and the
+request's `ClaimsPrincipal`. The library then sends the count, the expanded children and the page in one round trip.
+
+`.Expand(navigation, childSource, parentKey, childKey)` declares where a navigation's rows come from, for `$expand`
+and for `any`/`all`; the library doesn't infer joins. Give child sources the same mandatory parameters as the parent.
+A request that names a navigation with no declared source answers 501.
+
+```sh
+curl -G -H 'X-Tenant: 1' http://localhost:5080/odata/Orders --data-urlencode '$select=Number,Total' \
+  --data-urlencode '$filter=Total gt 100' --data-urlencode '$orderby=Total desc' -d '$top=5' -d '$count=true'
+```
+
+```json
+{"@odata.context":"http://localhost:5080/odata/$metadata#Orders(Number,Total)","@odata.count":2,
+ "value":[{"Number":"SO-0003","Total":300.00},{"Number":"SO-0001","Total":120.00}]}
+```
+
+<!-- API: update after simplification -->
+### 5. Authentication and tenant parameters
+
+Take mandatory parameters such as the tenant from the authenticated user, never from the query string. The sample's
+`TenantId()` reads a `tenant` claim and throws `ODataException(403, …)` when there is none; an `ODataException`
+thrown while handling a request becomes an OData error with its status.
+
+Microsoft's page on Native AOT support in ASP.NET Core lists JWT bearer as the only authentication scheme supported
+under Native AOT. Register it as usual (`AddAuthentication().AddJwtBearer(…)`, `UseAuthentication()`,
+`UseAuthorization()`), then require it for the whole service:
+
+```csharp
+var odata = app.MapODataService("/odata");
+odata.RequireAuthorization("tenant");   // every endpoint of the service, $metadata and the service document included
+```
+
+The service builder is an `IEndpointConventionBuilder`, so endpoint conventions apply to every endpoint it maps. The
+sample tests JWT under Native AOT with a symmetric signing key only; an authority or a JWKS endpoint hasn't been tested
+under Native AOT here.
+
+<!-- API: update after simplification -->
+### 6. Without HTTP
+
+`ODataQuery.Parse<T>` parses a query without a request, and `ToListAsync` materializes the page as view models:
+
+```csharp
+var query = ODataQuery.Parse<OrderDto>("$filter=Total gt 100&$orderby=CreatedAt desc&$top=20&$select=Id,Number,Total");
+List<OrderDto> orders = await query.ApplyTo(OrderData.Orders(session, tenantId)).ToListAsync(cancellationToken);
+```
+
+- It returns at most the page size (100 by default), or `$top` if smaller, with no next-page marker.
+- Members outside `$select` keep their defaults, and navigations stay as initialized. `$expand`, `$apply` and `$count`
+  throw `ODataException` (NotSupported).
+- Every client mistake is an `ODataException` with `Status`, `Code`, `Message` and `Target`. Catch it in your own
+  endpoints.
+- `Parse(string)` percent-decodes names and values but keeps `+` as `+`. From an ASP.NET Core request, pass the decoded
+  pairs instead: `ODataQuery.Parse<OrderDto>(ctx.Request.Query.Select(p => KeyValuePair.Create(p.Key, p.Value.ToString())))`.
+
+## Supported syntax
+
+This is the complete list. Anything else is a 400 that names the feature (code `NotSupported`), or a 400 for an
+unknown name.
+
+**Query options.** Names are case-insensitive and the `$` is optional, so `top=5` is `$top=5`. Other options without a
+`$` are ignored, and kept in `@odata.nextLink`. An option given twice (also as `$top` and `top`) is a 400.
+
+| Option | Accepted |
+|---|---|
+| `$select` | Property names and `*`. A navigation only together with its `$expand`. |
+| `$filter` | Expressions, below. |
+| `$orderby` | Property names, each optionally `asc` or `desc`. At most 5 keys. |
+| `$top`, `$skip` | Non-negative integers. `$top` is at most 100. |
+| `$count` | `true` or `false`. Also the `/$count` route. |
+| `$expand` | Navigation names, each with optional `(…)` options separated by `;`. |
+| `$apply` | `filter`, `groupby` and `aggregate`, below. |
+| `$format` | `json`, or a value starting with `application/json`. |
+| `@name` | Parameter aliases, used in `$filter`. |
+
+**Operators**, lowercase only:
+
+| Kind | Operators |
+|---|---|
+| Logical | `and`, `or`, `not`, parentheses |
+| Comparison | `eq`, `ne`, `gt`, `ge`, `lt`, `le` |
+| Membership | `in` with a list of literals: `Id in (1,2,3)`, `Status in ('New','Paid')`. At most 100 items. |
+| Flags | `has` with an enum literal: `Tags has 'Gift'`, `Tags has Shop.OrderTags'Gift,Express'` |
+| Arithmetic | `add`, `sub`, `mul`, `div`, `mod` (not on `double` or `float`), unary `-` |
+
+A Boolean member is a condition on its own: `$filter=IsGift`, `$filter=not IsGift`.
+
+**Functions**, lowercase only:
+
+| Kind | Functions |
+|---|---|
+| String | `contains`, `startswith`, `endswith` (the second argument must be a string literal), `indexof`, `length`, `substring` (2 or 3 arguments), `tolower`, `toupper`, `trim`, `concat` (2 arguments) |
+| Date and time | `year`, `month`, `day` (of a date or a date-time), `hour`, `minute`, `second` (of a time or a date-time), `date`, `time` (of a date-time), `now()` |
+| Math | `round`, `floor`, `ceiling` |
+| Collections | `Nav/any(x: …)`, `Nav/any()`, `Nav/all(x: …)` over a collection navigation. Inside, `x/Member` is the child's member and a bare name is the parent's. Nested at most 2 deep. |
+
+**Literals:**
+
+| Type | Example |
+|---|---|
+| String | `'O''Brien'` (a quote is doubled) |
+| Integer | `42`, `-7`, `99999999999` |
+| Decimal | `1.5`, `12345678901234567890.5` |
+| Double | `1.5e3` |
+| Boolean, null | `true`, `false`, `null` |
+| Date | `2026-01-02` |
+| DateTimeOffset | `2026-01-02T03:04:05Z`, `2026-01-02T03:04:05.123+02:00` (send `+` as `%2B`) |
+| TimeOfDay | `13:20`, `13:20:00`, `09:07:13.5` (hours 00–23) |
+| Guid | `01234567-89ab-cdef-0123-456789abcdef`, without quotes |
+| Enum | `'Paid'`, `'2'` (a member's value), `'Gift,Express'` (flags), or qualified: `Shop.OrderStatus'Paid'` |
+| Alias | `@x`, given as `&@x=5`. An alias given no value is `null`. An alias's value can't refer to another alias. |
+
+**`$expand` options.** On a collection navigation: `$select`, `$filter`, `$orderby`, `$top`, `$skip`, `$count`,
+`$expand`. On a single-valued navigation: `$select` and `$expand`. At most 2 levels deep.
+
+```
+$expand=Lines($filter=Quantity gt 1;$orderby=Quantity desc;$top=2;$select=Product,Quantity;$count=true)
+$expand=Lines($select=Id;$expand=Product($select=Name)),Customer($select=Name)
+```
+
+**`$apply`.** Any number of `filter(…)` steps, then at most one `groupby((…))` or `aggregate(…)`, chained with `/`.
+Nothing may follow `groupby` or `aggregate`.
+
+```
+$apply=groupby((Status),aggregate(Total with sum as Sum,$count as Count))
+$apply=filter(Total gt 100)/groupby((Status,CustomerId))
+$apply=aggregate(Total with average as Avg,Total with max as Max,CustomerName with countdistinct as Customers)
+```
+
+Aggregates are `$count as X` and `Member with sum|average|min|max|countdistinct as X`. `sum` and `average` need a
+number; `min` and `max` refuse `Guid` and `bool`. After `$apply`, `$filter`, `$orderby`, `$select`, `$top`, `$skip`
+and `$count` apply to its output, whose properties are the grouping properties and the aliases (matched exactly).
+`$apply` can't be combined with `$expand`.
+
+**Names.** A property or navigation name matches exactly, or ignoring case when that is unambiguous (`total` finds
+`Total`).
+
+**Lookup by key.** `Orders(5)`, `Orders(Id=5)`, `Products('ABC')`, `Things(01234567-89ab-cdef-0123-456789abcdef)`.
+The key member is an integer, a string or a GUID.
+
+## Semantics
+
+### Nulls
+
+The library applies OData's null rules on both providers, by rewriting the filter with explicit `IS NULL` guards
+before it becomes SQL:
+
+- `eq` and `ne` treat null as a value: `Note eq null` finds nulls, and `Note ne 'GIFT'` includes null notes.
+- `gt`, `ge`, `lt` and `le` with a null operand are false.
+- `and`, `or` and `not` are three-valued, and a function or arithmetic with a null argument is null.
+- `$filter` keeps a row only when the expression is true.
+
+So `not(Total gt 5)` keeps rows whose `Total` is null, while `not contains(Note,'gift')` drops rows whose `Note` is
+null.
+
+In `$orderby`, nulls come first in ascending order and last in descending order, on both providers.
+
+### Strings and collation
+
+String comparisons, `contains`, `startswith`, `endswith` and the order of strings follow the database's collation.
+SQL Server's default collation (`SQL_Latin1_General_CP1_CI_AS`) is case-insensitive. PostgreSQL's usual ones
+(`en_US.utf8`, `C`) are case-sensitive: `contains(CustomerName,'acme')` doesn't match `Acme Corp`. Use
+`contains(tolower(CustomerName),'acme')` where case must not matter. Such an expression can't use an ordinary index.
+
+`contains`, `startswith` and `endswith` become `LIKE` with the text as a parameter. `%`, `_` and `\` (and `[` on SQL
+Server) in it match themselves.
+
+### Numbers
+
+- A literal is converted to the type of the member it is compared with when no information is lost, so the parameter
+  matches the column. A literal that doesn't fit (`Id eq 99999999999` on an `int`) keeps its own type.
+- `div` of two integers is integer division. Division by a literal zero is a 400. Division by zero in the data, an
+  overflow or an invalid function argument is a 400 with code `DataError`.
+- `round` rounds halves away from zero on both providers.
+- Decimals are written as JSON numbers with the scale the database returns (`300.00`). `average` of a decimal has the
+  database's scale, so it differs between providers. Integers, including `Int64`, are JSON numbers. Doubles that
+  aren't finite are written as `"NaN"`, `"INF"` and `"-INF"`.
+- Aggregates: `$count` and `countdistinct` are `Edm.Int64`, `sum` of an integer is `Edm.Int64`, `average` of an
+  integer is `Edm.Double`, and otherwise the member's own type.
+
+### Dates, times and time zones
+
+- `DateTimeOffset` literals carry an offset and compare as instants.
+- `year`, `month`, `day`, `hour`, `minute`, `second`, `date` and `time` of a `DateTimeOffset` member are taken in UTC on
+  both providers. An order created at `2026-01-02T23:30:00-05:00` has `day(CreatedAt) eq 3`.
+- PostgreSQL returns `timestamptz` values in UTC (`"2026-01-03T04:30:00+00:00"`). SQL Server returns a `datetimeoffset`
+  with the offset it was stored with.
+- A `DateTime` member is an `Edm.DateTimeOffset` at offset zero: it is written with `+00:00`, and a `DateTimeOffset`
+  literal compared with it is converted to UTC.
+- A `Date` literal can't be compared with a date-time member: write `CreatedAt ge 2026-01-01T00:00:00Z`.
+- `DateOnly` is written as `2026-01-02`, and `TimeOnly` as `13:20:00`, with the fraction of a second when there is one.
+- `now()` is the database server's clock: `now()` on PostgreSQL (the start of the transaction) and
+  `SYSDATETIMEOFFSET()` on SQL Server.
+
+### Enums
+
+Enum members are written as member names (`"Paid"`), a combination of flags as `"Gift,Express"`, and a value that
+isn't a member as its number in a string. In a filter, an enum compares with any enum literal form above, and `gt`,
+`lt`, … and `$orderby` follow the numeric values.
+
+## Paging and `@odata.nextLink`
+
+- A response holds at most the page size, 100 by default. When more rows match, it ends with `@odata.nextLink`: the
+  same URL with `$skip` advanced (and `$top` reduced, if given), keeping the other options.
+- A client can ask for smaller pages with `Prefer: odata.maxpagesize=N`. The response then carries
+  `Preference-Applied`. Larger pages than the page size are never sent.
+- Rows are ordered by `$orderby`, then by the key, so pages don't overlap or skip rows. Without `$orderby` the order is
+  the key's. After `$apply`, the grouping properties take the key's place.
+- `$count=true` counts every matching row, not the page.
+- Expanded collections have no next link: each parent gets at most `MaxTop` children (100 by default), or its nested
+  `$top`. Ask for `$count=true` inside `$expand` to see how many there are.
+
+## `$metadata`
+
+`GET /odata/$metadata` is a CSDL 4.0 XML document (`application/xml`) built from the generated fragments:
+
+- one `Schema` per C# namespace, with each entity type and enum type once, including types reachable only through
+  navigations;
+- an `EntityContainer` named `Container`, in the namespace of the first entity set mapped, with an `EntitySet` per
+  `MapEntitySet` and a `NavigationPropertyBinding` to the set that serves each navigation's type;
+- `Edm.Byte`, `Edm.Int16`, `Edm.Int32`, `Edm.Int64`, `Edm.Single`, `Edm.Double`, `Edm.Decimal`, `Edm.Boolean`,
+  `Edm.String`, `Edm.Guid`, `Edm.Date`, `Edm.TimeOfDay` and `Edm.DateTimeOffset` (for `DateTimeOffset` and `DateTime`),
+  with `Nullable="false"` where the C# member can't be null;
+- enum types with their members, and `IsFlags` for `[Flags]` enums.
+
+Microsoft.OData.Edm's `CsdlReader` reads and validates the sample's `$metadata` in the test suite. `GET /odata` is
+the service document, the JSON list of entity sets. Every response carries `OData-Version: 4.0`.
+
+## Limits
+
+Each entity set has limits. The defaults:
+
+| `ODataLimits` property | Default | What it bounds |
+|---|---|---|
+| `PageSize` | 100 | Rows per response. |
+| `MaxTop` | 100 | `$top`, also inside `$expand`, and the children per parent of an expansion. |
+| `MaxNodeCount` | 100 | Operators, operands and calls in one expression. |
+| `MaxExpansionDepth` | 2 | `$expand` levels. |
+| `MaxAnyAllDepth` | 2 | Nesting of `any`/`all`. |
+| `MaxInItems` | 100 | Items in one `in` list. |
+| `MaxOrderByKeys` | 5 | Keys in one `$orderby`. |
+| `MaxQueryLength` | 4096 | Characters in the query string. |
+
+<!-- Security work in progress adds limits (a per-response row budget, a cap on the composed SQL's size); document them
+     here when they land. -->
+
+Change them on the service builder. The value applies to the entity sets mapped after it is set:
+
+<!-- API: update after simplification -->
+```csharp
+var odata = app.MapODataService("/odata");
+odata.Limits = new ODataLimits { PageSize = 50, MaxTop = 200, MaxExpansionDepth = 1 };
+odata.MapEntitySet<OrderDto, PostgresSession>("Orders", (q, session, user) => q.ApplyTo(OrderData.Orders(session, user.TenantId())));
+```
+
+Without HTTP, pass them to `ODataQuery.Parse<T>(query, limits)`. Expressions are also limited to 64 levels of nesting.
+Exceeding a limit is a 400 with code `LimitExceeded`. The session's command timeout and the request's cancellation
+(`RequestAborted`) apply to the database call.
+
+## Errors and status codes
+
+An error is an OData error body, `application/json; odata.metadata=minimal`:
+
+```json
+{"error":{"code":"UnknownProperty","message":"Property 'Nope' does not exist on OrderDto.","target":"$filter"}}
+```
+
+`target` names the query option or alias when there is one. Messages about expressions give the position.
+
+<!-- API: update after simplification (the 501 for a navigation without a child source) -->
+
+| Status | When | Codes |
+|---|---|---|
+| 400 | A client mistake: syntax, unknown names, types, limits, unsupported features, data errors | `SyntaxError`, `TypeError`, `InvalidLiteral`, `InvalidValue`, `UnknownProperty`, `UnknownNavigation`, `UnknownFunction`, `UnknownType`, `UnknownAggregate`, `UnknownQueryOption`, `InvalidQueryOption`, `InvalidExpand`, `InvalidApply`, `InvalidSelect`, `InvalidKey`, `DuplicateQueryOption`, `DuplicateExpand`, `LimitExceeded`, `NotSupported`, `DataError` |
+| 404 | No entity has the key | `NotFound` |
+| 501 | The request needs something the endpoint doesn't declare: a navigation without a child source, a member no column fills, or two base queries that both start with `WITH` in one SQL Server statement | `NotImplemented` |
+| 500 | Anything else, such as a database that can't be reached. Logged at Error level (category `OpenAutoMapper.OData`); the body says only that the request failed. | `ServerError` |
+
+<!-- Security work in progress answers timeouts with 503; add the row and its code when it lands. -->
+
+Your handler can throw `ODataException(status, code, message)` for its own errors. If the client disconnects,
+nothing is written.
+
+The response is written into a pooled buffer and then sent with its length, so an error that happens midway still
+becomes a proper status. The buffer holds one page.
+
+## Security model
+
+- **The base query is the boundary.** OData composes around it as a derived table, so a request can only narrow what
+  the base query returns. Put tenant and permission filters there, as parameters taken from the authenticated user.
+  `$expand` and `any`/`all` read through the child sources you declare, so give them the same filters.
+  <!-- API: update after simplification (child sources become the target type's entity-set source) -->
+- **No client text in SQL.** Identifiers come only from generated metadata and composer-made aliases, and every value
+  from the client, keys included, is a typed parameter. Tests assert that composed SQL contains no client literal and
+  no client-chosen identifier.
+- **The view model is what's exposed.** Every member can be selected, filtered, sorted and grouped by anyone who can
+  call the endpoint. Leave secrets out of the view model, or mark them `[ODataIgnore]`.
+- **Work is bounded.** The limits above cap the query's size, nesting and page, and the session's command timeout
+  caps its time. Some queries are still expensive: `contains` (`LIKE '%…%'`), a deep `$skip`, or a filter or sort on
+  an unindexed column. Index what clients filter and sort on, or lower the limits.
+- **Client input is answered with 400 or 404.** The sample's CI fuzzes both providers with structural and hostile
+  input and fails on any 5xx.
+- **Logging.** At Debug level the category `OpenAutoMapper.OData` logs each composed statement with the client's
+  values (base query parameters are not logged). Keep it off in production if those values are sensitive.
+- **Authentication** is ASP.NET Core's: put `RequireAuthorization` on the service builder. `$metadata` then needs it
+  too.
+- **Links.** `@odata.context` and `@odata.nextLink` are built from the request's scheme, `Host` header and path base.
+  <!-- Security work in progress makes the service root configurable; document it here when it lands. -->
+
+## Native AOT
+
+- `MapODataService` and `MapEntitySet` register plain request delegates: no MVC, no reflection, no runtime code
+  generation. The packages are `IsAotCompatible`.
+- An app on PostgreSQL publishes with no trim or AOT warning. The sample does so with `IlcTreatWarningsAsErrors`, using
+  `NpgsqlSlimDataSourceBuilder`.
+- An app on SQL Server inherits Microsoft.Data.SqlClient's own warnings. The sample's CI allows only those. With
+  SqlClient 8.0.0 they are `IL2026` four times in `SqlAuthenticationProviderRegistry.EnsureBootstrapped`, `IL2104` for SqlClient and for
+  System.Configuration.ConfigurationManager, and `IL3053` for SqlClient.Extensions.Abstractions. Leave
+  `IlcTreatWarningsAsErrors` off for such an app, and check that no other warning appears. SQL logins work; Entra ID
+  (Azure AD) authentication under Native AOT is untested. Set `InvariantGlobalization=false`.
+- JWT bearer is the only authentication scheme Microsoft lists as supported under Native AOT. `CreateSlimBuilder`
+  leaves HTTPS configuration out: terminate TLS in front of the app, or see Microsoft's Native AOT documentation.
+- Your own JSON (for example the result of `ToListAsync`) needs System.Text.Json source generation, like any Native
+  AOT minimal API.
+
+## Diagnostics
+
+The OData generator reports errors on `[ODataEntity]` types:
+
+| Code | Meaning | Fix |
+|---|---|---|
+| OMODATA001 | The type, or a type containing it, isn't `partial`. | Add `partial`. |
+| OMODATA002 | The type is generic, or nested in a generic type. | Use a non-generic type. |
+| OMODATA003 | No key: no `[Key]` member and no member named `Id`, or the key is nullable. | Mark a non-nullable member `[Key]`. |
+| OMODATA004 | A member's type can't be exposed (a class that isn't an `[ODataEntity]`, a dictionary, an unsupported scalar). | Change its type, or mark it `[ODataIgnore]`. |
+| OMODATA005 | Two members have the same OData name. | Rename one with `[JsonPropertyName]`, or mark it `[ODataIgnore]`. |
+| OMODATA006 | The type is `static` or `abstract`. | Use a concrete type. |
+| OMODATA007 | No constructor the generated reader can call: none is parameterless and none has parameters that all match members by name. | Add one. |
+| OMODATA008 | An OData name isn't an identifier: a letter or `_`, then letters, digits or `_`, at most 128 characters. | Change the `[JsonPropertyName]`. |
+
+The SQL generators check the base queries. The codes that matter most here are OMSQL023 (not a single `SELECT`),
+OMSQL024 (top-level `ORDER BY`, paging or `INTO`), OMSQL008, OMSQL009 and OMSQL019 (column names), OMSQL010 to
+OMSQL012 (columns against members), OMSQL002 (method shape; also a column that matches two members ignoring
+underscores) and, on PostgreSQL, OMSQL021 (not described yet). See [Diagnostics](diagnostics.md#sql-diagnostics-omsql).
+
+## Not supported
+
+- Writes (`POST`, `PUT`, `PATCH`, `DELETE`), `$batch`, delta, `$ref`, ETags, functions and actions.
+- `$search`, `$compute`, `$levels`, `$skiptoken`, `$deltatoken`, `$index`, `$schemaversion`, `$id`, and `$format`
+  other than JSON.
+- Complex (nested non-entity) types, derived types and type casts, open types, geo types, and the `duration` and
+  `binary` literals.
+- Composite keys in key lookups, and enum keys.
+- In `$select` and `$orderby`: paths and expressions. In `$expand`: `*`, paths, `$ref`, `/$count`, and `$apply` or
+  `$format` inside. `$expand` together with `$apply`.
+- In `$filter`: paths through a single-valued navigation (`Customer/Name`), `Nav/$count`, `$it`, `$root` and `$this`,
+  `isof`, `cast`, `divby`, comparisons between Boolean expressions, `in` with a non-literal, `has` with a non-literal,
+  a non-literal second argument to `contains`, `startswith` or `endswith`, the `INF` and `NaN` literals, and the
+  functions `matchesPattern`, `fractionalseconds`, `totalseconds`, `totaloffsetminutes`, `mindatetime`, `maxdatetime`,
+  `hassubset`, `hassubsequence`, `case` and `geo.*`.
+- In `$apply`: transformations other than `filter`, `groupby` and `aggregate`, anything after `groupby` or `aggregate`,
+  and paths.
+- `ToListAsync` with `$expand`, `$apply` or `$count`.
+- MVC controllers, and an IQueryable or EF Core path.
+- A camelCase naming switch: rename members with `[JsonPropertyName]`.
+
+## Sample
+
+[`samples/OpenAutoMapper.Samples.OData`](https://github.com/ivahno/openmapper/tree/main/samples/OpenAutoMapper.Samples.OData)
+serves orders, lines, customers and products from PostgreSQL and SQL Server, with nested `$expand`, optional JWT and a
+`ToListAsync` endpoint. CI publishes it with Native AOT and runs it on both databases: a query corpus, parity between
+the providers, a comparison with hand-written SQL, and fuzzing.

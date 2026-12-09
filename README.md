@@ -55,6 +55,45 @@ Guides: [SQL Mapping](https://ivahno.github.io/openmapper/sql.html) · [PostgreS
 
 ---
 
+## OData over view models, native (new in 1.3)
+
+`OpenAutoMapper.OData` serves `$select`, `$filter`, `$orderby`, `$expand`, `$apply`, paging, `$count` and `$metadata` over your view models from a minimal API that publishes with Native AOT. A request becomes one batch of parameterized SQL composed around a base query you write with `[Sql]`, which the build checks; the code that reads rows and writes JSON is generated, with no runtime reflection.
+
+```bash
+dotnet add package OpenAutoMapper.OData.AspNetCore
+dotnet add package OpenAutoMapper.Sql.Postgres     # or OpenAutoMapper.Sql.SqlServer
+```
+
+<!-- API: update after simplification -->
+```csharp
+[ODataEntity]
+public sealed partial record OrderDto
+{
+    [Key] public int Id { get; init; }
+    public string Number { get; init; } = "";
+    public decimal Total { get; init; }
+}
+
+public static partial class OrderData
+{
+    [Sql("SELECT o.id, o.number, o.total FROM orders o WHERE o.tenant_id = @tenantId")]
+    public static partial SqlSource<OrderDto> Orders(PostgresSession session, int tenantId);
+}
+
+app.MapODataService("/odata")
+   .MapEntitySet<OrderDto, PostgresSession>("Orders", (q, session, user) => q.ApplyTo(OrderData.Orders(session, user.TenantId())));
+// GET /odata/Orders?$filter=Total gt 100&$orderby=Total desc&$top=10&$count=true
+```
+
+| Package | What it is |
+|---|---|
+| [OpenAutoMapper.OData.AspNetCore](https://www.nuget.org/packages/OpenAutoMapper.OData.AspNetCore) | `MapODataService` and `MapEntitySet` for minimal APIs (brings `OpenAutoMapper.OData`) |
+| [OpenAutoMapper.OData](https://www.nuget.org/packages/OpenAutoMapper.OData) | `[ODataEntity]` and its generator, the query parser, the SQL composer, the JSON and `$metadata` writers |
+
+Guide: [OData](https://ivahno.github.io/openmapper/odata.html)
+
+---
+
 ## Quick Start
 
 ### 1. Install the NuGet package
