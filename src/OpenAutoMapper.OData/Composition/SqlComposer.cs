@@ -43,8 +43,9 @@ internal sealed class SqlComposer
     /// <summary>Parameters per round trip, on both providers: SQL Server refuses a command with more than 2,100.</summary>
     internal const int MaxParameters = 2000;
 
-    // Both dialects escape LIKE patterns with '!': no string literal mode reads it differently ('\\' would escape the
-    // closing quote under PostgreSQL's standard_conforming_strings=off).
+    // LIKE patterns escape with '!' on both providers: no string literal mode reads it differently ('\\' would escape the
+    // closing quote under PostgreSQL's standard_conforming_strings=off). '[' starts a character class on SQL Server; on
+    // PostgreSQL '![' is a plain '[' too.
     private const string LikeEscape = " ESCAPE '!'";
 
     private readonly ODataQueryPlan _plan;
@@ -709,7 +710,8 @@ internal sealed class SqlComposer
                     AppendValue(w, like.Target, null);
                     if (!_patterns.TryGetValue(like, out var pattern))
                     {
-                        var esc = _d.EscapeLike(like.Literal);
+                        var esc = like.Literal.Replace("!", "!!", StringComparison.Ordinal).Replace("%", "!%", StringComparison.Ordinal)
+                            .Replace("_", "!_", StringComparison.Ordinal).Replace("[", "![", StringComparison.Ordinal);
                         var text = like.Kind switch { LikeKind.Contains => "%" + esc + "%", LikeKind.StartsWith => esc + "%", _ => "%" + esc };
                         _patterns[like] = pattern = new SqlParam(SqlValue.Of(text), StoreTypeOf(like.Target));
                     }

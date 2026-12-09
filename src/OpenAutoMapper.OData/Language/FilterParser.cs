@@ -39,34 +39,47 @@ internal sealed class FilterParser
     ];
 
     /// <summary>
-    /// The canonical functions: how many arguments each takes and what it becomes (a LIKE for contains, startswith and
-    /// endswith; a scalar function otherwise). Their argument types are checked in <see cref="CheckArgument"/>.
+    /// The canonical functions, in one table: how many arguments each takes, what it becomes (a LIKE for contains,
+    /// startswith and endswith; a scalar function otherwise), what its arguments must be, and the kind of its result
+    /// (null: its argument's kind).
     /// </summary>
-    private static readonly Dictionary<string, (int Min, int Max, ScalarFunction Function, LikeKind? Like)> _functions = new(StringComparer.Ordinal)
+    private static readonly Dictionary<string, (int Min, int Max, ScalarFunction Function, LikeKind? Like, Arguments Arguments, ValueKind? Result)> _functions = new(StringComparer.Ordinal)
     {
-        ["contains"] = (2, 2, default, LikeKind.Contains),
-        ["startswith"] = (2, 2, default, LikeKind.StartsWith),
-        ["endswith"] = (2, 2, default, LikeKind.EndsWith),
-        ["indexof"] = (2, 2, ScalarFunction.IndexOf, null),
-        ["concat"] = (2, 2, ScalarFunction.Concat, null),
-        ["substring"] = (2, 3, ScalarFunction.Substring, null),
-        ["tolower"] = (1, 1, ScalarFunction.ToLower, null),
-        ["toupper"] = (1, 1, ScalarFunction.ToUpper, null),
-        ["trim"] = (1, 1, ScalarFunction.Trim, null),
-        ["length"] = (1, 1, ScalarFunction.Length, null),
-        ["year"] = (1, 1, ScalarFunction.Year, null),
-        ["month"] = (1, 1, ScalarFunction.Month, null),
-        ["day"] = (1, 1, ScalarFunction.Day, null),
-        ["hour"] = (1, 1, ScalarFunction.Hour, null),
-        ["minute"] = (1, 1, ScalarFunction.Minute, null),
-        ["second"] = (1, 1, ScalarFunction.Second, null),
-        ["date"] = (1, 1, ScalarFunction.Date, null),
-        ["time"] = (1, 1, ScalarFunction.Time, null),
-        ["round"] = (1, 1, ScalarFunction.Round, null),
-        ["floor"] = (1, 1, ScalarFunction.Floor, null),
-        ["ceiling"] = (1, 1, ScalarFunction.Ceiling, null),
-        ["now"] = (0, 0, ScalarFunction.Now, null),
+        ["contains"] = (2, 2, default, LikeKind.Contains, Arguments.Strings, null),
+        ["startswith"] = (2, 2, default, LikeKind.StartsWith, Arguments.Strings, null),
+        ["endswith"] = (2, 2, default, LikeKind.EndsWith, Arguments.Strings, null),
+        ["indexof"] = (2, 2, ScalarFunction.IndexOf, null, Arguments.Strings, ValueKind.Int32),
+        ["concat"] = (2, 2, ScalarFunction.Concat, null, Arguments.Strings, ValueKind.String),
+        ["substring"] = (2, 3, ScalarFunction.Substring, null, Arguments.StringThenIntegers, ValueKind.String),
+        ["tolower"] = (1, 1, ScalarFunction.ToLower, null, Arguments.Strings, ValueKind.String),
+        ["toupper"] = (1, 1, ScalarFunction.ToUpper, null, Arguments.Strings, ValueKind.String),
+        ["trim"] = (1, 1, ScalarFunction.Trim, null, Arguments.Strings, ValueKind.String),
+        ["length"] = (1, 1, ScalarFunction.Length, null, Arguments.Strings, ValueKind.Int32),
+        ["year"] = (1, 1, ScalarFunction.Year, null, Arguments.Date, ValueKind.Int32),
+        ["month"] = (1, 1, ScalarFunction.Month, null, Arguments.Date, ValueKind.Int32),
+        ["day"] = (1, 1, ScalarFunction.Day, null, Arguments.Date, ValueKind.Int32),
+        ["hour"] = (1, 1, ScalarFunction.Hour, null, Arguments.Time, ValueKind.Int32),
+        ["minute"] = (1, 1, ScalarFunction.Minute, null, Arguments.Time, ValueKind.Int32),
+        ["second"] = (1, 1, ScalarFunction.Second, null, Arguments.Time, ValueKind.Int32),
+        ["date"] = (1, 1, ScalarFunction.Date, null, Arguments.DateTime, ValueKind.DateOnly),
+        ["time"] = (1, 1, ScalarFunction.Time, null, Arguments.DateTime, ValueKind.TimeOnly),
+        ["round"] = (1, 1, ScalarFunction.Round, null, Arguments.Number, null),
+        ["floor"] = (1, 1, ScalarFunction.Floor, null, Arguments.Number, null),
+        ["ceiling"] = (1, 1, ScalarFunction.Ceiling, null, Arguments.Number, null),
+        ["now"] = (0, 0, ScalarFunction.Now, null, Arguments.None, ValueKind.DateTimeOffset),
     };
+
+    /// <summary>What a canonical function's arguments must be (<see cref="CheckArgument"/>).</summary>
+    private enum Arguments
+    {
+        None,
+        Strings,
+        StringThenIntegers,
+        Date,
+        Time,
+        DateTime,
+        Number,
+    }
 
     private readonly Scope _scope;
     private readonly ExpressionBudget _budget;
@@ -522,7 +535,7 @@ internal sealed class FilterParser
             }
 
             _lx.Next();
-            return new AnyAllExpr(false, outer, nav, new Scope(nav.Target, nav.Target.Members, null, outer, nav), null);
+            return new AnyAllExpr(false, outer, nav, new Scope(nav.Target, nav.Target.Members, null, nav), null);
         }
 
         var variable = _lx.TakeIdentifier("a lambda variable");
@@ -532,7 +545,7 @@ internal sealed class FilterParser
         }
 
         _lx.Expect(Tok.Colon, "':'");
-        var lambda = new Scope(nav.Target, nav.Target.Members, variable, outer, nav);
+        var lambda = new Scope(nav.Target, nav.Target.Members, variable, nav);
         _lambdas.Add(lambda);
         var predicate = Bool(ParseOr());
         _lambdas.RemoveAt(_lambdas.Count - 1);
@@ -623,7 +636,7 @@ internal sealed class FilterParser
             {
                 if (a is not LiteralExpr { IsNull: true })
                 {
-                    CheckArgument(fn, args.IndexOf(a), a);
+                    CheckArgument(fn, definition.Arguments, args.IndexOf(a), a);
                 }
             }
 
@@ -632,22 +645,12 @@ internal sealed class FilterParser
 
         for (var i = 0; i < args.Count; i++)
         {
-            args[i] = CheckArgument(fn, i, args[i]);
+            args[i] = CheckArgument(fn, definition.Arguments, i, args[i]);
         }
 
         var nullable = args.Exists(a => a.Type.Nullable);
-        var function = definition.Function;
-        var resultKind = function switch
-        {
-            ScalarFunction.Length or ScalarFunction.IndexOf or ScalarFunction.Year or ScalarFunction.Month or ScalarFunction.Day
-                or ScalarFunction.Hour or ScalarFunction.Minute or ScalarFunction.Second => ValueKind.Int32,
-            ScalarFunction.Date => ValueKind.DateOnly,
-            ScalarFunction.Time => ValueKind.TimeOnly,
-            ScalarFunction.Now => ValueKind.DateTimeOffset,
-            ScalarFunction.Round or ScalarFunction.Floor or ScalarFunction.Ceiling => args[0].Type.Kind,
-            _ => ValueKind.String,
-        };
-        return new FuncExpr(function, [.. args], new ExprType(false, resultKind, null, false, nullable));
+        var resultKind = definition.Result ?? args[0].Type.Kind;
+        return new FuncExpr(definition.Function, [.. args], new ExprType(false, resultKind, null, false, nullable));
     }
 
     private void RequireString(string fn, Expr e)
@@ -659,56 +662,58 @@ internal sealed class FilterParser
     }
 
     /// <summary>Checks one argument of a value function; integer literals are narrowed to Edm.Int32 where expected.</summary>
-    private Expr CheckArgument(string fn, int index, Expr arg)
+    private Expr CheckArgument(string fn, Arguments rule, int index, Expr arg)
     {
         var t = arg.Type;
-        switch (fn)
+        switch (rule)
         {
-            case "tolower" or "toupper" or "trim" or "length" or "indexof" or "concat":
-            case "substring" when index == 0:
+            case Arguments.Strings:
+            case Arguments.StringThenIntegers when index == 0:
                 RequireString(fn, arg);
                 return arg;
-            case "substring":
+            case Arguments.StringThenIntegers:
                 if (!t.IsIntegral)
                 {
-                    throw _lx.Error("TypeError", $"substring expects an integer, not {t.Describe()}");
+                    throw _lx.Error("TypeError", $"{fn} expects an integer, not {t.Describe()}");
                 }
 
                 if (arg is LiteralExpr { Value: { } v })
                 {
                     return v.I64 is >= int.MinValue and <= int.MaxValue
                         ? new LiteralExpr(SqlValue.Of((int)v.I64))
-                        : throw _lx.Error("InvalidLiteral", "substring's position and length must be Edm.Int32 values");
+                        : throw _lx.Error("InvalidLiteral", $"{fn}'s position and length must be Edm.Int32 values");
                 }
 
                 return arg;
-            case "year" or "month" or "day":
+            case Arguments.Date:
                 if (!t.IsValue || t.Enum is not null || t.Kind is not (ValueKind.DateTimeOffset or ValueKind.DateTime or ValueKind.DateOnly))
                 {
                     throw _lx.Error("TypeError", $"{fn} expects an Edm.DateTimeOffset or Edm.Date value, not {t.Describe()}");
                 }
 
                 return arg;
-            case "hour" or "minute" or "second":
+            case Arguments.Time:
                 if (!t.IsValue || t.Enum is not null || t.Kind is not (ValueKind.DateTimeOffset or ValueKind.DateTime or ValueKind.TimeOnly))
                 {
                     throw _lx.Error("TypeError", $"{fn} expects an Edm.DateTimeOffset or Edm.TimeOfDay value, not {t.Describe()}");
                 }
 
                 return arg;
-            case "date" or "time":
+            case Arguments.DateTime:
                 if (!t.IsValue || t.Enum is not null || t.Kind is not (ValueKind.DateTimeOffset or ValueKind.DateTime))
                 {
                     throw _lx.Error("TypeError", $"{fn} expects an Edm.DateTimeOffset value, not {t.Describe()}");
                 }
 
                 return arg;
-            default: // round floor ceiling
+            case Arguments.Number:
                 if (!t.IsNumeric)
                 {
                     throw _lx.Error("TypeError", $"{fn} expects a number, not {t.Describe()}");
                 }
 
+                return arg;
+            default:
                 return arg;
         }
     }

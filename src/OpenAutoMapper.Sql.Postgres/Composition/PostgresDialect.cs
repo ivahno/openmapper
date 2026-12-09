@@ -52,12 +52,6 @@ public sealed class PostgresDialect : ISqlDialect
         }
     }
 
-    public string EscapeLike(string literal)
-    {
-        ArgumentNullException.ThrowIfNull(literal);
-        return literal.Replace("!", "!!", StringComparison.Ordinal).Replace("%", "!%", StringComparison.Ordinal).Replace("_", "!_", StringComparison.Ordinal);
-    }
-
     public void AppendFunction(SqlWriter writer, ScalarFunction scalarFunction, ValueKind argumentKind, ReadOnlySpan<Action<SqlWriter>> arguments)
     {
         ArgumentNullException.ThrowIfNull(writer);
@@ -213,9 +207,7 @@ public sealed class PostgresDialect : ISqlDialect
                 w.Append(") AS real)");
                 return;
             default:
-                w.Append(aggregate switch { AggregateKind.Sum => "SUM(", AggregateKind.Average => "AVG(", AggregateKind.Min => "MIN(", _ => "MAX(" });
-                argument!(w);
-                w.Append(')');
+                w.Call(aggregate switch { AggregateKind.Sum => "SUM", AggregateKind.Average => "AVG", AggregateKind.Min => "MIN", _ => "MAX" }, [argument!]);
                 return;
         }
     }
@@ -284,7 +276,6 @@ public sealed class PostgresDialect : ISqlDialect
     {
         private readonly Dictionary<SqlParam, string> _placeholders = new(ReferenceEqualityComparer.Instance);
         private readonly List<DbParameter> _parameters = [];
-        private readonly List<SqlParam> _order = [];
 
         public override IReadOnlyList<DbParameter> Parameters => _parameters;
 
@@ -311,8 +302,8 @@ public sealed class PostgresDialect : ISqlDialect
                 _parameters.Add(PostgresParameters.FromStoreType(parameter.StoreType, parameter.Value));
             }
 
-            _order.Add(parameter);
             placeholder = "$" + _parameters.Count.ToString(CultureInfo.InvariantCulture);
+            Registered(placeholder, parameter);
             if (cast is not null)
             {
                 placeholder = "CAST(" + placeholder + " AS " + cast + ")";
@@ -321,8 +312,5 @@ public sealed class PostgresDialect : ISqlDialect
             _placeholders[parameter] = placeholder;
             return placeholder;
         }
-
-        public override IEnumerable<(string Placeholder, SqlParam Parameter)> Describe() =>
-            _order.Select((p, i) => ("$" + (i + 1).ToString(CultureInfo.InvariantCulture), p));
     }
 }

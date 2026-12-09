@@ -137,7 +137,7 @@ public class ComposedSqlTests
     {
         var pg = Sql(Sources.Postgres, "$filter=contains(Name,'50%_\\') and startswith(Note,'a') and endswith(Name,'[z')&$select=Id");
         pg.Sql.Should().Contain("q.\"name\" LIKE $2 ESCAPE '!'").And.Contain("q.\"note\" LIKE $3 ESCAPE '!'").And.Contain("q.\"name\" LIKE $4 ESCAPE '!'");
-        pg.Parameters.Select(p => p.Parameter.Value.Str).Should().Contain(["%50!%!_\\%", "a%", "%[z"]);
+        pg.Parameters.Select(p => p.Parameter.Value.Str).Should().Contain(["%50!%!_\\%", "a%", "%![z"], "one escaping for both providers: '![' is a literal '[' on PostgreSQL too");
         var ms = Sql(Sources.SqlServer, "$filter=endswith(Name,'[z')&$select=Id");
         ms.Parameters.Single(p => !p.Parameter.IsBaseParameter && p.Parameter.Value.Kind == ValueKind.String).Parameter.Value.Str.Should().Be("%![z");
     }

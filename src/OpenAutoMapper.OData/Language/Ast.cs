@@ -8,12 +8,11 @@ namespace OpenAutoMapper.OData.Language;
 /// <summary>A relation an expression can name members of: an entity type, an aggregated output, or a lambda variable.</summary>
 internal sealed class Scope
 {
-    public Scope(ODataEntityType? entity, ODataMember[] members, string? lambdaVariable = null, Scope? parent = null, ODataNavigation? navigation = null)
+    public Scope(ODataEntityType? entity, ODataMember[] members, string? lambdaVariable = null, ODataNavigation? navigation = null)
     {
         Entity = entity;
         Members = members;
         LambdaVariable = lambdaVariable;
-        Parent = parent;
         Navigation = navigation;
     }
 
@@ -23,8 +22,6 @@ internal sealed class Scope
     public ODataMember[] Members { get; }
 
     public string? LambdaVariable { get; }
-
-    public Scope? Parent { get; }
 
     /// <summary>For a lambda variable of any/all: the navigation whose child source the variable ranges over.</summary>
     public ODataNavigation? Navigation { get; }

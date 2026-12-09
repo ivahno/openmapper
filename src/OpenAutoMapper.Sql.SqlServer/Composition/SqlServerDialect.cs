@@ -64,14 +64,6 @@ public sealed class SqlServerDialect : ISqlDialect
         writer.Append(" ROWS FETCH NEXT ").Param(take).Append(" ROWS ONLY");
     }
 
-    // '[' starts a character class in SQL Server's LIKE.
-    public string EscapeLike(string literal)
-    {
-        ArgumentNullException.ThrowIfNull(literal);
-        return literal.Replace("!", "!!", StringComparison.Ordinal).Replace("%", "!%", StringComparison.Ordinal)
-            .Replace("_", "!_", StringComparison.Ordinal).Replace("[", "![", StringComparison.Ordinal);
-    }
-
     public void AppendFunction(SqlWriter writer, ScalarFunction scalarFunction, ValueKind argumentKind, ReadOnlySpan<Action<SqlWriter>> arguments)
     {
         ArgumentNullException.ThrowIfNull(writer);
@@ -234,9 +226,7 @@ public sealed class SqlServerDialect : ISqlDialect
                 w.Append(") AS real)");
                 return;
             default:
-                w.Append(aggregate switch { AggregateKind.Sum => "SUM(", AggregateKind.Average => "AVG(", AggregateKind.Min => "MIN(", _ => "MAX(" });
-                argument!(w);
-                w.Append(')');
+                w.Call(aggregate switch { AggregateKind.Sum => "SUM", AggregateKind.Average => "AVG", AggregateKind.Min => "MIN", _ => "MAX" }, [argument!]);
                 return;
         }
     }
@@ -273,7 +263,6 @@ public sealed class SqlServerDialect : ISqlDialect
         private readonly Dictionary<SqlParam, string> _names = new(ReferenceEqualityComparer.Instance);
         private readonly HashSet<string> _used = new(StringComparer.OrdinalIgnoreCase);
         private readonly List<DbParameter> _parameters = [];
-        private readonly List<(string, SqlParam)> _order = [];
         private int _next;
 
         public override IReadOnlyList<DbParameter> Parameters => _parameters;
@@ -300,7 +289,7 @@ public sealed class SqlServerDialect : ISqlDialect
                 var p = parameter.CreateBaseParameter();
                 p.ParameterName = name;
                 _parameters.Add(p);
-                _order.Add((name, parameter));
+                Registered(name, parameter);
             }
             else
             {
@@ -308,13 +297,11 @@ public sealed class SqlServerDialect : ISqlDialect
                 var value = parameter.Value is { Kind: ValueKind.Single } single && !float.IsFinite((float)single.Dbl) ? SqlValue.Of(single.Dbl) : parameter.Value;
                 var storeType = StoreTypeFor(new SqlParam(value, parameter.StoreType));
                 _parameters.Add(SqlServerParameters.FromStoreType(name, storeType, Box(value)));
-                _order.Add((name, new SqlParam(value, storeType)));   // for logs: the type actually sent
+                Registered(name, new SqlParam(value, storeType));   // for logs: the type actually sent
             }
 
             return name;
         }
-
-        public override IEnumerable<(string Placeholder, SqlParam Parameter)> Describe() => _order;
     }
 
     /// <summary>

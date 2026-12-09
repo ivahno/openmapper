@@ -69,12 +69,6 @@ public interface ISqlDialect
     void AppendPaging(SqlWriter writer, SqlParam take, SqlParam? skip);
 
     /// <summary>
-    /// Escapes LIKE metacharacters of a client literal with '!', the escape character the composer declares
-    /// (<c>ESCAPE '!'</c>); the pattern then travels as a parameter.
-    /// </summary>
-    string EscapeLike(string literal);
-
-    /// <summary>
     /// Appends a canonical function call; each argument writes itself, exactly once (arguments nest, so a template
     /// that wrote one twice would double the SQL per level). <paramref name="argumentKind"/> is the kind of the first
     /// argument (date parts of a DateTimeOffset are taken in UTC; of a DateTime, as stored). The call must return null
@@ -114,13 +108,18 @@ public interface ISqlDialect
 [EditorBrowsable(EditorBrowsableState.Never)]
 public abstract class ParameterScope
 {
+    private readonly List<(string Placeholder, SqlParam Parameter)> _described = new();
+
     /// <summary>The placeholder for <paramref name="parameter"/>, registering it on first use.</summary>
     public abstract string Placeholder(SqlParam parameter);
 
     public abstract IReadOnlyList<DbParameter> Parameters { get; }
 
-    /// <summary>Placeholder → parameter, for logs.</summary>
-    public abstract IEnumerable<(string Placeholder, SqlParam Parameter)> Describe();
+    /// <summary>Each placeholder and its parameter as sent, in the order they were registered (logs and tests).</summary>
+    public IReadOnlyList<(string Placeholder, SqlParam Parameter)> Describe() => _described;
+
+    /// <summary>Records a parameter the scope has just registered, for <see cref="Describe"/>.</summary>
+    protected void Registered(string placeholder, SqlParam parameter) => _described.Add((placeholder, parameter));
 }
 
 [EditorBrowsable(EditorBrowsableState.Never)]

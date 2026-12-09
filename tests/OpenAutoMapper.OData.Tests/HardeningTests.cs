@@ -504,7 +504,7 @@ public class HardeningTests(ITestOutputHelper output)
         // PostgreSQL with standard_conforming_strings=off reads ESCAPE '\' as an unterminated literal.
         var (pg, pgParams) = Composer.Sql(Sources.Postgres.All(Composer.Query<TOrder>("$select=Id&$filter=contains(Name,'5!0%_\\[')")));
         pg.Should().Contain("q.\"name\" LIKE $2 ESCAPE '!'").And.NotContain("\\");
-        pgParams[1].Parameter.Value.Str.Should().Be("%5!!0!%!_\\[%");
+        pgParams[1].Parameter.Value.Str.Should().Be("%5!!0!%!_\\![%");
 
         var (ms, msParams) = Composer.Sql(Sources.SqlServer.All(Composer.Query<TOrder>("$select=Id&$filter=endswith(Name,'5!0%_\\[')")));
         ms.Should().Contain("q.[name] LIKE @p1 ESCAPE '!'").And.NotContain("\\");

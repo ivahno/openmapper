@@ -214,8 +214,6 @@ internal sealed class CannedDialect(ISqlDialect inner, Func<IReadOnlyList<Compos
 
     public void AppendPaging(SqlWriter writer, SqlParam take, SqlParam? skip) => inner.AppendPaging(writer, take, skip);
 
-    public string EscapeLike(string literal) => inner.EscapeLike(literal);
-
     public void AppendFunction(SqlWriter writer, ScalarFunction scalarFunction, ValueKind argumentKind, ReadOnlySpan<Action<SqlWriter>> arguments) =>
         inner.AppendFunction(writer, scalarFunction, argumentKind, arguments);
 
