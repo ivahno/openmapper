@@ -20,16 +20,17 @@ public static class ODataEndpointRouteBuilderExtensions
     /// chooses, never reaches a payload. Set it for clients that need absolute URLs, or when a proxy serves the service
     /// under another path.
     /// </param>
-    /// <exception cref="ArgumentException"><paramref name="serviceRoot"/> isn't an absolute http(s) URL without a query or fragment.</exception>
+    /// <exception cref="ArgumentException"><paramref name="serviceRoot"/> isn't an absolute http(s) URL without user information, a query or a fragment.</exception>
     public static ODataServiceBuilder<TSession> MapODataService<TSession>(this IEndpointRouteBuilder endpoints, string prefix, ODataLimits? limits = null, Uri? serviceRoot = null)
         where TSession : notnull
     {
         ArgumentNullException.ThrowIfNull(endpoints);
         ArgumentNullException.ThrowIfNull(prefix);
+        // It is written into every payload: user information (https://user:pass@host/) would be disclosed in each.
         if (serviceRoot is not null && (!serviceRoot.IsAbsoluteUri || (serviceRoot.Scheme != Uri.UriSchemeHttps && serviceRoot.Scheme != Uri.UriSchemeHttp)
-            || serviceRoot.Query.Length > 0 || serviceRoot.Fragment.Length > 0))
+            || serviceRoot.UserInfo.Length > 0 || serviceRoot.Query.Length > 0 || serviceRoot.Fragment.Length > 0))
         {
-            throw new ArgumentException("The service root must be an absolute http or https URL without a query or fragment.", nameof(serviceRoot));
+            throw new ArgumentException("The service root must be an absolute http or https URL without user information, a query or a fragment.", nameof(serviceRoot));
         }
 
         var normalized = "/" + prefix.Trim('/');
