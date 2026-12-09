@@ -1,0 +1,202 @@
+#nullable enable
+
+using System;
+using System.Collections.Generic;
+using System.Data.Common;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace OpenAutoMapper.Sql.Composition;
+
+// The composition dialect each provider package implements (ADR 0002, ADR 0004 D3). The provider-neutral composer
+// (OpenAutoMapper.OData) writes SQL only through it: identifiers from generated metadata, client values as typed
+// parameters. Not meant for application code.
+
+/// <summary>Canonical functions the composer can ask a dialect to write (OData 4.01 Part 2 §5.1.1.7–§5.1.1.11).</summary>
+public enum ScalarFunction
+{
+    ToLower,
+    ToUpper,
+    Trim,
+    Length,
+    IndexOf,
+    Substring,
+    Concat,
+    Year,
+    Month,
+    Day,
+    Hour,
+    Minute,
+    Second,
+    Date,
+    Time,
+    Now,
+    Round,
+    Floor,
+    Ceiling,
+}
+
+public enum AggregateKind
+{
+    Sum,
+    Average,
+    Min,
+    Max,
+    CountDistinct,
+    Count,
+}
+
+public interface ISqlDialect
+{
+    /// <summary>"postgres" or "sqlserver".</summary>
+    string Name { get; }
+
+    /// <summary>Quotes an identifier taken from generated metadata (never from client input).</summary>
+    void AppendIdentifier(StringBuilder sb, string identifier);
+
+    /// <summary>Parameters of a whole round trip. SQL Server shares one named set across the statements of a command.</summary>
+    ParameterScope CreateBatchScope();
+
+    /// <summary>Parameters of one statement: PostgreSQL numbers $1… per batch command; SQL Server returns the batch scope.</summary>
+    ParameterScope CreateStatementScope(ParameterScope batchScope);
+
+    /// <summary>Whether OFFSET/FETCH needs an ORDER BY (SQL Server); the composer then writes <c>ORDER BY (SELECT NULL)</c>.</summary>
+    bool PagingNeedsOrderBy { get; }
+
+    /// <summary>Appends the paging clause after ORDER BY. <paramref name="skip"/> is null when 0.</summary>
+    void AppendPaging(SqlWriter writer, SqlParam take, SqlParam? skip);
+
+    /// <summary>Escapes LIKE metacharacters of a client literal; the pattern then travels as a parameter.</summary>
+    string EscapeLike(string literal);
+
+    /// <summary>The ESCAPE clause matching <see cref="EscapeLike"/>.</summary>
+    string LikeEscapeClause { get; }
+
+    /// <summary>Appends a canonical function call; each argument writes itself.</summary>
+    void AppendFunction(SqlWriter writer, ScalarFunction scalarFunction, ReadOnlySpan<Action<SqlWriter>> arguments);
+
+    /// <summary>
+    /// Appends an aggregate call; <paramref name="argument"/> is null for <c>$count</c>. The result has the kind
+    /// <see cref="Aggregates.ResultKind"/> gives (casts where the database differs), so both providers agree.
+    /// </summary>
+    void AppendAggregate(SqlWriter writer, AggregateKind aggregate, ValueKind source, Action<SqlWriter>? argument);
+
+    /// <summary>OData sorts nulls first ascending and last descending; appends what the database needs for that.</summary>
+    void AppendNullOrdering(StringBuilder sb, bool descending, bool nullable);
+
+    /// <summary>A predicate that is always true or always false.</summary>
+    string Constant(bool value);
+
+    /// <summary>Runs the statements in one round trip; result sets come back in statement order.</summary>
+    Task<ComposedReader> ExecuteReaderAsync(ISqlSession session, IReadOnlyList<ComposedStatement> statements, ParameterScope batchScope, CancellationToken cancellationToken);
+}
+
+/// <summary>Allocates placeholders for <see cref="SqlParam"/> instances and creates the typed provider parameters.</summary>
+public abstract class ParameterScope
+{
+    /// <summary>The placeholder for <paramref name="parameter"/>, registering it on first use.</summary>
+    public abstract string Placeholder(SqlParam parameter);
+
+    public abstract IReadOnlyList<DbParameter> Parameters { get; }
+
+    /// <summary>Placeholder → parameter, for logs.</summary>
+    public abstract IEnumerable<(string Placeholder, SqlParam Parameter)> Describe();
+}
+
+public sealed record ComposedStatement(string Sql, ParameterScope Scope);
+
+/// <summary>A reader together with the command or batch that owns it.</summary>
+public sealed class ComposedReader : IAsyncDisposable
+{
+    private readonly IAsyncDisposable _owner;
+
+    public ComposedReader(DbDataReader reader, IAsyncDisposable owner)
+    {
+        Reader = reader;
+        _owner = owner;
+    }
+
+    public DbDataReader Reader { get; }
+
+    public async ValueTask DisposeAsync()
+    {
+        await Reader.DisposeAsync().ConfigureAwait(false);
+        await _owner.DisposeAsync().ConfigureAwait(false);
+    }
+}
+
+/// <summary>SQL text plus a parameter scope: identifiers only from metadata, client values only as parameters.</summary>
+public sealed class SqlWriter
+{
+    public SqlWriter(ISqlDialect dialect, ParameterScope scope)
+    {
+        Dialect = dialect;
+        Scope = scope;
+    }
+
+    public StringBuilder Sb { get; } = new(512);
+
+    public ISqlDialect Dialect { get; }
+
+    public ParameterScope Scope { get; }
+
+    public SqlWriter Append(string text)
+    {
+        Sb.Append(text);
+        return this;
+    }
+
+    public SqlWriter Append(char c)
+    {
+        Sb.Append(c);
+        return this;
+    }
+
+    public SqlWriter Identifier(string name)
+    {
+        Dialect.AppendIdentifier(Sb, name);
+        return this;
+    }
+
+    /// <summary><c>alias.column</c>; the alias is composer-generated.</summary>
+    public SqlWriter Column(string alias, string column)
+    {
+        Sb.Append(alias).Append('.');
+        Dialect.AppendIdentifier(Sb, column);
+        return this;
+    }
+
+    public SqlWriter Param(SqlParam parameter)
+    {
+        Sb.Append(Scope.Placeholder(parameter));
+        return this;
+    }
+
+    /// <summary>Writes a base query (or its hoisted WITH list), each parameter slot as this scope's placeholder.</summary>
+    public SqlWriter Template(SqlTemplate template, SqlParam[] values)
+    {
+        for (var i = 0; i < template.Slots.Length; i++)
+        {
+            Sb.Append(template.Segments[i]);
+            Param(values[template.Slots[i]]);
+        }
+
+        Sb.Append(template.Segments[template.Segments.Length - 1]);
+        return this;
+    }
+
+    public override string ToString() => Sb.ToString();
+}
+
+/// <summary>The provider-neutral result kinds of aggregates (OData Data Aggregation: average of integers is Edm.Double).</summary>
+public static class Aggregates
+{
+    public static ValueKind ResultKind(AggregateKind aggregate, ValueKind source) => aggregate switch
+    {
+        AggregateKind.Count or AggregateKind.CountDistinct => ValueKind.Int64,
+        AggregateKind.Sum => source is ValueKind.Byte or ValueKind.Int16 or ValueKind.Int32 or ValueKind.Int64 ? ValueKind.Int64 : source,
+        AggregateKind.Average => source is ValueKind.Byte or ValueKind.Int16 or ValueKind.Int32 or ValueKind.Int64 ? ValueKind.Double : source,
+        _ => source,
+    };
+}

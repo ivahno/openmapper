@@ -12,6 +12,7 @@
     <Project Path="src/OpenAutoMapper.Sql.SqlServer.Generator/OpenAutoMapper.Sql.SqlServer.Generator.csproj" />
     <Project Path="src/OpenAutoMapper.Sql.Testing/OpenAutoMapper.Sql.Testing.csproj" />
     <Project Path="src/OpenAutoMapper.Cli/OpenAutoMapper.Cli.csproj" />
+    <Project Path="src/OpenAutoMapper.OData/OpenAutoMapper.OData.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/OpenAutoMapper.Abstractions.Tests/OpenAutoMapper.Abstractions.Tests.csproj" />
