@@ -313,9 +313,12 @@ For the same reason there is no (d) row in the results.
   at the end they also cover the benchmark's own processes). Interleaved rounds and medians soften such load, they
   don't remove it. The k6 figures are the most exposed, because the server, k6 and Docker's VM share the cores: (a)'s
   throughput varied most between rounds (5,897 to 8,033 requests/s on `$count`).
-- **Code.** Measured on commit 179e1f6. The commits after it change the measured code in two small ways, not measured:
-  the generated writer checks every member for NULL (one `IsDBNull` call more per non-nullable member and row), and a
-  request allocates one small object fewer.
+- **Code.** Measured on commit 179e1f6. Later commits changed the measured code: the generated writer checks every
+  member for NULL, PostgreSQL parameters are sent at the column's width, and `ge`/`le` gained a both-null branch. An
+  A/B on commit cb15132 checked them. It ran the native PostgreSQL-only binaries of both commits, interleaved, 3 rounds
+  each, with `eng/odata-harness/bench.py` against the same seeded database. Medians: typical p50 1.31 ms (179e1f6)
+  vs 1.28 ms (cb15132), `$expand` p50 1.66 vs 1.64 ms, cold start 90 vs 91 ms. There was no regression. The absolute
+  figures are higher than in the tables above because the machine's load average was about 16 during the A/B.
 - **Warm-up.** Each setup gets 4 s of k6 load per URL before anything is measured (5,100 to 32,800 requests per URL).
   The median change of p50 from the first half of a latency run to the second is -0.2% for (a), +0.8% for (b) and
   -0.2% for (c). The native binary cannot tier, so its figure is the noise level, and the JIT setups show no sign of
