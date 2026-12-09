@@ -13,3 +13,4 @@ OMODATA005 | OpenAutoMapper.OData | Error | Two members have the same OData name
 OMODATA006 | OpenAutoMapper.OData | Error | [ODataEntity] on a static or abstract type
 OMODATA008 | OpenAutoMapper.OData | Error | OData name is not a valid identifier
 OMODATA009 | OpenAutoMapper.OData | Error | Navigation without a usable foreign key
+OMODATA010 | OpenAutoMapper.OData | Error | Two types have the same OData name

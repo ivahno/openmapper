@@ -19,7 +19,11 @@ internal sealed record EntityModel(
     EquatableArray<MemberModel> Members,
     EquatableArray<NavigationModel> Navigations,
     EquatableArray<EnumModel> Enums,
-    EquatableArray<int> Key);
+    EquatableArray<int> Key,
+    LocationInfo Location);
+
+/// <summary>A C# type and the OData full name it takes in $metadata (OMODATA010: one type per name).</summary>
+internal sealed record ODataName(string FullName, string TypeName, LocationInfo Location);
 
 /// <summary>The model of a type, or the errors that stop it from being generated.</summary>
 internal sealed record EntityResult(EntityModel? Entity, EquatableArray<DiagnosticInfo> Diagnostics);

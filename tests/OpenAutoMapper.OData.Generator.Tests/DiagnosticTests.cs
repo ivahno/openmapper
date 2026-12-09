@@ -162,6 +162,60 @@ public sealed class DiagnosticTests
         run.GeneratedSources.Should().ContainSingle().Which.Should().Contain("partial class Good");
     }
 
+    [Fact]
+    public void OMODATA010_two_types_with_one_OData_name()
+    {
+        // K3 L2: nested view models in one namespace both had the OData name Shop.Item; the service matched them by name.
+        var run = Run("""
+            namespace Shop
+            {
+                public static partial class Admin { [ODataEntity] public sealed partial class Item { public int Id { get; set; } } }
+                public static partial class Pub { [ODataEntity] public sealed partial class Item { public int Id { get; set; } } }
+            }
+            """);
+
+        run.GeneratorDiagnostics.Where(d => d.Id == "OMODATA010").Select(d => d.GetMessage(CultureInfo.InvariantCulture)).Should().BeEquivalentTo(
+            "'Shop.Admin.Item' and 'Shop.Pub.Item' have the same OData name 'Shop.Item'; $metadata and navigations need one type per name. Rename one, or move it to another namespace (a nested type's OData name is its own name in the namespace).",
+            "'Shop.Pub.Item' and 'Shop.Admin.Item' have the same OData name 'Shop.Item'; $metadata and navigations need one type per name. Rename one, or move it to another namespace (a nested type's OData name is its own name in the namespace).");
+        var text = run.Input.SyntaxTrees[0].ToString();
+        run.GeneratorDiagnostics.Select(d => d.Location.SourceSpan).Distinct().Should().HaveCount(2).And.OnlyContain(span => text.Substring(span.Start, span.Length) == "Item");
+    }
+
+    [Fact]
+    public void OMODATA010_an_enum_type_with_the_name_of_another_type()
+    {
+        var run = Run("""
+            namespace Shop
+            {
+                public static class Admin { public enum Kind { A } }
+                public static class Pub { public enum Kind { B, C } }
+                [ODataEntity] public sealed partial class Order { public int Id { get; set; } public Admin.Kind Kind { get; set; } }
+                [ODataEntity] public sealed partial class Line { public int Id { get; set; } public Pub.Kind Kind { get; set; } }
+                [ODataEntity] public sealed partial class Note { public int Id { get; set; } public Admin.Kind Kind { get; set; } }
+            }
+            """);
+
+        run.GeneratorDiagnostics.Select(d => d.GetMessage(CultureInfo.InvariantCulture)).Should().BeEquivalentTo(
+            "'Shop.Admin.Kind' and 'Shop.Pub.Kind' have the same OData name 'Shop.Kind'; $metadata and navigations need one type per name. Rename one, or move it to another namespace (a nested type's OData name is its own name in the namespace).",
+            "'Shop.Pub.Kind' and 'Shop.Admin.Kind' have the same OData name 'Shop.Kind'; $metadata and navigations need one type per name. Rename one, or move it to another namespace (a nested type's OData name is its own name in the namespace).",
+            "'Shop.Admin.Kind' and 'Shop.Pub.Kind' have the same OData name 'Shop.Kind'; $metadata and navigations need one type per name. Rename one, or move it to another namespace (a nested type's OData name is its own name in the namespace).");
+    }
+
+    [Fact]
+    public void One_enum_used_by_two_types_has_one_name()
+    {
+        var run = Run("""
+            namespace Shop
+            {
+                public enum Kind { A }
+                [ODataEntity] public sealed partial class Order { public int Id { get; set; } public Kind Kind { get; set; } }
+                [ODataEntity] public sealed partial class Line { public int Id { get; set; } public Kind? Kind { get; set; } }
+            }
+            """);
+
+        run.GeneratorDiagnostics.Should().BeEmpty();
+    }
+
     private static GeneratorRun Run(string source) => GeneratorHarness.Run(GeneratorHarness.Usings + "\n" + source);
 
     private static Diagnostic Single(GeneratorRun run, string id)

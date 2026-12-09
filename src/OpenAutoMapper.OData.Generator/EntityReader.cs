@@ -178,7 +178,8 @@ internal static class EntityReader
             EquatableArray<MemberModel>.From(members),
             EquatableArray<NavigationModel>.From(navigationModels),
             EquatableArray<EnumModel>.From(enums.Select(e => e.Model)),
-            EquatableArray<int>.From(key));
+            EquatableArray<int>.From(key),
+            LocationInfo.From(typeLocation));
         return new EntityResult(entity, EquatableArray<DiagnosticInfo>.Empty);
     }
 

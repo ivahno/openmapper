@@ -37,25 +37,26 @@ internal sealed class NavigationSource
 /// <summary>
 /// The navigation sources of one request, each built on first use and then reused (so a type read twice binds the same
 /// parameters; the root's type reads the root source): <c>resolve</c> gives the source of the entity set mapped for a
-/// target type, from the request's session and user.
+/// target type, from the request's session and user. Types are told apart by instance: each view model's member table
+/// is one static instance, so two view models of the same OData name stay apart.
 /// </summary>
 internal sealed class NavigationSources
 {
     private readonly Func<ODataEntityType, NavigationSource> _resolve;
-    private readonly Dictionary<string, NavigationSource> _byType = new(StringComparer.Ordinal);
+    private readonly Dictionary<ODataEntityType, NavigationSource> _byType = new(ReferenceEqualityComparer.Instance);
 
     public NavigationSources(Func<ODataEntityType, NavigationSource> resolve, ODataEntityType rootType, NavigationSource root)
     {
         _resolve = resolve;
-        _byType[rootType.FullName] = root;
+        _byType[rootType] = root;
     }
 
     public NavigationSource For(ODataNavigation navigation)
     {
         var target = navigation.Target;
-        if (!_byType.TryGetValue(target.FullName, out var source))
+        if (!_byType.TryGetValue(target, out var source))
         {
-            source = _byType[target.FullName] = _resolve(target);
+            source = _byType[target] = _resolve(target);
         }
 
         return source;

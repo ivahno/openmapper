@@ -64,12 +64,19 @@ public sealed class ODataServiceBuilder<TSession> : IEndpointConventionBuilder
         ArgumentException.ThrowIfNullOrEmpty(name);
         ArgumentNullException.ThrowIfNull(source);
         var type = T.EntityType;
-        if (_sets.Find(s => s.Name == name || s.Type.FullName == type.FullName) is { } mapped)
+        if (_sets.Find(s => s.Name == name || ReferenceEquals(s.Type, type)) is { } mapped)
         {
             throw new InvalidOperationException(mapped.Name == name
                 ? $"Entity set '{name}' is mapped twice on the OData service at '{_prefix}'."
                 : $"{type.FullName} is mapped twice on the OData service at '{_prefix}', by entity sets '{mapped.Name}' and '{name}'. "
                     + $"Navigations to {type.Name} read the one entity set mapped for it: map each view model once (for another view of the same rows, declare another view model).");
+        }
+
+        // Types are told apart by their CLR identity (each view model has one member table); $metadata by their OData name.
+        if (_sets.Find(s => s.Type.FullName == type.FullName) is { } sameName)
+        {
+            throw new InvalidOperationException($"Entity sets '{sameName.Name}' and '{name}' of the OData service at '{_prefix}' map two view models with the same OData name, {type.FullName}. "
+                + "Rename one, or move it to another namespace (OMODATA010 reports this within one project).");
         }
 
         _sets.Add(new EntitySet(name, type, (session, user) => NavigationSource.Of(source(session, user))));
@@ -92,13 +99,10 @@ public sealed class ODataServiceBuilder<TSession> : IEndpointConventionBuilder
         });
     }
 
-    private EntitySet Find(ODataEntityType type) =>
-        _sets.Find(s => s.Type.FullName == type.FullName) ?? throw new InvalidOperationException(Unmapped(type.Name));
+    /// <summary>The entity set of a navigation's target: there is one (<see cref="CheckNavigations"/> ran before any request).</summary>
+    private EntitySet Find(ODataEntityType type) => _sets.First(s => ReferenceEquals(s.Type, type));
 
-    private string Unmapped(string target) =>
-        $"No entity set of the OData service at '{_prefix}' maps {target}; map one, or mark the navigation [ODataIgnore].";
-
-    /// <summary>Every navigation of every mapped type leads to a mapped type.</summary>
+    /// <summary>Every navigation of every mapped type leads to a mapped type (the same view model, not one of the same name).</summary>
     private void CheckNavigations()
     {
         foreach (var set in _sets)
@@ -106,9 +110,10 @@ public sealed class ODataServiceBuilder<TSession> : IEndpointConventionBuilder
             foreach (var navigation in set.Type.Navigations)
             {
                 var target = navigation.Target;
-                if (!_sets.Exists(s => s.Type.FullName == target.FullName))
+                if (!_sets.Exists(s => ReferenceEquals(s.Type, target)))
                 {
-                    throw new InvalidOperationException($"Navigation '{set.Type.Name}.{navigation.Name}' leads to {target.FullName}. " + Unmapped(target.Name));
+                    throw new InvalidOperationException($"Navigation '{set.Type.Name}.{navigation.Name}' leads to {target.FullName}. "
+                        + $"No entity set of the OData service at '{_prefix}' maps {target.Name}; map one, or mark the navigation [ODataIgnore].");
                 }
             }
         }

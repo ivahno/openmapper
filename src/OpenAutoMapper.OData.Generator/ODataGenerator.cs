@@ -1,3 +1,4 @@
+using System;
 using System.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -33,7 +34,35 @@ public sealed class ODataGenerator : IIncrementalGenerator
                 spc.AddSource(entity.HintName, ODataEmitter.Emit(entity));
             }
         });
+
+        // OMODATA010: the OData names the types take in $metadata (each entity type, and each enum type at the entity that
+        // uses it), across the compilation. Two C# types with one name are an error: $metadata would list one of them.
+        var names = entities
+            .SelectMany(static (result, _) => result.Entity is not { } e
+                ? Enumerable.Empty<ODataName>()
+                : e.Enums.Select(en => new ODataName(en.EdmNamespace + "." + en.Name, en.TypeName, e.Location)).Prepend(new ODataName(e.EdmNamespace + "." + e.Name, e.TypeName, e.Location)))
+            .Collect()
+            .WithTrackingName("ODataNames");
+        context.RegisterSourceOutput(names, static (spc, all) =>
+        {
+            foreach (var group in all.GroupBy(n => n.FullName))
+            {
+                var types = group.Select(n => n.TypeName).Distinct().ToList();
+                if (types.Count < 2)
+                {
+                    continue;
+                }
+
+                foreach (var name in group.Distinct())
+                {
+                    var other = types.First(t => t != name.TypeName);
+                    spc.ReportDiagnostic(Diagnostic.Create(ODataDiagnostics.SameName, name.Location.ToLocation(), Display(name.TypeName), Display(other), name.FullName));
+                }
+            }
+        });
     }
+
+    private static string Display(string typeName) => typeName.StartsWith("global::", StringComparison.Ordinal) ? typeName.Substring(8) : typeName;
 
     private static DiagnosticDescriptor Descriptor(string id) => id switch
     {
@@ -44,6 +73,7 @@ public sealed class ODataGenerator : IIncrementalGenerator
         "OMODATA005" => ODataDiagnostics.DuplicateName,
         "OMODATA006" => ODataDiagnostics.StaticOrAbstract,
         "OMODATA008" => ODataDiagnostics.InvalidName,
-        _ => ODataDiagnostics.NoForeignKey,
+        "OMODATA009" => ODataDiagnostics.NoForeignKey,
+        _ => throw new ArgumentOutOfRangeException(nameof(id), id, "No descriptor for this id."),
     };
 }

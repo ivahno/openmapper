@@ -30,6 +30,9 @@ internal static class ODataDiagnostics
     public static readonly DiagnosticDescriptor NoForeignKey = Error("OMODATA009", "Navigation without a usable foreign key",
         "Navigation '{0}.{1}' has no usable foreign key: {2}. Name it with [ForeignKey] (System.ComponentModel.DataAnnotations.Schema) on the navigation, or mark the navigation [ODataIgnore]");
 
+    public static readonly DiagnosticDescriptor SameName = Error("OMODATA010", "Two types have the same OData name",
+        "'{0}' and '{1}' have the same OData name '{2}'; $metadata and navigations need one type per name. Rename one, or move it to another namespace (a nested type's OData name is its own name in the namespace).");
+
     private static DiagnosticDescriptor Error(string id, string title, string message) =>
         new(id, title, message, Category, DiagnosticSeverity.Error, isEnabledByDefault: true);
 }
