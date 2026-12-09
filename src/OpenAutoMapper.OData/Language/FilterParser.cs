@@ -947,7 +947,9 @@ internal sealed class FilterParser
             (ValueKind.Double, ValueKind.Double) => v,
             (ValueKind.Single, ValueKind.Int64) => SqlValue.Of((float)v.I64),
             (ValueKind.Single, ValueKind.Decimal) => SqlValue.Of((float)v.Dec),
-            (ValueKind.Single, ValueKind.Double) => SqlValue.Of((float)v.Dbl),
+
+            // A double beyond Edm.Single's range stays a double: as a float it would be infinite.
+            (ValueKind.Single, ValueKind.Double) => float.IsFinite((float)v.Dbl) ? SqlValue.Of((float)v.Dbl) : v,
             (ValueKind.DateTime, ValueKind.DateTimeOffset) => SqlValue.Of(v.Time.UtcDateTime),
             (ValueKind.DateTimeOffset, ValueKind.DateOnly) or (ValueKind.DateTime, ValueKind.DateOnly) =>
                 throw _lx.Error("TypeError", $"Cannot compare {target.Describe()} with an Edm.Date literal; use a DateTimeOffset such as {v.DateOnly.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}T00:00:00Z"),

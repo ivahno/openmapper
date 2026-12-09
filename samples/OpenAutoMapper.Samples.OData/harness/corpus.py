@@ -842,4 +842,26 @@ CASES += [
          check=lambda b, c: expect(b["@odata.context"] == "/odata/$metadata#Orders(Id)" and b["@odata.nextLink"] == "/odata/Orders?%24select=Id&%24top=1&%24skip=2", f"{b}")),
     Case("err-forged-host", "/odata/Orders", {"$top": "1"}, headers={"Host": "attacker.example"}, status=400, stage=S9, odata_error=False),
     Case("err-forged-host-service-document", "/odata", headers={"Host": "attacker.example:5280"}, status=400, stage=S9, odata_error=False),
+
+    # F5a: substring's positions are integers on both providers (bigint arithmetic was 42883 on PostgreSQL, a 500).
+    Case("substring-literal-arithmetic", "/odata/Orders", {"$filter": "substring(Number, 1 add 2) eq '0007'", "$select": "Id"}, stage=S9,
+         check=ids_where(lambda o, c: o["number"][3:] == "0007")),
+    Case("substring-bigint-column", "/odata/OrderLines", {"$filter": "substring(Product, ProductId sub 9000000000) eq 'dget'"}, stage=S9,
+         check=lines_where(lambda l: l["product"][l["product_id"] - 9000000000:] == "dget")),
+    Case("err-substring-beyond-int", "/odata/Orders", {"$filter": "substring(Number, Id add 3000000000) eq 'x'"}, status=400, stage=S9),
+    # F5b: a double beyond Edm.Single stays a double (SQL Server refused an infinite real, 8023, a 500).
+    Case("single-vs-huge-double", "/odata/Orders", {"$filter": "Rating lt 1e300 and not (Rating gt 3.5e38)", "$select": "Id"}, stage=S9,
+         check=ids_where(lambda o, c: o["rating"] is not None)),
+    # F5c: the CLR's date boundaries are dates on PostgreSQL, not ±infinity (EXTRACT failed with 0A000, a 500).
+    Case("year-of-min-datetimeoffset", "/odata/Orders", {"$filter": "year(0001-01-01T00:00:00Z) eq 1 and year(0001-01-01T05:00:00+05:00) eq 1", "$select": "Id"},
+         stage=S9, check=ids_where(lambda o, c: True)),
+    Case("year-of-max-datetimeoffset", "/odata/Orders", {"$filter": "year(9999-12-31T23:59:59.9999999Z) eq 9999 and day(9999-12-31T23:59:59.9999999Z) eq 31", "$select": "Id"},
+         stage=S9, check=ids_where(lambda o, c: True)),
+    Case("year-of-date-boundaries", "/odata/Orders", {"$filter": "year(0001-01-01) eq 1 and year(9999-12-31) eq 9999", "$select": "Id"}, stage=S9,
+         check=ids_where(lambda o, c: True)),
+    Case("date-boundaries-compare", "/odata/Orders",
+         {"$filter": "DueDate gt 0001-01-01 and DueDate lt 9999-12-31 and CreatedAt gt 0001-01-01T00:00:00Z and CreatedAt lt 9999-12-31T23:59:59.9999999Z", "$select": "Id"},
+         stage=S9, check=ids_where(lambda o, c: True)),
+    Case("datetime-boundary", "/odata/Orders", {"$filter": "ShippedAt lt 9999-12-31T23:59:59.9999999Z", "$select": "Id"}, stage=S9,
+         check=ids_where(lambda o, c: o["shipped_at"] is not None)),
 ]

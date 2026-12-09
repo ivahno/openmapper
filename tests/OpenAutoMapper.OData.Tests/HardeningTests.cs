@@ -1,8 +1,10 @@
 using System.Data;
 using System.Text;
 using FluentAssertions;
+using Npgsql;
 using OpenAutoMapper.Sql.Composition;
 using OpenAutoMapper.Sql.Postgres;
+using OpenAutoMapper.Sql.SqlServer;
 using Xunit;
 using Xunit.Abstractions;
 
@@ -321,5 +323,89 @@ public class HardeningTests(ITestOutputHelper output)
         (status, code).Should().Be((400, "LimitExceeded"));
         message.Should().Be("The response would be larger than 500000 bytes (MaxResponseBytes); ask for less with $top, $select or the options of $expand.");
         (await RunAsync("$select=Id,Name", _ => [page])).Status.Should().Be(200);
+    }
+
+    // ---------------- F5: inputs that reached the database as a 500 ----------------
+
+    [Theory]
+    [InlineData("substring(Name, 1 add 1) eq 'x'", "substr(q.\"name\", CAST(($2 + $3) AS integer) + 1) = $4")]
+    [InlineData("substring(Name, Big) eq 'x'", "substr(q.\"name\", CAST(q.\"big\" AS integer) + 1) = $2")]
+    [InlineData("substring(Name, Id add 3000000000, Big) eq 'x'", "substr(q.\"name\", CAST((q.\"id\" + $2) AS integer) + 1, CAST(q.\"big\" AS integer)) = $3")]
+    public void PostgreSQL_substring_takes_integer_positions_whatever_the_argument_type(string filter, string fragment)
+    {
+        // 210f450: substr(character varying, bigint) does not exist (42883), a 500. A value beyond Int32 is now a data
+        // error (22003), a 400, as on SQL Server.
+        Composer.Sql(Sources.Postgres.All(Composer.Query<TOrder>("$select=Id&$filter=" + filter))).Sql.Should().Contain(fragment);
+    }
+
+    [Fact]
+    public void SQL_Server_substring_takes_int_positions_too()
+    {
+        Composer.Sql(Sources.SqlServer.All(Composer.Query<TOrder>("$select=Id&$filter=substring(Name, Id add 3000000000, Big) eq 'x'"))).Sql
+            .Should().Contain("SUBSTRING(q.[name], CAST((q.[id] + @p1) AS int) + 1, CAST(q.[big] AS int)) = @p2");
+    }
+
+    [Theory]
+    [InlineData("Score gt 1e300", 1e300)]
+    [InlineData("Score lt 3.5e38", 3.5e38)]
+    [InlineData("Score in (1, 1e300)", 1e300)]
+    [InlineData("Score add 1e300 gt 0", 1e300)]
+    public void A_double_beyond_real_stays_a_double(string filter, double value)
+    {
+        // 210f450: (float)1e300 is +Infinity, sent as real; SQL Server refused it (8023), a 500.
+        foreach (var src in new[] { Sources.SqlServer, Sources.Postgres })
+        {
+            var (_, ps) = Composer.Sql(src.All(Composer.Query<TOrder>("$select=Id&$filter=" + filter)));
+            var p = ps.Single(x => !x.Parameter.IsBaseParameter && x.Parameter.Value.Dbl == value).Parameter;
+            p.Value.Kind.Should().Be(ValueKind.Double);
+            if (src == Sources.SqlServer)
+            {
+                p.StoreType.Should().Be("float");
+            }
+        }
+
+        Composer.Query<TOrder>("$filter=Score gt 1.5").Plan.Filter.Should().BeOfType<Language.CompareExpr>()
+            .Which.Right.Should().BeOfType<Language.LiteralExpr>().Which.Value!.Value.Kind.Should().Be(ValueKind.Single);
+    }
+
+    [Fact]
+    public void SQL_Server_never_sends_a_non_finite_real()
+    {
+        var scope = SqlServerDialect.Instance.CreateBatchScope();
+        scope.Placeholder(new SqlParam(new SqlValue(ValueKind.Single, Dbl: 1e300), "real"));
+        var (_, sent) = scope.Describe().Single();
+        (sent.Value.Kind, sent.StoreType).Should().Be((ValueKind.Double, "float"));
+        ((Microsoft.Data.SqlClient.SqlParameter)scope.Parameters[0]).Value.Should().Be(1e300);
+    }
+
+    public static TheoryData<string, string, string> InfinityBoundaries => new()
+    {
+        { "Created gt 0001-01-01T00:00:00Z", "q.\"created_at\" > CAST($2 AS timestamp with time zone)", "0001-01-01 00:00:00.000000+00" },
+        { "Created gt 0001-01-01T05:00:00+05:00", "q.\"created_at\" > CAST($2 AS timestamp with time zone)", "0001-01-01 00:00:00.000000+00" },
+        { "year(9999-12-31T23:59:59.9999999Z) eq 9999", "EXTRACT(YEAR FROM ((CAST($2 AS timestamp with time zone)) AT TIME ZONE 'UTC'))", "9999-12-31 23:59:59.999999+00" },
+        { "Day eq 0001-01-01", "q.\"day\" = CAST($2 AS date)", "0001-01-01" },
+        { "year(9999-12-31) eq 9999", "EXTRACT(YEAR FROM CAST($2 AS date))", "9999-12-31" },
+        { "Stamp lt 9999-12-31T23:59:59.9999999Z", "q.\"stamp\" < CAST($2 AS timestamp without time zone)", "9999-12-31 23:59:59.999999" },
+    };
+
+    [Theory]
+    [MemberData(nameof(InfinityBoundaries))]
+    public void PostgreSQL_sends_the_CLR_date_boundaries_as_dates_not_infinity(string filter, string fragment, string text)
+    {
+        // 210f450: Npgsql sent DateTime/DateTimeOffset/DateOnly MinValue and MaxValue as -infinity/infinity, so
+        // year(0001-01-01T00:00:00Z) failed (0A000, a 500) and Day eq 0001-01-01 compared with -infinity.
+        var batch = Sources.Postgres.All(Composer.Query<TOrder>("$select=Id&$filter=" + filter)).Compose(10, false);
+        var statement = batch.Statements.Single();
+        statement.Sql.Should().Contain(fragment);
+        statement.Scope.Parameters[1].Should().BeOfType<NpgsqlParameter<string>>().Which.TypedValue.Should().Be(text);
+    }
+
+    [Fact]
+    public void Other_dates_travel_as_typed_parameters()
+    {
+        var statement = Sources.Postgres.All(Composer.Query<TOrder>("$select=Id&$filter=Created gt 0001-01-01T00:00:01Z and Day lt 9999-12-30")).Compose(10, false).Statements.Single();
+        statement.Sql.Should().Contain("q.\"created_at\" > $2").And.Contain("q.\"day\" < $3");
+        statement.Scope.Parameters[1].Should().BeOfType<NpgsqlParameter<DateTimeOffset>>();
+        statement.Scope.Parameters[2].Should().BeOfType<NpgsqlParameter<DateOnly>>();
     }
 }

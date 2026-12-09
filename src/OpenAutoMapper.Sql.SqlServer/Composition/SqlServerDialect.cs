@@ -132,14 +132,17 @@ public sealed class SqlServerDialect : ISqlDialect
                 w.Append(" AS n) AS oa_f)");
                 break;
             case ScalarFunction.Substring:
+                // int positions, as PostgreSQL's: a bigint beyond int is an arithmetic overflow (8115) on both providers.
                 w.Append("SUBSTRING(");
                 args[0](w);
-                w.Append(", (");
+                w.Append(", CAST(");
                 args[1](w);
-                w.Append(") + 1, ");
+                w.Append(" AS int) + 1, ");
                 if (args.Length > 2)
                 {
+                    w.Append("CAST(");
                     args[2](w);
+                    w.Append(" AS int)");
                 }
                 else
                 {
@@ -323,9 +326,11 @@ public sealed class SqlServerDialect : ISqlDialect
             }
             else
             {
-                var storeType = StoreTypeFor(parameter);
-                _parameters.Add(SqlServerParameters.FromStoreType(name, storeType, Box(parameter.Value)));
-                _order.Add((name, new SqlParam(parameter.Value, storeType)));   // for logs: the type actually sent
+                // SQL Server has no infinite real (8023): a single beyond its range travels as float.
+                var value = parameter.Value is { Kind: ValueKind.Single } single && !float.IsFinite((float)single.Dbl) ? SqlValue.Of(single.Dbl) : parameter.Value;
+                var storeType = StoreTypeFor(new SqlParam(value, parameter.StoreType));
+                _parameters.Add(SqlServerParameters.FromStoreType(name, storeType, Box(value)));
+                _order.Add((name, new SqlParam(value, storeType)));   // for logs: the type actually sent
             }
 
             return name;
@@ -379,8 +384,8 @@ public sealed class SqlServerDialect : ISqlDialect
             _ => false,
         },
         ValueKind.Decimal => t.Type == SqlDbType.Decimal && v.Dec.Scale <= t.Scale && IntegerDigits(v.Dec) <= t.Precision - t.Scale,
-        ValueKind.Single => t.Type is SqlDbType.Real or SqlDbType.Float,
-        ValueKind.Double => t.Type == SqlDbType.Float,
+        ValueKind.Single => t.Type is SqlDbType.Real or SqlDbType.Float && float.IsFinite((float)v.Dbl),
+        ValueKind.Double => t.Type == SqlDbType.Float && double.IsFinite(v.Dbl),
         ValueKind.String => t.Type is SqlDbType.NVarChar or SqlDbType.NChar
             || (t.Type is SqlDbType.VarChar or SqlDbType.Char && IsAscii(v.Str!)),
         ValueKind.Guid => t.Type == SqlDbType.UniqueIdentifier,

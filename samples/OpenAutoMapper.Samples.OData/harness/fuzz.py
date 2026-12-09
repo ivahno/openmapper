@@ -56,6 +56,9 @@ TEMPLATES = [
     ("$filter", "concat(Number,'{s}') eq '{s}'"), ("$filter", "Total div {d} gt 1"), ("$filter", "Id mul {i} gt 0"), ("$filter", "Total add {d} lt {d}"),
     ("$filter", "Id mod {i} eq 0"), ("$filter", "round(Weight) eq {d}"), ("$filter", "year(CreatedAt) eq {i}"), ("$filter", "second(DeliveryTime) eq {i}"),
     ("$filter", "-Total lt {d}"), ("$expand", "Lines($expand=ProductDetails($select=Name);$top={n};$skip={n})"), ("$expand", "Customer($expand=Orders($top={n}))"),
+    ("$filter", "year({t}) eq {i}"), ("$filter", "day({date}) eq {i}"), ("$filter", "hour({t}) lt {i}"), ("$filter", "date({t}) eq DueDate"),
+    ("$filter", "substring(Number,Id add {i}) eq '{s}'"), ("$filter", "substring(Number,{i} add {i},Id) eq '{s}'"), ("$filter", "Rating gt {d} or Rating lt {d}"),
+    ("$filter", "indexof(substring(CustomerName,indexof(Number,'{s}')),'{s}') eq {i}"), ("$filter", "Lines/any(l: indexof(l/Product,'{s}') eq {i})"),
 ]
 ALIAS_TEMPLATES = ["Total gt @x", "Status eq @x", "Id in (@x,1)", "@x", "DueDate le @x", "contains(Note,@x)"]
 ALIAS_VALUES = ["1000", "'Paid'", "'Bogus'", "null", "2026-01-01", "Total gt 5", "@y", "'%_['", "9223372036854775808", "''"]
@@ -69,7 +72,8 @@ def literal_value(kind, rnd):
         v = rnd.choice(STRINGS) if rnd.random() < 0.8 else "".join(rnd.choice("ab%_[]'\\") for _ in range(rnd.randint(1, 8)))
         return v.replace("'", "''")
     if kind == "d":
-        return rnd.choice(["0", "-1", "0.001", "1000.005", "99999999999999999999.99", "-0.5", "12345678901234567890123456789", str(rnd.uniform(-1e6, 1e6))[:18]])
+        return rnd.choice(["0", "-1", "0.001", "1000.005", "99999999999999999999.99", "-0.5", "12345678901234567890123456789", str(rnd.uniform(-1e6, 1e6))[:18],
+                           "1e300", "-1e300", "3.5e38", "1.7976931348623157e308"])
     if kind == "i":
         return rnd.choice(["0", "-1", "2147483647", "2147483648", "-2147483649", "9223372036854775807", "9223372036854775808", str(rnd.randint(-10, 100))])
     if kind == "n":
