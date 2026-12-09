@@ -63,15 +63,15 @@ internal sealed class ExpandNode
 }
 
 /// <summary>Where the columns of the page are: per member index, the reader ordinal or -1, and each root expansion's parent key.</summary>
-internal sealed class RowLayout(int[] ordinals, int[] parentKeyOrdinals, (ODataMember Member, int Ordinal, bool EnumAsText)[] applyColumns)
+internal sealed class RowLayout(int[] ordinals, int[] parentKeyOrdinals, (ODataMember Member, int Ordinal)[] applyColumns)
 {
     public int[] Ordinals { get; } = ordinals;
 
     /// <summary>Aligned with the root expansion nodes.</summary>
     public int[] ParentKeyOrdinals { get; } = parentKeyOrdinals;
 
-    /// <summary>For $apply output: each selected member, its ordinal, and whether an enum value comes as its name.</summary>
-    public (ODataMember Member, int Ordinal, bool EnumAsText)[] ApplyColumns { get; } = applyColumns;
+    /// <summary>For $apply output: each selected member and its ordinal.</summary>
+    public (ODataMember Member, int Ordinal)[] ApplyColumns { get; } = applyColumns;
 }
 
 internal sealed class ChildLayout(int[] ordinals, int keyOrdinal, int rowNumberOrdinal, int countOrdinal, int[] nestedKeyOrdinals)

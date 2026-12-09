@@ -38,10 +38,10 @@ internal static class Gen
 {
     public const string Ns = "Test";
 
-    public static readonly ODataEnumType Status = new(Ns, "TStatus", ["New", "Paid", "Shipped", "Cancelled"], [0, 1, 2, 3],
+    public static readonly ODataEnumType Status = new(Ns, "TStatus", ["New", "Paid", "Shipped", "Cancelled"], [0, 1, 2, 3], false,
         "<EnumType Name=\"TStatus\" UnderlyingType=\"Edm.Int32\"><Member Name=\"New\" Value=\"0\"/><Member Name=\"Paid\" Value=\"1\"/><Member Name=\"Shipped\" Value=\"2\"/><Member Name=\"Cancelled\" Value=\"3\"/></EnumType>\n");
 
-    public static readonly ODataEnumType Flags = new(Ns, "TTags", ["None", "Gift", "Express", "Fragile"], [0, 1, 2, 4],
+    public static readonly ODataEnumType Flags = new(Ns, "TTags", ["None", "Gift", "Express", "Fragile"], [0, 1, 2, 4], true,
         "<EnumType Name=\"TTags\" UnderlyingType=\"Edm.Int16\" IsFlags=\"true\"><Member Name=\"None\" Value=\"0\"/><Member Name=\"Gift\" Value=\"1\"/><Member Name=\"Express\" Value=\"2\"/><Member Name=\"Fragile\" Value=\"4\"/></EnumType>\n");
 
     /// <summary>Writes the selected members generically (generated code is straight-line; the output is the same).</summary>
@@ -55,8 +55,7 @@ internal static class Gen
                 continue;
             }
 
-            w.WritePropertyName(m.JsonName);
-            ODataJson.WriteValue(w, r, i, m.Kind, m.Enum, m.Enum is not null && r.GetFieldType(i) == typeof(string));
+            ODataJson.WriteMember(w, r, i, m);
         }
     }
 
@@ -221,12 +220,12 @@ internal sealed class Sources(ISqlSession session, ISqlDialect dialect)
         ? new SqlParam("tenantId", () => new NpgsqlParameter<int> { TypedValue = 1 })
         : new SqlParam("tenantId", () => SqlServerParameters.Int("@tenantId", 1));
 
-    public SqlSource<TOrder> Orders(bool textStatus = false, bool withCte = false, bool unknownTypes = false)
+    public SqlSource<TOrder> Orders(bool withCte = false, bool unknownTypes = false)
     {
         var columns = _orderColumns.Select(c => new SqlSourceColumn(
             c.Member,
             c.Column,
-            unknownTypes ? "" : c.Member == "Status" && textStatus ? (IsPostgres ? "character varying" : "varchar(20)") : IsPostgres ? c.Pg : c.Ms,
+            unknownTypes ? "" : IsPostgres ? c.Pg : c.Ms,
             unknownTypes || c.Nullable)).ToArray();
         var select = "SELECT " + string.Join(", ", _orderColumns.Select(c => "o." + c.Column));
         SqlTemplate? with = withCte ? new SqlTemplate(["recent AS (SELECT * FROM " + Table("orders") + " WHERE tenant_id = ", ")"], [0]) : null;

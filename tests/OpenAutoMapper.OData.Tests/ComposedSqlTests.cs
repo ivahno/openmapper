@@ -142,18 +142,10 @@ public class ComposedSqlTests
     }
 
     [Fact]
-    public void Enums_are_compared_by_name_or_number_as_the_column_stores_them()
+    public void Enums_are_compared_by_number()
     {
         Sql(Sources.Postgres, "$filter=Status eq 'Shipped'&$select=Id").Parameters.Single(p => p.Placeholder == "$2").Parameter.Value.Should().Be(SqlValue.Of(2));
-        var text = Sql(Sources.Postgres, "$filter=Status in ('Paid','Shipped')&$select=Id", Sources.Postgres.Orders(textStatus: true));
-        text.Parameters.Where(p => p.Parameter.Value.Kind == ValueKind.String).Select(p => p.Parameter.Value.Str).Should().Equal("Paid", "Shipped");
-        text.Parameters[1].Parameter.StoreType.Should().Be("character varying");
-
-        // An ordering comparison and `has` need numbers.
         Sql(Sources.Postgres, "$filter=Status gt 'Paid'&$select=Id").Sql.Should().Contain("q.\"status\" > $2");
-        Assert.Throws<ODataException>(() => Sql(Sources.Postgres, "$filter=Status gt 'Paid'", Sources.Postgres.Orders(textStatus: true))).Message
-            .Should().Be("Ordering comparison on enum 'Status', which is stored as text is not supported by this service.");
-        Assert.Throws<ODataException>(() => Sql(Sources.SqlServer, "$filter=Status eq 'Paid' or Status has 'Paid'", Sources.SqlServer.Orders(textStatus: true))).Code.Should().Be("NotSupported");
 
         // A column of unknown type counts as a number (the C# member's kind).
         Sql(Sources.SqlServer, "$filter=Status eq 'Paid'&$select=Id", Sources.SqlServer.Orders(unknownTypes: true)).Parameters[1].Parameter.Value.Should().Be(SqlValue.Of(1));

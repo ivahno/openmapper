@@ -292,7 +292,7 @@ internal sealed class FilterParser
                 case Tok.Enum:
                 {
                     var enumType = FindEnum(_lx.EnumType) ?? throw _lx.Error("UnknownType", $"Enum type '{_lx.EnumType}' is not defined");
-                    var value = EnumValue(enumType, _lx.Str) ?? throw _lx.Error("InvalidLiteral", $"'{_lx.Str}' is not a member of {enumType.FullName}");
+                    var value = enumType.Parse(_lx.Str) ?? throw _lx.Error("InvalidLiteral", $"'{_lx.Str}' is not a member of {enumType.FullName}");
                     n = new LiteralExpr(SqlValue.Of(value), enumType);
                     break;
                 }
@@ -381,32 +381,6 @@ internal sealed class FilterParser
         }
 
         return null;
-    }
-
-    /// <summary>The value of 'Member', 'A,B' (flags, or-ed) or '2' (a number that is a member value), or null.</summary>
-    internal static long? EnumValue(ODataEnumType type, string text)
-    {
-        long value = 0;
-        var any = false;
-        foreach (var part in text.Split(','))
-        {
-            var item = part.Trim();
-            long? v = type.ValueOf(item);
-            if (v is null && long.TryParse(item, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var number) && type.NameOf(number) is not null)
-            {
-                v = number;
-            }
-
-            if (v is null)
-            {
-                return null;
-            }
-
-            value |= v.Value;
-            any = true;
-        }
-
-        return any ? value : null;
     }
 
     private Expr ParsePath()
@@ -929,7 +903,7 @@ internal sealed class FilterParser
             }
             else if (v.Kind == ValueKind.String)
             {
-                value = EnumValue(enumType, v.Str!) ?? throw _lx.Error("InvalidLiteral", $"'{v.Str}' is not a member of {enumType.FullName}");
+                value = enumType.Parse(v.Str!) ?? throw _lx.Error("InvalidLiteral", $"'{v.Str}' is not a member of {enumType.FullName}");
             }
             else
             {

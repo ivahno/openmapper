@@ -62,92 +62,14 @@ public static class GeneratedCodeSupport
     }
 
     /// <summary>
-    /// An enum member by name, whether the column holds the name as text or the value as a number. A value that isn't
-    /// a member is written as its number in a string (a flags value as its members joined by commas), as OData allows.
+    /// An enum value as OData JSON writes it (<see cref="ODataEnumType.Format"/>): a member's name, a flags combination
+    /// as names joined by commas, else the number in a string, as OData allows.
     /// </summary>
-    public static void WriteEnum(Utf8JsonWriter writer, JsonEncodedText name, DbDataReader reader, int ordinal, ODataEnumType type, bool isFlags)
-    {
-        var fieldType = reader.GetFieldType(ordinal);
-        if (fieldType == typeof(string))
-        {
-            writer.WriteString(name, reader.GetString(ordinal));
-        }
-        else
-        {
-            writer.WriteString(name, EnumName(type, ReadInteger(reader, ordinal, fieldType), isFlags));
-        }
-    }
+    public static void WriteEnum(Utf8JsonWriter writer, JsonEncodedText name, DbDataReader reader, int ordinal, ODataEnumType type) =>
+        writer.WriteString(name, type.Format(ReadEnum(reader, ordinal)));
 
-    /// <summary>The value of an enum column, whether it holds the member's name (or names joined by commas) or its number.</summary>
-    /// <exception cref="FormatException">The text names no member of the enum type.</exception>
-    public static long ReadEnum(DbDataReader reader, int ordinal, ODataEnumType type)
-    {
-        var fieldType = reader.GetFieldType(ordinal);
-        return fieldType == typeof(string) ? EnumValue(type, reader.GetString(ordinal)) : ReadInteger(reader, ordinal, fieldType);
-    }
-
-    /// <summary>The name of an enum value: a member's name, a flags value's members joined by commas, else the number.</summary>
-    public static string EnumName(ODataEnumType type, long value, bool isFlags)
-    {
-        if (type.NameOf(value) is { } member)
-        {
-            return member;
-        }
-
-        if (isFlags && value != 0)
-        {
-            var names = new List<string>();
-            var rest = value;
-            for (var i = 0; i < type.Values.Length; i++)
-            {
-                var bits = type.Values[i];
-                if (bits != 0 && (rest & bits) == bits)
-                {
-                    names.Add(type.Names[i]);
-                    rest &= ~bits;
-                }
-            }
-
-            if (rest == 0)
-            {
-                return string.Join(",", names);
-            }
-        }
-
-        return value.ToString(CultureInfo.InvariantCulture);
-    }
-
-    /// <summary>The value of a member name, of names joined by commas (flags), or of a number.</summary>
-    /// <exception cref="FormatException">The text names no member of the enum type.</exception>
-    public static long EnumValue(ODataEnumType type, string text)
-    {
-        if (type.ValueOf(text) is { } value)
-        {
-            return value;
-        }
-
-        long result = 0;
-        foreach (var part in text.Split(','))
-        {
-            var trimmed = part.Trim();
-            if (type.ValueOf(trimmed) is { } member)
-            {
-                result |= member;
-            }
-            else if (long.TryParse(trimmed, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var number))
-            {
-                result |= number;
-            }
-            else
-            {
-                throw new FormatException($"'{text}' is not a member of {type.FullName}.");
-            }
-        }
-
-        return result;
-    }
-
-    private static long ReadInteger(DbDataReader reader, int ordinal, Type fieldType) => Type.GetTypeCode(fieldType) switch
+    /// <summary>The number an enum column holds, whatever integer type the database returns it as.</summary>
+    public static long ReadEnum(DbDataReader reader, int ordinal) => Type.GetTypeCode(reader.GetFieldType(ordinal)) switch
     {
         TypeCode.Byte => reader.GetByte(ordinal),
         TypeCode.Int16 => reader.GetInt16(ordinal),

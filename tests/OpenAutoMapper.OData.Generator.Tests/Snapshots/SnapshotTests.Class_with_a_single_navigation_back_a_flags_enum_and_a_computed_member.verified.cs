@@ -9,6 +9,7 @@ partial class OrderLineDto : global::OpenAutoMapper.OData.IODataEntity<global::S
     private static readonly global::OpenAutoMapper.OData.ODataEnumType __odata_enum0 = new("Shop", "LineOptions",
         new string[] { "None", "Gift", "Fragile" },
         new long[] { 0, 1, 2 },
+        true,
         """
         <EnumType Name="LineOptions" UnderlyingType="Edm.Byte" IsFlags="true">
           <Member Name="None" Value="0"/>
@@ -63,7 +64,7 @@ partial class OrderLineDto : global::OpenAutoMapper.OData.IODataEntity<global::S
         if ((i = o[0]) >= 0) w.WriteNumber(__Id, r.GetInt32(i));
         if ((i = o[1]) >= 0) w.WriteNumber(__OrderId, r.GetInt32(i));
         if ((i = o[2]) >= 0) w.WriteString(__Product, r.GetString(i));
-        if ((i = o[3]) >= 0) global::OpenAutoMapper.OData.GeneratedCodeSupport.WriteEnum(w, __Options, r, i, __odata_enum0, true);
+        if ((i = o[3]) >= 0) global::OpenAutoMapper.OData.GeneratedCodeSupport.WriteEnum(w, __Options, r, i, __odata_enum0);
         if ((i = o[4]) >= 0) w.WriteString(__Display, r.GetString(i));
     }
 
@@ -78,7 +79,7 @@ partial class OrderLineDto : global::OpenAutoMapper.OData.IODataEntity<global::S
             Id = (i = o[0]) >= 0 ? r.GetInt32(i) : __odata_defaults.Id,
             OrderId = (i = o[1]) >= 0 ? r.GetInt32(i) : __odata_defaults.OrderId,
             Product = (i = o[2]) >= 0 ? r.GetString(i) : __odata_defaults.Product,
-            Options = (i = o[3]) >= 0 ? (global::Shop.LineOptions)global::OpenAutoMapper.OData.GeneratedCodeSupport.ReadEnum(r, i, __odata_enum0) : __odata_defaults.Options,
+            Options = (i = o[3]) >= 0 ? (global::Shop.LineOptions)global::OpenAutoMapper.OData.GeneratedCodeSupport.ReadEnum(r, i) : __odata_defaults.Options,
         };
     }
 }

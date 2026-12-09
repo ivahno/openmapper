@@ -304,7 +304,7 @@ internal sealed class SqlComposer
         var ordinals = Enumerable.Repeat(-1, output.Members.Length).ToArray();
         w.Append("SELECT ");
         var n = 0;
-        var apply = new List<(ODataMember, int, bool)>();
+        var apply = new List<(ODataMember, int)>();
         foreach (var m in _plan.Select)
         {
             if (n > 0)
@@ -315,7 +315,7 @@ internal sealed class SqlComposer
             AppendColumn(w, output, m);
             if (_plan.Apply is not null)
             {
-                apply.Add((m, n, m.Enum is not null && IsText(Col(output, m).StoreType)));
+                apply.Add((m, n));
             }
 
             ordinals[m.Index] = n++;
@@ -720,7 +720,6 @@ internal sealed class SqlComposer
                 w.Append(isNull.Negated ? " IS NOT NULL" : " IS NULL");
                 break;
             case PCompare c:
-                CheckEnumComparison(c);
                 AppendValue(w, c.Left, c.Right);
                 w.Append(c.Op switch { CmpOp.Eq => " = ", CmpOp.Ne => " <> ", CmpOp.Gt => " > ", CmpOp.Ge => " >= ", CmpOp.Lt => " < ", _ => " <= " });
                 AppendValue(w, c.Right, c.Left);
@@ -761,31 +760,6 @@ internal sealed class SqlComposer
                 throw new InvalidOperationException("Unexpected predicate " + p.GetType().Name);
         }
     }
-
-    /// <summary>An enum stored as its names can only be compared for (in)equality; an enum stored as numbers orders by value.</summary>
-    private void CheckEnumComparison(PCompare c)
-    {
-        var left = EnumColumn(c.Left);
-        var right = EnumColumn(c.Right);
-        if (left is null && right is null)
-        {
-            return;
-        }
-
-        if (left is { } l && right is { } r && l.Text != r.Text)
-        {
-            throw ODataException.NotSupported($"Comparing enum '{l.Member.Name}' with '{r.Member.Name}' when one is stored as text and the other as a number");
-        }
-
-        var text = left ?? right!;
-        if (text.Value.Text && c.Op is not (CmpOp.Eq or CmpOp.Ne))
-        {
-            throw ODataException.NotSupported($"Ordering comparison on enum '{text.Value.Member.Name}', which is stored as text");
-        }
-    }
-
-    private (ODataMember Member, bool Text)? EnumColumn(VExpr v) =>
-        v is VMember { Member.Enum: not null } m ? (m.Member, IsText(Col(m.Scope, m.Member).StoreType)) : null;
 
     /// <summary>[NOT] EXISTS (SELECT 1 FROM (child base) AS lN WHERE lN.childKey = outer.parentKey AND …).</summary>
     private void AppendExists(SqlWriter w, PExists x)
@@ -847,11 +821,6 @@ internal sealed class SqlComposer
             }
 
             case VArith a:
-                if (a.Op == ArithOp.BitAnd && EnumColumn(a.Left) is { Text: true } flags)
-                {
-                    throw ODataException.NotSupported($"'has' on enum '{flags.Member.Name}', which is stored as text");
-                }
-
                 w.Append('(');
                 if (a.Op == ArithOp.Negate)
                 {
@@ -881,8 +850,8 @@ internal sealed class SqlComposer
     }
 
     /// <summary>
-    /// A literal becomes one parameter, typed with the compared column's store type when the kinds match. An enum
-    /// literal becomes the member's name for a column that stores names, and its number otherwise.
+    /// A literal becomes one parameter, typed with the compared column's store type when the kinds match (an enum
+    /// literal is its number, compared with an enum column of the same type).
     /// </summary>
     private SqlParam ParamFor(LiteralExpr literal, VExpr? peer)
     {
@@ -897,13 +866,7 @@ internal sealed class SqlComposer
         {
             if (peer is VMember { Member.Enum: { } peerEnum } pm && peerEnum.FullName == enumType.FullName)
             {
-                storeType = NullIfEmpty(Col(pm.Scope, pm.Member).StoreType);
-                if (IsText(storeType))
-                {
-                    var name = enumType.NameOf(value.I64)
-                        ?? throw ODataException.BadRequest("InvalidLiteral", $"{enumType.FullName} member '{pm.Member.Name}' is stored as text, and {value.I64.ToString(CultureInfo.InvariantCulture)} is not a single member.");
-                    value = SqlValue.Of(name);
-                }
+                storeType = StoreTypeOf(pm);
             }
         }
         else if (peer is not null && peer.Kind == value.Kind && peer is not VMember { Member.Enum: not null })
@@ -917,21 +880,6 @@ internal sealed class SqlComposer
     }
 
     private static string? NullIfEmpty(string? s) => string.IsNullOrWhiteSpace(s) ? null : s;
-
-    /// <summary>Whether a store type holds text (an enum stored as its member names). Unknown (empty) counts as a number.</summary>
-    internal static bool IsText(string? storeType)
-    {
-        if (string.IsNullOrWhiteSpace(storeType))
-        {
-            return false;
-        }
-
-        var t = storeType.TrimStart().ToLowerInvariant();
-        return t.StartsWith("char", StringComparison.Ordinal) || t.StartsWith("varchar", StringComparison.Ordinal)
-            || t.StartsWith("nchar", StringComparison.Ordinal) || t.StartsWith("nvarchar", StringComparison.Ordinal)
-            || t.StartsWith("text", StringComparison.Ordinal) || t.StartsWith("ntext", StringComparison.Ordinal)
-            || t.StartsWith("character", StringComparison.Ordinal) || t is "citext" or "name";
-    }
 
     private string? StoreTypeOf(VExpr v) => v switch
     {

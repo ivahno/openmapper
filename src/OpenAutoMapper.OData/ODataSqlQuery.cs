@@ -399,10 +399,9 @@ public sealed class ODataSqlQuery<T>
     {
         if (_query.Plan.Apply is not null)
         {
-            foreach (var (m, ordinal, enumAsText) in batch.Page.ApplyColumns)
+            foreach (var (m, ordinal) in batch.Page.ApplyColumns)
             {
-                w.WritePropertyName(m.JsonName);
-                ODataJson.WriteValue(w, r, ordinal, m.Kind, m.Enum, enumAsText);
+                ODataJson.WriteMember(w, r, ordinal, m);
             }
 
             return;

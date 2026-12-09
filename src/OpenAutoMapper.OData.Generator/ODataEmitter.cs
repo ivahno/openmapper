@@ -44,6 +44,7 @@ internal static class ODataEmitter
             w.Line("private static readonly " + OData + "ODataEnumType __odata_enum" + i + " = new(" + Literal(en.EdmNamespace) + ", " + Literal(en.Name) + ",");
             w.Line("    new string[] { " + string.Join(", ", en.Names.Select(Literal)) + " },");
             w.Line("    new long[] { " + string.Join(", ", en.Values.Select(v => v.ToString(CultureInfo.InvariantCulture))) + " },");
+            w.Line("    " + Bool(en.IsFlags) + ",");
             w.Raw(EnumCsdl(en), ");");
             w.Line();
         }
@@ -111,7 +112,7 @@ internal static class ODataEmitter
             var m = e.Members[k];
             var name = "__" + m.ClrName;
             var write = m.Enum >= 0
-                ? Support + ".WriteEnum(w, " + name + ", r, i, __odata_enum" + m.Enum + ", " + Bool(e.Enums[m.Enum].IsFlags) + ")"
+                ? Support + ".WriteEnum(w, " + name + ", r, i, __odata_enum" + m.Enum + ")"
                 : m.Kind switch
                 {
                     "Boolean" => "w.WriteBoolean(" + name + ", r.GetBoolean(i))",
@@ -145,7 +146,7 @@ internal static class ODataEmitter
         string Value(int k)
         {
             var m = e.Members[k];
-            var read = m.Enum >= 0 ? "(" + m.TypeName + ")" + Support + ".ReadEnum(r, i, __odata_enum" + m.Enum + ")" : Get(m.Kind);
+            var read = m.Enum >= 0 ? "(" + m.TypeName + ")" + Support + ".ReadEnum(r, i)" : Get(m.Kind);
             if (m.Nullable)
             {
                 read = "(r.IsDBNull(i) ? null : " + read + ")";

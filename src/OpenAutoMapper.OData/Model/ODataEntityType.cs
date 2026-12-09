@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using OpenAutoMapper.Sql.Composition;
 
@@ -131,15 +132,16 @@ public sealed class ODataNavigation
     public JsonEncodedText CountJsonName { get; }
 }
 
-/// <summary>An enum type: member names and their values, in declaration order.</summary>
+/// <summary>An enum type: member names and their values, in declaration order. Stored as its numbers.</summary>
 public sealed class ODataEnumType
 {
-    public ODataEnumType(string ns, string name, string[] names, long[] values, string csdl)
+    public ODataEnumType(string ns, string name, string[] names, long[] values, bool isFlags, string csdl)
     {
         Name = name;
         FullName = ns + "." + name;
         Names = names;
         Values = values;
+        IsFlags = isFlags;
         Csdl = csdl;
     }
 
@@ -150,6 +152,9 @@ public sealed class ODataEnumType
     public string[] Names { get; }
 
     public long[] Values { get; }
+
+    /// <summary>Whether the enum is marked [Flags]: a value can then be a combination of members.</summary>
+    public bool IsFlags { get; }
 
     public string Csdl { get; }
 
@@ -165,6 +170,69 @@ public sealed class ODataEnumType
     {
         var i = Array.IndexOf(Values, value);
         return i < 0 ? null : Names[i];
+    }
+
+    /// <summary>
+    /// How OData JSON writes a value: a member's name; for a [Flags] enum, a combination of members joined by commas;
+    /// else the number, as text.
+    /// </summary>
+    internal string Format(long value)
+    {
+        if (NameOf(value) is { } member)
+        {
+            return member;
+        }
+
+        if (IsFlags && value != 0)
+        {
+            var names = new List<string>();
+            var rest = value;
+            for (var i = 0; i < Values.Length; i++)
+            {
+                var bits = Values[i];
+                if (bits != 0 && (rest & bits) == bits)
+                {
+                    names.Add(Names[i]);
+                    rest &= ~bits;
+                }
+            }
+
+            if (rest == 0)
+            {
+                return string.Join(",", names);
+            }
+        }
+
+        return value.ToString(CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>
+    /// The value of an enum literal's text: a member name, a member's value as a number ('2'), or several of either
+    /// joined by commas and or-ed together (flags); null when a part is neither.
+    /// </summary>
+    internal long? Parse(string text)
+    {
+        long value = 0;
+        var any = false;
+        foreach (var part in text.Split(','))
+        {
+            var item = part.Trim();
+            var v = ValueOf(item);
+            if (v is null && long.TryParse(item, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var number) && NameOf(number) is not null)
+            {
+                v = number;
+            }
+
+            if (v is null)
+            {
+                return null;
+            }
+
+            value |= v.Value;
+            any = true;
+        }
+
+        return any ? value : null;
     }
 }
 

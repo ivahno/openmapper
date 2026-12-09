@@ -9,6 +9,7 @@ partial record OrderDto : global::OpenAutoMapper.OData.IODataEntity<global::Shop
     private static readonly global::OpenAutoMapper.OData.ODataEnumType __odata_enum0 = new("Shop", "OrderStatus",
         new string[] { "New", "Paid", "Shipped" },
         new long[] { 0, 1, 2 },
+        false,
         """
         <EnumType Name="OrderStatus" UnderlyingType="Edm.Int32">
           <Member Name="New" Value="0"/>
@@ -63,7 +64,7 @@ partial record OrderDto : global::OpenAutoMapper.OData.IODataEntity<global::Shop
         if ((i = o[0]) >= 0) w.WriteNumber(__Id, r.GetInt32(i));
         if ((i = o[1]) >= 0) w.WriteString(__Number, r.GetString(i));
         if ((i = o[2]) >= 0) w.WriteNumber(__Total, r.GetDecimal(i));
-        if ((i = o[3]) >= 0) global::OpenAutoMapper.OData.GeneratedCodeSupport.WriteEnum(w, __Status, r, i, __odata_enum0, false);
+        if ((i = o[3]) >= 0) global::OpenAutoMapper.OData.GeneratedCodeSupport.WriteEnum(w, __Status, r, i, __odata_enum0);
         if ((i = o[4]) >= 0) { if (r.IsDBNull(i)) w.WriteNull(__Note); else w.WriteString(__Note, r.GetString(i)); }
     }
 
@@ -78,7 +79,7 @@ partial record OrderDto : global::OpenAutoMapper.OData.IODataEntity<global::Shop
             Id = (i = o[0]) >= 0 ? r.GetInt32(i) : __odata_defaults.Id,
             Number = (i = o[1]) >= 0 ? r.GetString(i) : __odata_defaults.Number,
             Total = (i = o[2]) >= 0 ? r.GetDecimal(i) : __odata_defaults.Total,
-            Status = (i = o[3]) >= 0 ? (global::Shop.OrderStatus)global::OpenAutoMapper.OData.GeneratedCodeSupport.ReadEnum(r, i, __odata_enum0) : __odata_defaults.Status,
+            Status = (i = o[3]) >= 0 ? (global::Shop.OrderStatus)global::OpenAutoMapper.OData.GeneratedCodeSupport.ReadEnum(r, i) : __odata_defaults.Status,
             Note = (i = o[4]) >= 0 ? (r.IsDBNull(i) ? null : r.GetString(i)) : __odata_defaults.Note,
         };
     }

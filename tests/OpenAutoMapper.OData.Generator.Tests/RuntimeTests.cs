@@ -61,11 +61,10 @@ public sealed class RuntimeTests
     }
 
     [Theory]
-    [InlineData("Paid", "\"Paid\"")]
     [InlineData(1, "\"Paid\"")]
     [InlineData((short)3, "\"Cancelled\"")]
     [InlineData(9, "\"9\"")]
-    public void Enums_are_written_by_name_whether_the_column_holds_text_or_a_number(object column, string expected)
+    public void Enums_are_written_by_name_whatever_integer_type_the_column_has(object column, string expected)
     {
         var ordinals = Unselected<OrderDto>();
         ordinals[OrderDto.EntityType.FindMember("Status")!.Index] = 0;
@@ -77,7 +76,7 @@ public sealed class RuntimeTests
     [InlineData((byte)5, "Gift,Express")]
     [InlineData((byte)0, "None")]
     [InlineData((byte)9, "9")]
-    [InlineData("Gift,Fragile", "Gift,Fragile")]
+    [InlineData((byte)3, "Gift,Fragile")]
     public void Flags_values_are_written_as_member_names_joined_by_commas(object column, string expected)
     {
         var ordinals = Unselected<OrderLineDto>();
@@ -108,7 +107,7 @@ public sealed class RuntimeTests
         ordinals[OrderDto.EntityType.FindMember("Id")!.Index] = 0;
         ordinals[OrderDto.EntityType.FindMember("Status")!.Index] = 1;
 
-        var order = Read<OrderDto>(new FakeDataReader(42, "Shipped"), ordinals);
+        var order = Read<OrderDto>(new FakeDataReader(42, 2), ordinals);
 
         (order.Id, order.Status, order.Total, order.CustomerCountry).Should().Be((42, OrderStatus.Shipped, 0m, (string?)null));
         order.Number.Should().BeEmpty();

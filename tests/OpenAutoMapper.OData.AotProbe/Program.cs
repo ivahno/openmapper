@@ -41,15 +41,15 @@ public static class Program
 {
     public static void Main()
     {
-        // Every member, the enum stored as text; then $select=Id,Status with the enum stored as a number.
-        Console.WriteLine(Write<OrderDto>(new FakeDataReader(1, "A-1", 10.50m, "Paid", null), 0, 1, 2, 3, 4));
+        // Every member; then $select=Id,Status with the enum read as a smallint.
+        Console.WriteLine(Write<OrderDto>(new FakeDataReader(1, "A-1", 10.50m, 1, null), 0, 1, 2, 3, 4));
         Console.WriteLine(Write<OrderDto>(new FakeDataReader(2, (short)2), 0, -1, -1, 1, -1));
         Console.WriteLine(Write<LineDto>(new FakeDataReader(7, 1, new DateOnly(2026, 12, 8), new TimeOnly(9, 30, 5, 500), 2), 0, 1, 2, 3, 4));
         Console.WriteLine(Write<LineDto>(new FakeDataReader(8, null), 0, -1, -1, 1, -1));
 
-        var order = Read<OrderDto>(new FakeDataReader(3, "Shipped"), 0, -1, -1, 1, -1);
+        var order = Read<OrderDto>(new FakeDataReader(3, 2), 0, -1, -1, 1, -1);
         Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"Read {order.Id} '{order.Number}' {order.Status} lines={order.Lines.Count}"));
-        var line = Read<LineDto>(new FakeDataReader(9, 3, new DateOnly(2026, 1, 2), "New"), 0, 1, 2, -1, 3);
+        var line = Read<LineDto>(new FakeDataReader(9, 3, new DateOnly(2026, 1, 2), 0), 0, 1, 2, -1, 3);
         Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"Read {line.Id} {line.OrderId} {line.ShipOn:yyyy-MM-dd} {line.ShipAt?.ToString() ?? "null"} {line.Status}"));
 
         Console.WriteLine(Describe<OrderDto>());

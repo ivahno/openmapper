@@ -9,6 +9,7 @@ partial class NullableKinds : global::OpenAutoMapper.OData.IODataEntity<global::
     private static readonly global::OpenAutoMapper.OData.ODataEnumType __odata_enum0 = new("Kinds", "Mode",
         new string[] { "Off", "On" },
         new long[] { 0, 1099511627776 },
+        false,
         """
         <EnumType Name="Mode" UnderlyingType="Edm.Int64">
           <Member Name="Off" Value="0"/>
@@ -103,7 +104,7 @@ partial class NullableKinds : global::OpenAutoMapper.OData.IODataEntity<global::
         if ((i = o[12]) >= 0) { if (r.IsDBNull(i)) w.WriteNull(__DateTime); else global::OpenAutoMapper.OData.GeneratedCodeSupport.WriteDateTime(w, __DateTime, r.GetDateTime(i)); }
         if ((i = o[13]) >= 0) { if (r.IsDBNull(i)) w.WriteNull(__DateOnly); else global::OpenAutoMapper.OData.GeneratedCodeSupport.WriteDate(w, __DateOnly, r.GetFieldValue<global::System.DateOnly>(i)); }
         if ((i = o[14]) >= 0) { if (r.IsDBNull(i)) w.WriteNull(__TimeOnly); else global::OpenAutoMapper.OData.GeneratedCodeSupport.WriteTimeOfDay(w, __TimeOnly, r.GetFieldValue<global::System.TimeOnly>(i)); }
-        if ((i = o[15]) >= 0) { if (r.IsDBNull(i)) w.WriteNull(__Mode); else global::OpenAutoMapper.OData.GeneratedCodeSupport.WriteEnum(w, __Mode, r, i, __odata_enum0, false); }
+        if ((i = o[15]) >= 0) { if (r.IsDBNull(i)) w.WriteNull(__Mode); else global::OpenAutoMapper.OData.GeneratedCodeSupport.WriteEnum(w, __Mode, r, i, __odata_enum0); }
     }
 
     private static readonly global::Kinds.NullableKinds __odata_defaults = new global::Kinds.NullableKinds();
@@ -129,7 +130,7 @@ partial class NullableKinds : global::OpenAutoMapper.OData.IODataEntity<global::
             DateTime = (i = o[12]) >= 0 ? (r.IsDBNull(i) ? null : r.GetDateTime(i)) : __odata_defaults.DateTime,
             DateOnly = (i = o[13]) >= 0 ? (r.IsDBNull(i) ? null : r.GetFieldValue<global::System.DateOnly>(i)) : __odata_defaults.DateOnly,
             TimeOnly = (i = o[14]) >= 0 ? (r.IsDBNull(i) ? null : r.GetFieldValue<global::System.TimeOnly>(i)) : __odata_defaults.TimeOnly,
-            Mode = (i = o[15]) >= 0 ? (r.IsDBNull(i) ? null : (global::Kinds.Mode)global::OpenAutoMapper.OData.GeneratedCodeSupport.ReadEnum(r, i, __odata_enum0)) : __odata_defaults.Mode,
+            Mode = (i = o[15]) >= 0 ? (r.IsDBNull(i) ? null : (global::Kinds.Mode)global::OpenAutoMapper.OData.GeneratedCodeSupport.ReadEnum(r, i)) : __odata_defaults.Mode,
         };
     }
 }
