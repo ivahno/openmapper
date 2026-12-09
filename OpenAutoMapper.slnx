@@ -14,6 +14,7 @@
     <Project Path="src/OpenAutoMapper.Cli/OpenAutoMapper.Cli.csproj" />
     <Project Path="src/OpenAutoMapper.OData/OpenAutoMapper.OData.csproj" />
     <Project Path="src/OpenAutoMapper.OData.Generator/OpenAutoMapper.OData.Generator.csproj" />
+    <Project Path="src/OpenAutoMapper.OData.AspNetCore/OpenAutoMapper.OData.AspNetCore.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/OpenAutoMapper.Abstractions.Tests/OpenAutoMapper.Abstractions.Tests.csproj" />
@@ -33,6 +34,7 @@
     <Project Path="tests/OpenAutoMapper.Sql.Postgres.IntegrationTests/OpenAutoMapper.Sql.Postgres.IntegrationTests.csproj" />
     <Project Path="tests/OpenAutoMapper.OData.Generator.Tests/OpenAutoMapper.OData.Generator.Tests.csproj" />
     <Project Path="tests/OpenAutoMapper.OData.AotProbe/OpenAutoMapper.OData.AotProbe.csproj" />
+    <Project Path="tests/OpenAutoMapper.OData.Tests/OpenAutoMapper.OData.Tests.csproj" />
   </Folder>
   <Folder Name="/samples/">
     <Project Path="samples/OpenAutoMapper.Samples.Basic/OpenAutoMapper.Samples.Basic.csproj" />
@@ -41,5 +43,6 @@
     <Project Path="samples/OpenAutoMapper.Samples.EfCore/OpenAutoMapper.Samples.EfCore.csproj" />
     <Project Path="samples/OpenAutoMapper.Samples.Sql/OpenAutoMapper.Samples.Sql.csproj" />
     <Project Path="samples/OpenAutoMapper.Samples.Postgres/OpenAutoMapper.Samples.Postgres.csproj" />
+    <Project Path="samples/OpenAutoMapper.Samples.OData/OpenAutoMapper.Samples.OData.csproj" />
   </Folder>
 </Solution>

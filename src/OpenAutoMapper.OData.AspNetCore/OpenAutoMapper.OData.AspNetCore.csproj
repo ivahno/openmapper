@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- ASP.NET Core hosting for OpenAutoMapper.OData (ADR 0004 D5): the service document, $metadata, and entity sets
+       (collection, /$count, lookup by key) as minimal-API request delegates, with OData errors, server-driven paging and
+       cancellation from the request. Native AOT: no MVC, no reflection, no request delegate generator needed. -->
+  <PropertyGroup>
+    <TargetFrameworks>net8.0;net10.0;net11.0</TargetFrameworks>
+    <IsPackable>true</IsPackable>
+    <IsAotCompatible>true</IsAotCompatible>
+    <Description>ASP.NET Core minimal-API hosting for OpenAutoMapper.OData: MapODataService and MapEntitySet serve OData over view models (service document, $metadata, collections, /$count, lookup by key, @odata.nextLink) under Native AOT.</Description>
+    <PackageTags>$(PackageTags);odata;aspnetcore;minimal-api;native-aot</PackageTags>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <!-- PrivateAssets="contentfiles" (not the default contentfiles;analyzers;build): the OData generator that
+         OpenAutoMapper.OData ships as an analyzer flows to consumers who install only this package, as
+         OpenAutoMapper.DependencyInjection does for the mapper's generator. -->
+    <ProjectReference Include="../OpenAutoMapper.OData/OpenAutoMapper.OData.csproj" PrivateAssets="contentfiles" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="OpenAutoMapper.OData.Tests" />
+  </ItemGroup>
+</Project>

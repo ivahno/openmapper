@@ -1,0 +1,275 @@
+using System.Buffers;
+using System.Data.Common;
+using System.Text.Json;
+using OpenAutoMapper.OData.Language;
+using OpenAutoMapper.Sql.Composition;
+
+namespace OpenAutoMapper.OData.Composition;
+
+/// <summary>A child source declared for a navigation (<c>.Expand(o => o.Lines, source, parentKey, childKey)</c>).</summary>
+internal sealed class Expansion(
+    ODataNavigation navigation,
+    SqlSource child,
+    ODataMember parentKey,
+    ODataMember childKey,
+    Func<ExpandNode, ChildLayout, ChildBuffer[], ChildBuffer> createBuffer)
+{
+    public ODataNavigation Navigation { get; } = navigation;
+
+    public SqlSource Child { get; } = child;
+
+    /// <summary>A member of the navigation's declaring type.</summary>
+    public ODataMember ParentKey { get; } = parentKey;
+
+    /// <summary>A member of the navigation's target type.</summary>
+    public ODataMember ChildKey { get; } = childKey;
+
+    /// <summary>A buffer for the children of one page, typed by the child view model.</summary>
+    public ChildBuffer CreateBuffer(ExpandNode node, ChildLayout layout, ChildBuffer[] nested) => createBuffer(node, layout, nested);
+}
+
+/// <summary>One <c>$expand</c> item bound to its declared child source, with its own nested items.</summary>
+internal sealed class ExpandNode
+{
+    public ExpandNode(ExpandSpec spec, Expansion expansion, ExpandNode? parent, int id)
+    {
+        Spec = spec;
+        Expansion = expansion;
+        Parent = parent;
+        Alias = "c" + id.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        PageAlias = Alias + "p";
+    }
+
+    public ExpandSpec Spec { get; }
+
+    public Expansion Expansion { get; }
+
+    public ExpandNode? Parent { get; }
+
+    public ExpandNode[] Children { get; set; } = [];
+
+    public bool IsCollection => Spec.Navigation.IsCollection;
+
+    /// <summary>The child base inside its statement.</summary>
+    public string Alias { get; }
+
+    /// <summary>The numbered (paged) child rows of a collection.</summary>
+    public string PageAlias { get; }
+
+    /// <summary>Lower bound (exclusive) and upper bound (inclusive) of the nested page, as parameters.</summary>
+    public SqlParam? SkipParam { get; set; }
+
+    public SqlParam? UpToParam { get; set; }
+}
+
+/// <summary>Where the columns of the page are: per member index, the reader ordinal or -1, and each root expansion's parent key.</summary>
+internal sealed class RowLayout(int[] ordinals, int[] parentKeyOrdinals, (ODataMember Member, int Ordinal, bool EnumAsText)[] applyColumns)
+{
+    public int[] Ordinals { get; } = ordinals;
+
+    /// <summary>Aligned with the root expansion nodes.</summary>
+    public int[] ParentKeyOrdinals { get; } = parentKeyOrdinals;
+
+    /// <summary>For $apply output: each selected member, its ordinal, and whether an enum value comes as its name.</summary>
+    public (ODataMember Member, int Ordinal, bool EnumAsText)[] ApplyColumns { get; } = applyColumns;
+}
+
+internal sealed class ChildLayout(int[] ordinals, int keyOrdinal, int rowNumberOrdinal, int countOrdinal, int[] nestedKeyOrdinals)
+{
+    public int[] Ordinals { get; } = ordinals;
+
+    /// <summary>The child key: which parent the row belongs to.</summary>
+    public int KeyOrdinal { get; } = keyOrdinal;
+
+    /// <summary>ROW_NUMBER() per parent (collections): rows outside the nested page only carry the count.</summary>
+    public int RowNumberOrdinal { get; } = rowNumberOrdinal;
+
+    public int CountOrdinal { get; } = countOrdinal;
+
+    /// <summary>Aligned with the node's nested expansions: this row's parent key for each.</summary>
+    public int[] NestedKeyOrdinals { get; } = nestedKeyOrdinals;
+}
+
+/// <summary>A key value normalized across integer widths, so a parent's int and a child's bigint match.</summary>
+internal readonly record struct RowKey(long Number, string? Text, Guid Uuid)
+{
+    public static bool IsSupported(ValueKind kind) => Kinds.IsIntegral(kind) || kind is ValueKind.String or ValueKind.Guid;
+
+    /// <summary>Reads the key at <paramref name="ordinal"/> by the member's kind; false when it is null.</summary>
+    public static bool TryRead(DbDataReader reader, int ordinal, ValueKind kind, out RowKey key)
+    {
+        if (reader.IsDBNull(ordinal))
+        {
+            key = default;
+            return false;
+        }
+
+        key = kind switch
+        {
+            ValueKind.Byte => new RowKey(reader.GetByte(ordinal), null, default),
+            ValueKind.Int16 => new RowKey(reader.GetInt16(ordinal), null, default),
+            ValueKind.Int32 => new RowKey(reader.GetInt32(ordinal), null, default),
+            ValueKind.Int64 => new RowKey(reader.GetInt64(ordinal), null, default),
+            ValueKind.String => new RowKey(0, reader.GetString(ordinal), default),
+            ValueKind.Guid => new RowKey(0, null, reader.GetGuid(ordinal)),
+            _ => throw new InvalidOperationException($"A {kind} key is not supported for $expand."),
+        };
+        return true;
+    }
+}
+
+/// <summary>The children of one page for one navigation, written per parent key as pre-serialized JSON.</summary>
+internal abstract class ChildBuffer
+{
+    public abstract Task ReadAsync(DbDataReader reader, CancellationToken cancellationToken);
+
+    /// <summary>Writes <c>"Nav@odata.count"</c> (if asked) and <c>"Nav":[…]</c> or <c>"Nav":{…}|null</c> for the parent row.</summary>
+    public abstract void WriteFor(Utf8JsonWriter writer, DbDataReader parent, int parentKeyOrdinal);
+}
+
+internal sealed class CollectionBuffer<TChild>(ExpandNode node, ChildLayout layout, ChildBuffer[] nested) : ChildBuffer
+    where TChild : IODataEntity<TChild>
+{
+    private readonly Dictionary<RowKey, Entry> _byKey = [];
+
+    public override async Task ReadAsync(DbDataReader reader, CancellationToken cancellationToken)
+    {
+        var spec = node.Spec;
+        var childKind = node.Expansion.ChildKey.Kind;
+        Utf8JsonWriter? w = null;
+        var upTo = (long)spec.Skip + spec.Top;
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            if (!RowKey.TryRead(reader, layout.KeyOrdinal, childKind, out var key))
+            {
+                continue;
+            }
+
+            if (!_byKey.TryGetValue(key, out var e))
+            {
+                e = new Entry();
+                if (layout.CountOrdinal >= 0)
+                {
+                    e.Count = reader.GetInt64(layout.CountOrdinal);
+                }
+
+                _byKey[key] = e;
+            }
+
+            var rn = reader.GetInt64(layout.RowNumberOrdinal);
+            if (rn <= spec.Skip || rn > upTo)
+            {
+                continue;   // a row that only carries the count
+            }
+
+            e.Json.Write(e.Rows++ == 0 ? "["u8 : ","u8);
+            if (w is null)
+            {
+                w = new Utf8JsonWriter(e.Json);
+            }
+            else
+            {
+                w.Reset(e.Json);
+            }
+
+            w.WriteStartObject();
+            TChild.WriteSelected(w, reader, layout.Ordinals);
+            for (var i = 0; i < nested.Length; i++)
+            {
+                nested[i].WriteFor(w, reader, layout.NestedKeyOrdinals[i]);
+            }
+
+            w.WriteEndObject();
+            w.Flush();
+        }
+
+        if (w is not null)
+        {
+            await w.DisposeAsync().ConfigureAwait(false);
+        }
+
+        foreach (var e in _byKey.Values)
+        {
+            e.Json.Write(e.Rows == 0 ? "[]"u8 : "]"u8);
+        }
+    }
+
+    public override void WriteFor(Utf8JsonWriter writer, DbDataReader parent, int parentKeyOrdinal)
+    {
+        var nav = node.Spec.Navigation;
+        Entry? e = null;
+        var found = RowKey.TryRead(parent, parentKeyOrdinal, node.Expansion.ParentKey.Kind, out var key) && _byKey.TryGetValue(key, out e);
+        if (node.Spec.Count)
+        {
+            writer.WriteNumber(nav.CountJsonName, found ? e!.Count : 0);
+        }
+
+        writer.WritePropertyName(nav.JsonName);
+        if (found)
+        {
+            writer.WriteRawValue(e!.Json.WrittenSpan, skipInputValidation: true);
+        }
+        else
+        {
+            writer.WriteStartArray();
+            writer.WriteEndArray();
+        }
+    }
+
+    private sealed class Entry
+    {
+        public readonly ArrayBufferWriter<byte> Json = new(256);
+        public long Count;
+        public int Rows;
+    }
+}
+
+internal sealed class SingleBuffer<TChild>(ExpandNode node, ChildLayout layout, ChildBuffer[] nested) : ChildBuffer
+    where TChild : IODataEntity<TChild>
+{
+    private readonly Dictionary<RowKey, byte[]> _byKey = [];
+
+    public override async Task ReadAsync(DbDataReader reader, CancellationToken cancellationToken)
+    {
+        var childKind = node.Expansion.ChildKey.Kind;
+        var buffer = new ArrayBufferWriter<byte>(256);
+        var w = new Utf8JsonWriter(buffer);
+        await using (w.ConfigureAwait(false))
+        {
+            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                if (!RowKey.TryRead(reader, layout.KeyOrdinal, childKind, out var key) || _byKey.ContainsKey(key))
+                {
+                    continue;
+                }
+
+                buffer.Clear();
+                w.Reset(buffer);
+                w.WriteStartObject();
+                TChild.WriteSelected(w, reader, layout.Ordinals);
+                for (var i = 0; i < nested.Length; i++)
+                {
+                    nested[i].WriteFor(w, reader, layout.NestedKeyOrdinals[i]);
+                }
+
+                w.WriteEndObject();
+                w.Flush();
+                _byKey[key] = buffer.WrittenSpan.ToArray();
+            }
+        }
+    }
+
+    public override void WriteFor(Utf8JsonWriter writer, DbDataReader parent, int parentKeyOrdinal)
+    {
+        var nav = node.Spec.Navigation;
+        if (RowKey.TryRead(parent, parentKeyOrdinal, node.Expansion.ParentKey.Kind, out var key) && _byKey.TryGetValue(key, out var json))
+        {
+            writer.WritePropertyName(nav.JsonName);
+            writer.WriteRawValue(json, skipInputValidation: true);
+        }
+        else
+        {
+            writer.WriteNull(nav.JsonName);
+        }
+    }
+}

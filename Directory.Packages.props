@@ -44,6 +44,13 @@
     <PackageVersion Include="Microsoft.SqlServer.TransactSql.ScriptDom" Version="180.154.0" />
     <PackageVersion Include="ILRepack.Lib.MSBuild.Task" Version="2.0.48" />
 
+    <!-- OData sample (samples/OpenAutoMapper.Samples.OData, net11.0): optional JWT bearer authentication, the only
+         scheme ASP.NET Core supports under Native AOT. TestHost: OData hosting tests. -->
+    <PackageVersion Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="11.0.1" />
+    <PackageVersion Include="Microsoft.AspNetCore.TestHost" Version="8.0.34" Condition="'$(TargetFramework)' == 'net8.0'" />
+    <PackageVersion Include="Microsoft.AspNetCore.TestHost" Version="10.0.15" Condition="'$(TargetFramework)' == 'net10.0'" />
+    <PackageVersion Include="Microsoft.AspNetCore.TestHost" Version="11.0.1" Condition="'$(TargetFramework)' == 'net11.0'" />
+
     <!-- Testing. xunit 2.9.3 is the latest v2; v3 is a separate package (xunit.v3). -->
     <PackageVersion Include="xunit" Version="2.9.3" />
     <PackageVersion Include="xunit.runner.visualstudio" Version="4.0.2" />

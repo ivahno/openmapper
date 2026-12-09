@@ -1,0 +1,54 @@
+// What a developer writes: a minimal API published with Native AOT (README.md).
+using OpenAutoMapper.Samples.OData.Endpoints;
+
+var builder = WebApplication.CreateSlimBuilder(args);
+var provider = builder.Configuration["Database:Provider"] ?? "postgres";
+var connectionString = builder.Configuration.GetConnectionString(provider)
+    ?? throw new InvalidOperationException($"Set ConnectionStrings__{provider}.");
+
+switch (provider)
+{
+    case "postgres": builder.Services.AddPostgresSessions(connectionString); break;
+#if SQLSERVER
+    case "sqlserver": builder.Services.AddSqlServerSessions(connectionString); break;
+#endif
+    default: throw new InvalidOperationException($"Database:Provider '{provider}' is not in this build (postgres; sqlserver needs -p:Providers=all).");
+}
+
+var authEnabled = Auth.IsEnabled(builder.Configuration);
+if (authEnabled)
+{
+    builder.Services.AddJwtAuth(builder.Configuration);
+}
+
+var app = builder.Build();
+if (authEnabled)
+{
+    app.UseAuthentication();
+    app.UseAuthorization();
+}
+else
+{
+    app.UseTenantHeader();   // development: X-Tenant header -> tenant claim
+}
+
+var odata = app.MapODataService("/odata");
+if (authEnabled)
+{
+    odata.RequireAuthorization(Auth.TenantPolicy);
+}
+
+#if SQLSERVER
+if (provider == "sqlserver")
+{
+    ODataEndpoints.MapSqlServer(odata);
+}
+else
+#endif
+{
+    ODataEndpoints.MapPostgres(odata);
+}
+
+app.MapRows(provider);   // ToListAsync without the OData envelope (Endpoints/RowsEndpoints.cs)
+
+app.Run();
