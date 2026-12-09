@@ -50,7 +50,8 @@ public static class ODataQuery
 {
     /// <summary>
     /// Parses a query string such as <c>$filter=Total gt 100&amp;$top=10</c> (a leading '?' is allowed). Names and values
-    /// are percent-decoded; '+' is kept as '+'. Without HTTP, use the result with <see cref="ODataSqlQuery{T}.ToListAsync"/>.
+    /// are decoded as a browser encodes them and ASP.NET Core's <c>Request.Query</c> decodes them: '+' is a space and
+    /// <c>%2B</c> a plus sign. Without HTTP, use the result with <see cref="ODataSqlQuery{T}.ToListAsync"/>.
     /// </summary>
     public static ODataQuery<T> Parse<T>(string? queryString, ODataLimits? limits = null)
         where T : IODataEntity<T>
@@ -75,11 +76,13 @@ public static class ODataQuery
             var eq = part.IndexOf('=', StringComparison.Ordinal);
             var name = eq < 0 ? part : part[..eq];
             var value = eq < 0 ? "" : part[(eq + 1)..];
-            raw.Add(new(Uri.UnescapeDataString(name), Uri.UnescapeDataString(value)));
+            raw.Add(new(Decode(name), Decode(value)));
         }
 
         return Parse<T>(raw, limits);
     }
+
+    private static string Decode(string text) => Uri.UnescapeDataString(text.Replace('+', ' '));
 
     /// <summary><see cref="ODataLimits.MaxQueryLength"/>, checked on the query string as it arrives, before it is parsed.</summary>
     internal static void CheckLength(int length, ODataLimits limits)
