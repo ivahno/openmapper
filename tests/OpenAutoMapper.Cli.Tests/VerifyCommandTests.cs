@@ -91,14 +91,22 @@ public sealed class VerifyCommandTests : IDisposable
             [assembly: SqlColumn("dbo", "Item", "Sku", "varchar(20)")]
             [assembly: SqlColumn("dbo", "Item", "Owner", "int")]
 
-            namespace Shop.Data;
-
-            public sealed record ItemDto(int ItemId, string Sku, List<ItemDto> Related);
-
-            public static partial class Sources
+            namespace Shop.Data
             {
-                [Sql("SELECT ItemId, Sku FROM dbo.Item WHERE Owner = @owner;")]
-                public static partial SqlSource<ItemDto> Items(SqlServerSession session, int owner);
+                // Related is a navigation (an [ODataEntity] type, matched by name), so it binds to no column.
+                [OpenAutoMapper.OData.ODataEntity]
+                public sealed record ItemDto(int ItemId, string Sku, List<ItemDto> Related);
+
+                public static partial class Sources
+                {
+                    [Sql("SELECT ItemId, Sku FROM dbo.Item WHERE Owner = @owner;")]
+                    public static partial SqlSource<ItemDto> Items(SqlServerSession session, int owner);
+                }
+            }
+
+            namespace OpenAutoMapper.OData
+            {
+                public sealed class ODataEntityAttribute : System.Attribute { }
             }
             """);
 
