@@ -777,3 +777,33 @@ CASES += [
     Case("rows-expand-not-supported", "/rows/Orders", {"$expand": "Lines"}, status=400, stage=S8),
     Case("rows-count-not-supported", "/rows/Orders", {"$count": "true"}, status=400, stage=S8),
 ]
+
+
+# ---------------- stage 9: the security review's findings: bounded cost, a 400 (or 503) instead of a 500 ----------------
+
+def nested_indexof(levels, needle="0"):
+    """indexof(E(k),needle) with E(0) = Number, E(k+1) = substring(Number,indexof(E(k),'0')): 2k+1 nested calls."""
+    e = "Number"
+    for _ in range(levels):
+        e = f"substring(Number,indexof({e},'0'))"
+    return f"indexof({e},'{needle}')"
+
+
+def nested_indexof_value(levels, number, needle="0"):
+    e = number
+    for _ in range(levels):
+        e = number[e.find("0"):]   # every Number (SO-0001…) holds a '0'
+    return e.find(needle)
+
+
+S9 = 9
+CASES += [
+    # F1: each argument of a function is written once (SQL Server's indexof was a template that doubled per level).
+    Case("indexof-nested-deepest", "/odata/Orders", {"$filter": nested_indexof(3, "7") + " eq 3", "$select": "Id"}, stage=S9,
+         check=ids_where(lambda o, c: nested_indexof_value(3, o["number"], "7") == 3)),
+    Case("indexof-nested-in-any-and-expand", "/odata/Orders",
+         {"$filter": "Lines/any(l: indexof(substring(l/Product,indexof(l/Product,'g')),'g') eq 0)", "$select": "Id",
+          "$expand": "Lines($filter=indexof(substring(Product,indexof(Product,'d')),'d') eq 0;$select=Id)"}, stage=S9, collation=True),
+    Case("err-indexof-nested-too-deep", "/odata/Orders", {"$filter": nested_indexof(4) + " eq 0"}, status=400, stage=S9),
+    Case("err-indexof-bomb-10", "/odata/Orders", {"$filter": nested_indexof(10) + " eq 1", "$select": "Id"}, status=400, stage=S9),
+]

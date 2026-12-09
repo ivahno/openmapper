@@ -122,16 +122,14 @@ public sealed class SqlServerDialect : ISqlDialect
                 w.Append(" AS nvarchar(max))) / 2)");
                 break;
             case ScalarFunction.IndexOf:
-                // CHARINDEX('', x) is 0 where OData's indexof(x,'') is 0, not -1; LEN(LEFT(x, 0)) is 0, or null for a null x.
-                w.Append("(CASE WHEN DATALENGTH(");
-                args[1](w);
-                w.Append(") = 0 THEN LEN(LEFT(");
+                // Each argument is written once, in a derived table: a template that repeats one doubles the SQL per
+                // nesting level. CHARINDEX('', x) is 0 where OData's indexof(x,'') is 0, not -1, so subtract
+                // SIGN(DATALENGTH(needle)), which is 0 for '' and 1 otherwise; a null argument gives null.
+                w.Append("(SELECT CHARINDEX(oa_f.n, oa_f.h) - SIGN(DATALENGTH(oa_f.n)) FROM (SELECT ");
                 args[0](w);
-                w.Append(", 0)) ELSE CHARINDEX(");
+                w.Append(" AS h, ");
                 args[1](w);
-                w.Append(", ");
-                args[0](w);
-                w.Append(") - 1 END)");
+                w.Append(" AS n) AS oa_f)");
                 break;
             case ScalarFunction.Substring:
                 w.Append("SUBSTRING(");

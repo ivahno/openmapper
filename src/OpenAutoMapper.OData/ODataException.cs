@@ -76,4 +76,16 @@ public sealed class ODataLimits
 
     /// <summary>The longest query string, in characters.</summary>
     public int MaxQueryLength { get; init; } = 4096;
+
+    /// <summary>
+    /// How deep function calls may nest in an expression (<c>tolower(trim(Name))</c> is 2). SQL Server writes
+    /// <c>indexof</c> as a subquery and allows 32 nested subqueries in a statement, so keep it low.
+    /// </summary>
+    public int MaxFunctionDepth { get; init; } = 8;
+
+    /// <summary>
+    /// The most SQL one request may compose, in characters, over all the statements of its round trip; composition
+    /// stops with a 400 as soon as it is exceeded.
+    /// </summary>
+    public int MaxSqlLength { get; init; } = 256 * 1024;
 }

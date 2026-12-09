@@ -180,6 +180,7 @@ internal static class ODataParser
             Count = count,
             Expand = expand,
             Key = keyValue,
+            Limits = limits,
         };
     }
 

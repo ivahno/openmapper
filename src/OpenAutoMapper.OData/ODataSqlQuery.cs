@@ -118,7 +118,8 @@ public sealed class ODataSqlQuery<T>
     internal Language.ODataQueryPlan Plan => _query.Plan;
 
     /// <summary>The statements of one round trip (tests and logs).</summary>
-    internal ComposedBatch Compose(int take, bool fetchOneMore) => new SqlComposer(_query.Plan, _source, _expansions).Compose(take, fetchOneMore);
+    internal ComposedBatch Compose(int take, bool fetchOneMore, CancellationToken cancellationToken = default) =>
+        new SqlComposer(_query.Plan, _source, _expansions).Compose(take, fetchOneMore, cancellationToken);
 
     private static ODataMember ByClrName(ODataEntityType type, string clrName) =>
         Array.Find(type.Members, m => m.ClrName == clrName)
@@ -155,7 +156,7 @@ public sealed class ODataSqlQuery<T>
         }
 
         var take = Math.Min(plan.Top ?? int.MaxValue, _query.Request.PageSize);
-        var batch = Compose(take, fetchOneMore: false);
+        var batch = Compose(take, fetchOneMore: false, cancellationToken);
         var list = new List<T>();
         if (batch.Statements.Count == 0)
         {
@@ -228,7 +229,7 @@ public sealed class ODataSqlQuery<T>
             fetchOneMore = limit > take;
         }
 
-        var batch = Compose(take, fetchOneMore);
+        var batch = Compose(take, fetchOneMore, cancellationToken);
         log?.Invoke(batch.Statements);
 
         var body = new PooledBufferWriter();

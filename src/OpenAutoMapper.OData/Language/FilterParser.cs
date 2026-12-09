@@ -25,6 +25,7 @@ internal sealed class FilterParser
     private Lexer _lx;
     private int _nodes;
     private int _depth;
+    private int _callDepth;
     private bool _inAlias;
 
     public FilterParser(Lexer lexer, Scope scope, ODataLimits limits, IReadOnlyDictionary<string, string> aliases)
@@ -530,20 +531,33 @@ internal sealed class FilterParser
             throw ODataException.BadRequest("UnknownFunction", $"Unknown function '{fn}' (position {pos.ToString(CultureInfo.InvariantCulture)}).", _lx.Target);
         }
 
+        // Nesting is bounded on its own: the SQL of a call nests its arguments (a subquery for indexof on SQL Server).
+        if (++_callDepth > _limits.MaxFunctionDepth)
+        {
+            throw _lx.Error("LimitExceeded", $"Function calls are nested more than {_limits.MaxFunctionDepth.ToString(CultureInfo.InvariantCulture)} levels deep (MaxFunctionDepth)");
+        }
+
         _lx.Next();   // '('
         var args = new List<Expr>();
-        if (_lx.Kind != Tok.RParen)
+        try
         {
-            while (true)
+            if (_lx.Kind != Tok.RParen)
             {
-                args.Add(ParseOr());
-                if (_lx.Kind != Tok.Comma)
+                while (true)
                 {
-                    break;
-                }
+                    args.Add(ParseOr());
+                    if (_lx.Kind != Tok.Comma)
+                    {
+                        break;
+                    }
 
-                _lx.Next();
+                    _lx.Next();
+                }
             }
+        }
+        finally
+        {
+            _callDepth--;
         }
 
         _lx.Expect(Tok.RParen, "')'");

@@ -54,6 +54,8 @@ internal sealed class SqlComposer
     private SqlParam? _skip;
     private int _lambdaDepth;
     private int _nextNodeId;
+    private int _composedLength;
+    private CancellationToken _cancellationToken;
 
     public SqlComposer(ODataQueryPlan plan, SqlSource root, IReadOnlyDictionary<(string Type, string Navigation), Expansion> expansions)
     {
@@ -94,9 +96,14 @@ internal sealed class SqlComposer
         return nodes;
     }
 
-    /// <summary>Composes count + children + page for one request, for one round trip.</summary>
-    public ComposedBatch Compose(int take, bool fetchOneMore)
+    /// <summary>
+    /// Composes count + children + page for one request, for one round trip. Stops with a 400 as soon as the SQL passes
+    /// <see cref="ODataLimits.MaxSqlLength"/>, and between statements when <paramref name="cancellationToken"/> is cancelled.
+    /// </summary>
+    public ComposedBatch Compose(int take, bool fetchOneMore, CancellationToken cancellationToken = default)
     {
+        _cancellationToken = cancellationToken;
+        _composedLength = 0;
         var batchScope = _d.CreateBatchScope();
         var statements = new List<ComposedStatement>();
         var wantCount = _plan.Count || _plan.Kind == ODataRequestKind.Count;
@@ -151,6 +158,7 @@ internal sealed class SqlComposer
 
     private ComposedStatement Statement(ParameterScope batchScope, Action<SqlWriter> write)
     {
+        _cancellationToken.ThrowIfCancellationRequested();
         var scope = _d.CreateStatementScope(batchScope);
 
         // The base query's own parameters take the first numbers ($1…) or their own names (@tenantId) in every statement.
@@ -166,7 +174,7 @@ internal sealed class SqlComposer
         _statementSources = null;
         if (withs.Count == 0)
         {
-            return new ComposedStatement(body.ToString(), scope);
+            return Finished(body.ToString(), scope);
         }
 
         var head = new SqlWriter(_d, scope);
@@ -182,7 +190,29 @@ internal sealed class SqlComposer
         }
 
         head.Append('\n').Append(body.ToString());
-        return new ComposedStatement(head.ToString(), scope);
+        return Finished(head.ToString(), scope);
+    }
+
+    private ComposedStatement Finished(string sql, ParameterScope scope)
+    {
+        _composedLength += sql.Length;
+        CheckLength(null);
+        return new ComposedStatement(sql, scope);
+    }
+
+    /// <summary>
+    /// The SQL of the round trip so far (finished statements and the one being written) must stay within
+    /// <see cref="ODataLimits.MaxSqlLength"/>. Checked as predicates and values are written, so no input makes the text
+    /// grow far past the limit before the request is refused.
+    /// </summary>
+    private void CheckLength(SqlWriter? w)
+    {
+        var max = _plan.Limits.MaxSqlLength;
+        if (_composedLength + (w?.Sb.Length ?? 0) > max)
+        {
+            throw ODataException.BadRequest("LimitExceeded",
+                $"The request needs more than {max.ToString(CultureInfo.InvariantCulture)} characters of SQL (MaxSqlLength); simplify $filter, $apply or $expand.");
+        }
     }
 
     /// <summary>
@@ -222,6 +252,7 @@ internal sealed class SqlComposer
     {
         _statementSources?.Add(source);
         w.Append("(\n").Template(source.Description.Sql, source.Parameters).Append("\n)");
+        CheckLength(w);
     }
 
     private Expansion ExpansionFor(ODataEntityType declaring, ODataNavigation nav) =>
@@ -601,6 +632,7 @@ internal sealed class SqlComposer
 
     private void AppendPred(SqlWriter w, Pred p)
     {
+        CheckLength(w);
         switch (p)
         {
             case PConst c:
@@ -750,6 +782,7 @@ internal sealed class SqlComposer
 
     private void AppendValue(SqlWriter w, VExpr v, VExpr? peer)
     {
+        CheckLength(w);
         switch (v)
         {
             case VMember m:

@@ -114,7 +114,7 @@ public class ComposedSqlTests
     [InlineData("postgres", "Id add 1 mul 2 gt -Total", "(q.\"id\" + ($2 * $3)) > (-q.\"total\")")]
     [InlineData("postgres", "Id mod 2 eq 1 and Total div 2 gt 1", "(q.\"id\" % $2) = $3 AND (q.\"total\" / $4) > $5")]
     [InlineData("sqlserver", "length(Name) eq 3", "(DATALENGTH(CAST(q.[name] AS nvarchar(max))) / 2) = @p1")]
-    [InlineData("sqlserver", "indexof(Name,'a') eq 0", "(CASE WHEN DATALENGTH(@p1) = 0 THEN LEN(LEFT(q.[name], 0)) ELSE CHARINDEX(@p1, q.[name]) - 1 END) = @p2")]
+    [InlineData("sqlserver", "indexof(Name,'a') eq 0", "(SELECT CHARINDEX(oa_f.n, oa_f.h) - SIGN(DATALENGTH(oa_f.n)) FROM (SELECT q.[name] AS h, @p1 AS n) AS oa_f) = @p2")]
     [InlineData("sqlserver", "substring(Name,1) eq 'b'", "SUBSTRING(q.[name], (@p1) + 1, 2147483647) = @p2")]
     [InlineData("sqlserver", "concat(Name,'c') eq 'd'", "(CAST(q.[name] AS nvarchar(max)) + @p1) = @p2")]
     [InlineData("sqlserver", "trim(Name) eq 'e'", "LTRIM(RTRIM(q.[name])) = @p1")]
