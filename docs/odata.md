@@ -174,7 +174,9 @@ The rules (details in [SQL Mapping](sql.md#base-queries-for-odata-sqlsourcet)):
   `NpgsqlSlimDataSourceBuilder`.
 - On SQL Server, a `WITH` list is moved in front of the composed statement, because SQL Server can't nest a CTE in a
   derived table; its CTEs get a prefix of their own (`oa1a2b3c4d_priced`), so the lists of several base queries share
-  a statement and no CTE hides a table another base names. PostgreSQL nests it as written.
+  a statement and no CTE hides a table another base names. Spell a CTE's references as the CTE is spelled (case and
+  trailing spaces aside): a reference that matches only as a collation might is error OMSQL026, and a CTE name over 117
+  characters is OMSQL027. PostgreSQL nests it as written.
 
 ### 3. Let the build check the SQL
 
@@ -638,7 +640,8 @@ error is the build's only one.
 
 The SQL generators check the base queries. The codes that matter most here are OMSQL023 (not a single `SELECT`),
 OMSQL024 (top-level `ORDER BY`, paging or `INTO`), OMSQL008, OMSQL009 and OMSQL019 (column names), OMSQL010 to
-OMSQL012 (columns against the view model's OData members), OMSQL025 (`[SqlIgnore]` on an OData member), OMSQL002
+OMSQL012 (columns against the view model's OData members), OMSQL025 (`[SqlIgnore]` on an OData member), OMSQL026 and
+OMSQL027 (SQL Server CTE names that can't be renamed safely), OMSQL002
 (method shape; also a column that matches two members ignoring underscores) and, on PostgreSQL, OMSQL021 (not
 described yet). See [Diagnostics](diagnostics.md#sql-diagnostics-omsql).
 

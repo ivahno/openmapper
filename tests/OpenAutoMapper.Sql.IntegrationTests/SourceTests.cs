@@ -145,6 +145,40 @@ public sealed class SourceTests(SqlServerFixture fixture)
     }
 
     [SqlFact]
+    public async Task Hoisted_ctes_are_renamed_where_SQL_Server_binds_them_and_nowhere_else()
+    {
+        // Security review round 3: F1, a reference SQL Server binds to [Item ] (it ignores the trailing space) read the whole
+        // table once the CTE was renamed and the reference wasn't; F2, a name inside a CTE that is defined only later was
+        // renamed to it, and every request failed (Msg 208).
+        await using var connection = await fixture.OpenAsync();
+        var session = new SqlServerSession(connection);
+
+        async Task<int> CountAsync(SqlSourceDescription description)
+        {
+            var sql = new StringBuilder("WITH ");
+            Append(sql, description.With!, _ => throw new InvalidOperationException("no parameters"));
+            sql.Append("\nSELECT COUNT(*) FROM (\n");
+            Append(sql, description.Sql, _ => throw new InvalidOperationException("no parameters"));
+            sql.Append("\n) AS q");
+            await using var command = session.CreateCommand(sql.ToString());
+            return Convert.ToInt32(await command.ExecuteScalarAsync(_ct), System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        async Task<int> ExpectedAsync(int active)
+        {
+            await using var command = session.CreateCommand("SELECT COUNT(*) FROM dbo.Item WHERE IsActive = " + active.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            return Convert.ToInt32(await command.ExecuteScalarAsync(_ct), System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        var inactive = await ExpectedAsync(0);
+        var active = await ExpectedAsync(1);
+        inactive.Should().BeGreaterThan(0);
+        active.Should().BeGreaterThan(0);
+        (await CountAsync(session.InactiveItemsSpaced().Description)).Should().Be(inactive, "the query's Item is the CTE [Item ], with its filter");
+        (await CountAsync(session.ActiveItemsForward().Description)).Should().Be(active, "the Item inside 'active' is the table");
+    }
+
+    [SqlFact]
     public async Task A_source_with_a_cte_runs_with_its_with_list_hoisted()
     {
         await using var connection = await fixture.OpenAsync();

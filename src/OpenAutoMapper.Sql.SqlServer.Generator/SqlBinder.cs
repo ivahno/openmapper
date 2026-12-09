@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Text;
 using Microsoft.CodeAnalysis;
 using Microsoft.SqlServer.TransactSql.ScriptDom;
 
@@ -33,16 +35,18 @@ internal sealed record VariableSpan(string Name, int Start, int Length);
 /// <summary>
 /// What a SqlSource&lt;T&gt; needs of its base query (ADR 0004 D3), recorded for every SQL text and reported only for a
 /// source: why it isn't a single SELECT, the clauses at its top level that sort, page or redirect rows, where its CTE
-/// list and its query are (offsets; <see cref="WithStart"/> is -1 without a WITH), its variable references, and the
-/// CTE names to rename (<see cref="CteName"/>).
+/// list and its query are (offsets; <see cref="WithStart"/> is -1 without a WITH), its variable references, the CTE
+/// names to rename (<see cref="CteName"/>), and the table references that match a CTE in scope only loosely
+/// (<see cref="LooseCteReferences"/>: the reference as written, and the CTE's name; OMSQL026).
 /// </summary>
-internal sealed record BaseQuery(string? Problem, EquatableArray<string> Clauses, int WithStart, int WithEnd, int SelectStart, int SelectEnd, EquatableArray<VariableSpan> Variables, EquatableArray<CteName> CteNames);
+internal sealed record BaseQuery(string? Problem, EquatableArray<string> Clauses, int WithStart, int WithEnd, int SelectStart, int SelectEnd, EquatableArray<VariableSpan> Variables, EquatableArray<CteName> CteNames, EquatableArray<NamedText> LooseCteReferences);
 
 /// <summary>
 /// A CTE name in a base query's text: its definition, or a table reference to it (no schema). The hoisted WITH lists of
 /// several bases share one statement, so the emitter gives each base's CTEs a prefix of their own; an unaliased reference
 /// keeps its old name as the alias (<c>FROM priced</c> becomes <c>FROM oa…_priced AS priced</c>), so column qualifiers
-/// stay valid. <see cref="Cte"/> is the index of the CTE in the WITH list; <see cref="Quote"/> is '[', '"' or '\0'.
+/// stay valid. <see cref="Cte"/> is the index of the CTE in the WITH list; <see cref="Name"/> is that CTE's name as
+/// defined, without trailing spaces, the same at every occurrence; <see cref="Quote"/> is the occurrence's '[', '"' or '\0'.
 /// </summary>
 internal sealed record CteName(int Start, int Length, int Cte, string Name, char Quote, bool KeepAsAlias);
 
@@ -281,13 +285,13 @@ internal static class SqlBinder
         var none = EquatableArray<string>.Empty;
         if (topLevel.Count != 1 || topLevel[0] is not SelectStatement select)
         {
-            return new BaseQuery(topLevel.Count == 1 ? "its statement is not a SELECT" : $"it has {topLevel.Count} statements", none, -1, -1, -1, -1, EquatableArray<VariableSpan>.Empty, EquatableArray<CteName>.Empty);
+            return new BaseQuery(topLevel.Count == 1 ? "its statement is not a SELECT" : $"it has {topLevel.Count} statements", none, -1, -1, -1, -1, EquatableArray<VariableSpan>.Empty, EquatableArray<CteName>.Empty, EquatableArray<NamedText>.Empty);
         }
 
         var ctes = select.WithCtesAndXmlNamespaces?.CommonTableExpressions;
         if (select.WithCtesAndXmlNamespaces?.XmlNamespaces is not null)
         {
-            return new BaseQuery("WITH XMLNAMESPACES can't be moved before the SELECT that OData composes", none, -1, -1, -1, -1, EquatableArray<VariableSpan>.Empty, EquatableArray<CteName>.Empty);
+            return new BaseQuery("WITH XMLNAMESPACES can't be moved before the SELECT that OData composes", none, -1, -1, -1, -1, EquatableArray<VariableSpan>.Empty, EquatableArray<CteName>.Empty, EquatableArray<NamedText>.Empty);
         }
 
         var query = select.QueryExpression;
@@ -328,41 +332,109 @@ internal static class SqlBinder
             ? (ctes[0].StartOffset, ctes[ctes.Count - 1].StartOffset + ctes[ctes.Count - 1].FragmentLength)
             : (-1, -1);
         var cteNames = new List<CteName>();
+        var loose = new List<NamedText>();
         if (ctes is { Count: > 0 })
         {
-            var names = ctes.Select(c => c.ExpressionName.Value).ToList();
+            var names = ctes.Select(c => c.ExpressionName.Value.TrimEnd(' ')).ToList();
             for (var i = 0; i < ctes.Count; i++)
             {
-                cteNames.Add(Name(ctes[i].ExpressionName, i, keepAsAlias: false));
+                cteNames.Add(Name(ctes[i].ExpressionName, i, names[i], keepAsAlias: false));
             }
 
-            // A table reference without a schema whose name is a CTE's refers to the CTE, as the binder resolves it (_ctes).
-            var references = new CteReferences(names);
-            select.Accept(references);
-            cteNames.AddRange(references.Found.Select(r => Name(r.Name.BaseIdentifier, r.Cte, keepAsAlias: r.Unaliased)));
+            // A table reference without a schema names a CTE when SQL Server binds it to one: a CTE sees itself (recursion)
+            // and the CTEs before it, the query all of them (F2). It is renamed when it matches exactly, ignoring case and
+            // the trailing spaces SQL Server ignores; one that matches only as a collation might (OMSQL026) is refused,
+            // since the database, not this generator, decides whether it binds (F1).
+            for (var i = 0; i <= ctes.Count; i++)
+            {
+                var references = new CteReferences(names, inScope: Math.Min(i + 1, ctes.Count));
+                (i < ctes.Count ? (TSqlFragment)ctes[i].QueryExpression : query).Accept(references);
+                cteNames.AddRange(references.Found.Select(r => Name(r.Name.BaseIdentifier, r.Cte, names[r.Cte], keepAsAlias: r.Unaliased)));
+                loose.AddRange(references.Loose);
+            }
         }
 
         return new BaseQuery(null, EquatableArray<string>.From(clauses), withStart, withEnd, query.StartOffset, query.StartOffset + query.FragmentLength,
-            EquatableArray<VariableSpan>.From(variables.Spans), EquatableArray<CteName>.From(cteNames.OrderBy(n => n.Start)));
+            EquatableArray<VariableSpan>.From(variables.Spans), EquatableArray<CteName>.From(cteNames.OrderBy(n => n.Start)), EquatableArray<NamedText>.From(loose));
 
-        static CteName Name(Identifier identifier, int cte, bool keepAsAlias) =>
-            new(identifier.StartOffset, identifier.FragmentLength, cte, identifier.Value,
+        static CteName Name(Identifier identifier, int cte, string name, bool keepAsAlias) =>
+            new(identifier.StartOffset, identifier.FragmentLength, cte, name,
                 identifier.QuoteType switch { QuoteType.SquareBracket => '[', QuoteType.DoubleQuote => '"', _ => '\0' }, keepAsAlias);
     }
 
-    private sealed class CteReferences(List<string> ctes) : TSqlFragmentVisitor
+    /// <summary>The unqualified table references of one query block that name one of the first <paramref name="inScope"/> CTEs.</summary>
+    private sealed class CteReferences(List<string> ctes, int inScope) : TSqlFragmentVisitor
     {
         public List<(SchemaObjectName Name, int Cte, bool Unaliased)> Found { get; } = new();
+
+        public List<NamedText> Loose { get; } = new();
 
         public override void Visit(NamedTableReference node)
         {
             var name = node.SchemaObject;
-            if (name.SchemaIdentifier is null && name.DatabaseIdentifier is null && name.ServerIdentifier is null
-                && ctes.FindIndex(c => string.Equals(c, name.BaseIdentifier.Value, StringComparison.OrdinalIgnoreCase)) is var cte and >= 0)
+            if (name.SchemaIdentifier is not null || name.DatabaseIdentifier is not null || name.ServerIdentifier is not null)
             {
-                Found.Add((name, cte, node.Alias is null));
+                return;
+            }
+
+            var written = name.BaseIdentifier.Value;
+            var reference = written.TrimEnd(' ');
+            var exact = ctes.FindIndex(0, inScope, c => string.Equals(c, reference, StringComparison.OrdinalIgnoreCase));
+            if (exact >= 0)
+            {
+                Found.Add((name, exact, node.Alias is null));
+                return;
+            }
+
+            var key = LooseKey(reference);
+            var similar = ctes.FindIndex(0, inScope, c => string.Equals(LooseKey(c), key, StringComparison.Ordinal));
+            if (similar >= 0)
+            {
+                Loose.Add(new NamedText(written, ctes[similar]));
             }
         }
+    }
+
+    // Accented Latin letters and their base letters, for hosts where string.Normalize does nothing (invariant globalization).
+    private const string Accented = "ÀÁÂÃÄÅàáâãäåÇçÈÉÊËèéêëÌÍÎÏìíîïÑñÒÓÔÕÖØòóôõöøÙÚÛÜùúûüÝýÿ";
+    private const string Unaccented = "AAAAAAaaaaaaCcEEEEeeeeIIIIiiiiNnOOOOOOooooooUUUUuuuuYyy";
+
+    /// <summary>
+    /// A name as loosely as a SQL Server collation might compare it: compatibility forms (fullwidth letters, the Kelvin
+    /// sign) folded, accents dropped, ß as SS, a dotted or dotless i as I, upper case, trailing spaces trimmed. Two names
+    /// with the same key may name one object under some collation; only names that are equal ignoring case are renamed.
+    /// </summary>
+    internal static string LooseKey(string name)
+    {
+        var sb = new StringBuilder(name.Length);
+        foreach (var c in name.Normalize(NormalizationForm.FormKD))
+        {
+            switch (CharUnicodeInfo.GetUnicodeCategory(c))
+            {
+                case UnicodeCategory.NonSpacingMark:
+                case UnicodeCategory.SpacingCombiningMark:
+                case UnicodeCategory.EnclosingMark:
+                    continue;
+            }
+
+            var folded = c switch
+            {
+                >= '\uFF01' and <= '\uFF5E' => (char)(c - 0xFEE0),   // fullwidth ASCII, where normalization is unavailable
+                '\u3000' => ' ',
+                '\u0131' or '\u0130' => 'I',
+                _ => c,
+            };
+            if (folded is '\u00DF' or '\u1E9E')
+            {
+                sb.Append("SS");
+                continue;
+            }
+
+            var accented = Accented.IndexOf(folded);
+            sb.Append(char.ToUpperInvariant(accented >= 0 ? Unaccented[accented] : folded));
+        }
+
+        return sb.ToString().TrimEnd(' ');
     }
 
     private sealed class VariableCollector : TSqlFragmentVisitor
@@ -719,7 +791,7 @@ internal static class SqlBinder
             {
                 foreach (var cte in with.CommonTableExpressions)
                 {
-                    _ctes.Add(cte.ExpressionName.Value);
+                    _ctes.Add(cte.ExpressionName.Value.TrimEnd(' '));   // SQL Server ignores trailing spaces in names
                 }
             }
 
@@ -1076,7 +1148,7 @@ internal static class SqlBinder
         private Source SourceOf(NamedTableReference named)
         {
             var baseName = named.SchemaObject.BaseIdentifier.Value;
-            if (named.SchemaObject.SchemaIdentifier is null && _ctes.Contains(baseName))
+            if (named.SchemaObject.SchemaIdentifier is null && _ctes.Contains(baseName.TrimEnd(' ')))
             {
                 return Source.Unknown;
             }

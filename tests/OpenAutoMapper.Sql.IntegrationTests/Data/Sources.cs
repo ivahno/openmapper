@@ -50,4 +50,13 @@ public static partial class Sources
     // with another, the other base's unqualified Item is still the table.
     [Sql("WITH Item AS (SELECT i.ItemId, i.Sku, i.Name, i.Price, i.IsActive FROM dbo.Item AS i WHERE i.IsActive = 0) SELECT x.ItemId, x.Sku, x.Name, x.Price, x.IsActive FROM Item AS x")]
     public static partial SqlSource<ItemView> InactiveItems(this SqlServerSession session);
+
+    // Security review round 3, F1: SQL Server ignores the trailing space of [Item ], so the query's Item is the CTE; it is
+    // renamed with the CTE, or the composed query would read the table without the CTE's filter.
+    [Sql("WITH [Item ] AS (SELECT i.ItemId, i.Sku, i.Name, i.Price, i.IsActive FROM dbo.Item AS i WHERE i.IsActive = 0) SELECT x.ItemId, x.Sku, x.Name, x.Price, x.IsActive FROM Item AS x")]
+    public static partial SqlSource<ItemView> InactiveItemsSpaced(this SqlServerSession session);
+
+    // F2: a CTE doesn't see the CTEs after it, so the Item inside 'active' is the table dbo.Item; the query's Item is the CTE.
+    [Sql("WITH active AS (SELECT i.ItemId, i.Sku, i.Name, i.Price, i.IsActive FROM Item AS i WHERE i.IsActive = 1), Item AS (SELECT a.ItemId, a.Sku, a.Name, a.Price, a.IsActive FROM active AS a) SELECT x.ItemId, x.Sku, x.Name, x.Price, x.IsActive FROM Item AS x")]
+    public static partial SqlSource<ItemView> ActiveItemsForward(this SqlServerSession session);
 }

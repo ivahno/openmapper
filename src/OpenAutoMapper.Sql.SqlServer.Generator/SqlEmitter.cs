@@ -95,6 +95,18 @@ internal static class SqlEmitter
                 Report(SqlDiagnostics.BaseTopLevelClause, new[] { method.QueryName, string.Join(", ", baseQuery.Clauses) });
                 baseProblem = bind.Shape != ResultShape.Known;
             }
+
+            // The hoisted CTEs are renamed (CteRenames): a reference SQL Server may bind to a CTE that the renamer can't
+            // match exactly, or a name the prefix would push past 128 characters, fails the build instead.
+            foreach (var loose in baseQuery.LooseCteReferences.Items)
+            {
+                Report(SqlDiagnostics.CteReferenceSpelling, new[] { method.QueryName, loose.Name, loose.Text });
+            }
+
+            foreach (var name in baseQuery.CteNames.Items.Select(n => n.Name).Distinct(StringComparer.Ordinal).Where(n => CtePrefixLength + n.Length > MaxNameLength))
+            {
+                Report(SqlDiagnostics.CteNameTooLong, new[] { method.QueryName, name, CtePrefixLength.ToString(System.Globalization.CultureInfo.InvariantCulture), (MaxNameLength - CtePrefixLength).ToString(System.Globalization.CultureInfo.InvariantCulture) });
+            }
         }
 
         var parameterCode = new List<string>();
@@ -508,11 +520,19 @@ internal static class SqlEmitter
             "global::OpenAutoMapper.Sql.SqlServer.SqlServerDialect.Instance", select, with, columns, order.Select(n => (n, creators[n])).ToList());
     }
 
+    /// <summary>"oa" + 8 hex digits + "_": the prefix of a base query's CTEs.</summary>
+    private const int CtePrefixLength = 11;
+
+    /// <summary>SQL Server's longest name (sysname).</summary>
+    private const int MaxNameLength = 128;
+
     /// <summary>
     /// The new names of a base query's CTEs: a prefix of its own (from the method's name and signature) on each, so the
     /// hoisted WITH lists of several bases compose into one statement without a clash, and no CTE shadows a table that
-    /// another base names without a schema. An unaliased reference keeps its old name as the alias, for the column
-    /// qualifiers. A name the prefix would push past 128 characters becomes the prefix and the CTE's position.
+    /// another base names without a schema. Every occurrence of a CTE gets the same new name, from its definition without
+    /// trailing spaces (a reference may differ in case or trailing spaces only; OMSQL026 refuses looser matches). An
+    /// unaliased reference keeps its old name as the alias, for the column qualifiers. A name the prefix would push past
+    /// 128 characters is OMSQL027, so no source is generated for it.
     /// </summary>
     private static List<(int Start, int Length, string Text)> CteRenames(MethodModel method, BaseQuery baseQuery)
     {
@@ -520,18 +540,22 @@ internal static class SqlEmitter
         var renames = new List<(int, int, string)>();
         foreach (var n in baseQuery.CteNames.Items)
         {
-            var name = prefix.Length + n.Name.Length <= 128 ? prefix + n.Name : prefix + "cte" + n.Cte.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            var name = prefix + n.Name;
             var text = n.Quote switch
             {
-                '[' => "[" + name.Replace("]", "]]") + "]",
                 '"' => "\"" + name.Replace("\"", "\"\"") + "\"",
-                _ => name,
+                '\0' when IsRegularIdentifier(name) => name,
+                _ => "[" + name.Replace("]", "]]") + "]",
             };
             renames.Add((n.Start, n.Length, n.KeepAsAlias ? text + " AS " + method.Sql.Substring(n.Start, n.Length) : text));
         }
 
         return renames;
     }
+
+    /// <summary>Whether a name can be written without quotes: letters, digits, '_', '@', '#' and '$', starting with a letter.</summary>
+    private static bool IsRegularIdentifier(string name) =>
+        name.Length > 0 && char.IsLetter(name[0]) && name.All(c => char.IsLetterOrDigit(c) || c is '_' or '@' or '#' or '$');
 
     private static uint Fnv(string text)
     {

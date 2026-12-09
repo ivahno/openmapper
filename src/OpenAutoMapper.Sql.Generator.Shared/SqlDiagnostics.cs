@@ -87,13 +87,22 @@ internal static class SqlDiagnostics
     public static readonly DiagnosticDescriptor SqlIgnoreOnSource = Error("OMSQL025", "[SqlIgnore] on a member of a SqlSource<T> view model",
         "Member '{2}.{1}' is marked [SqlIgnore], but '{0}' returns SqlSource<T>, whose members are the view model's OData members; mark it [ODataIgnore] to leave it out of OData, or select a column for it and remove [SqlIgnore]");
 
+    // ADR 0004 D3, SQL Server: a base query's WITH list is moved in front of the composed statement and its CTEs renamed
+    // with a prefix of the method's own ("oa" + 8 hex digits + "_"). A table reference SQL Server may bind to a CTE must
+    // be renamed with it, or it reads the table without the CTE's filters (security review round 3, F1 and F3).
+    public static readonly DiagnosticDescriptor CteReferenceSpelling = Error("OMSQL026", "Table reference spelled like a CTE only loosely",
+        "The SQL of '{0}' returns SqlSource<T>, and its table reference '{1}' differs from the CTE '{2}' only in a way the database's collation may ignore (case, width, accents, trailing spaces, ß and ss, a dotted or dotless i), so SQL Server may bind it to the CTE; spell the CTE and its references identically");
+
+    public static readonly DiagnosticDescriptor CteNameTooLong = Error("OMSQL027", "CTE name too long for its prefix",
+        "The SQL of '{0}' returns SqlSource<T>, and its CTE '{1}' is renamed with an {2}-character prefix when its WITH list is moved in front of the composed statement, which would exceed SQL Server's 128-character limit for a name; shorten the CTE name to at most {3} characters");
+
     private static readonly System.Collections.Generic.Dictionary<string, DiagnosticDescriptor> _byId = new[]
     {
         ParseError, InvalidMethod, SqlParameterNotDeclared, MethodParameterUnused, ParameterTypeUnresolved, UnknownObject,
         AmbiguousColumn, SelectStar, UnaliasedExpression, ColumnWithoutMember, MemberWithoutColumn, TypeMismatch,
         NullableResultRequired, MultipleResultSets, UnsupportedParameterType, UnknownStoreType, ConflictingParameterTypes,
         GeneratorFailure, DuplicateResultColumn, NonLiteralSql, NotDescribed, AmbiguousProvider, BaseNotSingleSelect,
-        BaseTopLevelClause, SqlIgnoreOnSource,
+        BaseTopLevelClause, SqlIgnoreOnSource, CteReferenceSpelling, CteNameTooLong,
     }.ToDictionary(d => d.Id);
 
     /// <summary>The descriptor of an id carried through the pipeline as text (equatable models).</summary>

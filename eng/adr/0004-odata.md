@@ -287,6 +287,10 @@ The Npgsql 42601 result, OMSQL022 and the numbers come from the author's logs.
     filled from child sources. It rejects a base with `ORDER BY`, `TOP`/`LIMIT`/`OFFSET`/`FETCH`, duplicate or unnamed
     columns, or more than one statement, and it hoists a SQL Server CTE, renaming each base's CTEs with a prefix of
     their own so that the WITH lists of several bases share a statement and no CTE hides a table another base names.
+    *Security review round 3:* a reference is renamed only where SQL Server binds it to a CTE (the query, later CTEs,
+    the CTE itself) and only when it matches exactly (ignoring case and trailing spaces); one that matches only as a
+    collation might (width, accents, ß/ss, dotted or dotless i) is error OMSQL026, because a missed reference would read
+    the table without the CTE's filters; a CTE name the prefix would push past 128 characters is error OMSQL027.
   - **Composition at runtime.** OData composes `SELECT <selected> FROM (<base>) AS q WHERE … ORDER BY … <paging>`.
     Every identifier comes from generated constants, and every client value is a typed parameter numbered after the
     base's own. `$count` runs in the same batch. `$apply` becomes `GROUP BY` with server-generated aliases.

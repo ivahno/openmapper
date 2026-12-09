@@ -114,7 +114,8 @@ transaction and an optional timeout in seconds. You own the connection: open it,
 ## What the build checks
 
 For each `[Sql]` method the generator parses the SQL and checks it against the metadata. A mistake is a build error
-(OMSQL001–OMSQL020, see [Diagnostics](diagnostics.md#sql-diagnostics-omsql)), reported on the attribute:
+(OMSQL001–OMSQL027, all errors but the warning OMSQL021; see [Diagnostics](diagnostics.md#sql-diagnostics-omsql)),
+reported on the attribute:
 
 - **Tables and columns exist**, and an unqualified column isn't ambiguous across the joined tables.
 - **Parameter types come from the columns.** `@sku` compared with a `varchar(20)` column is sent as `varchar(20)`, so
@@ -167,7 +168,10 @@ error OMSQL025; use `[ODataIgnore]`. A member typed as an `[ODataEntity]`, or a 
 `CustomerDto`), is a navigation: it binds to no column, and OData fills it from the entity set mapped for its type. On
 SQL Server a `WITH` list is moved before the composed `SELECT`, because SQL Server can't nest a CTE in a derived table,
 and its CTEs get a prefix of their own (`oa1a2b3c4d_priced`; an unaliased reference keeps the old name as its alias), so
-several bases' lists share a statement and none hides a table another base names; a column read through a CTE or a
+several bases' lists share a statement and none hides a table another base names. A reference is renamed where SQL Server
+binds it to a CTE (in the query, a later CTE, or the CTE itself), so spell it as the CTE is spelled, case and trailing
+spaces aside: one that matches only as a collation might is error OMSQL026, and a CTE name over 117 characters is
+OMSQL027. A column read through a CTE or a
 derived table has no store type at build time. On PostgreSQL the columns come from `oam sql prepare`, as for any
 query; until a source is described it builds with OMSQL021, and calling it throws `InvalidOperationException` (its
 entity set answers 500).
