@@ -113,7 +113,7 @@ internal static class EntityReader
                 keyed.Add(members.Count);
             }
 
-            members.Add(new MemberModel(property.Name, name, kind, valueType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat), nullable, enumIndex));
+            members.Add(new MemberModel(property.Name, name, kind, nullable, enumIndex));
             memberSymbols.Add(property);
         }
 
@@ -130,8 +130,8 @@ internal static class EntityReader
             }
         }
 
-        // [Key] members, else the one named Id; a key can't be null.
-        var key = keyed.Count > 0 ? keyed : members.FindIndex(m => m.ClrName == "Id") is var id and >= 0 ? new List<int> { id } : new List<int>();
+        // A key can't be null.
+        var key = Key(keyed, members.Select(m => m.ClrName));
         if (key.Count == 0 || key.Any(k => members[k].Nullable))
         {
             errors.Add(DiagnosticInfo.Create(ODataDiagnostics.NoKey, typeLocation, display));
@@ -254,8 +254,19 @@ internal static class EntityReader
             scalars.Add(Scalar(property));
         }
 
-        var key = keyed.Count > 0 ? keyed : scalars.FindIndex(m => m.ClrName == "Id") is var id and >= 0 ? new List<int> { id } : new List<int>();
-        return new KeyedMembers(scalars, key);
+        return new KeyedMembers(scalars, Key(keyed, scalars.Select(m => m.ClrName)));
+    }
+
+    /// <summary>The key of a type, as indexes into its scalar members: the <c>[Key]</c> members, else the one named Id.</summary>
+    private static List<int> Key(List<int> keyed, IEnumerable<string> clrNames)
+    {
+        if (keyed.Count > 0)
+        {
+            return keyed;
+        }
+
+        var id = clrNames.ToList().IndexOf("Id");
+        return id >= 0 ? new List<int> { id } : new List<int>();
     }
 
     /// <summary>A member as a key or foreign key: integers of any width match each other, strings and Guids themselves.</summary>
