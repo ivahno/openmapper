@@ -213,7 +213,7 @@ internal sealed class Sources(ISqlSession session, ISqlDialect dialect)
 
     public ISqlDialect Dialect { get; } = dialect;
 
-    private bool IsPostgres => Dialect.Name == "postgres";
+    private bool IsPostgres => Dialect is PostgresDialect;
 
     private string Table(string name) => IsPostgres ? name : "dbo." + name;
 
@@ -223,7 +223,7 @@ internal sealed class Sources(ISqlSession session, ISqlDialect dialect)
 
     public SqlSource<TOrder> Orders(bool textStatus = false, bool withCte = false, bool unknownTypes = false)
     {
-        var columns = _orderColumns.Select(c => new SqlColumn(
+        var columns = _orderColumns.Select(c => new SqlSourceColumn(
             c.Member,
             c.Column,
             unknownTypes ? "" : c.Member == "Status" && textStatus ? (IsPostgres ? "character varying" : "varchar(20)") : IsPostgres ? c.Pg : c.Ms,
@@ -239,7 +239,7 @@ internal sealed class Sources(ISqlSession session, ISqlDialect dialect)
 
     public SqlSource<TLine> Lines(bool withCte = false)
     {
-        SqlColumn[] columns =
+        SqlSourceColumn[] columns =
         [
             new("Id", "id", IsPostgres ? "integer" : "int", false),
             new("OrderId", "order_id", IsPostgres ? "integer" : "int", false),
@@ -360,11 +360,7 @@ internal sealed class CannedDialect(ISqlDialect inner, Func<IReadOnlyList<Compos
 
     public List<CancellationToken> Tokens { get; } = [];
 
-    public string Name => inner.Name;
-
     public bool PagingNeedsOrderBy => inner.PagingNeedsOrderBy;
-
-    public string LikeEscapeClause => inner.LikeEscapeClause;
 
     public void AppendIdentifier(System.Text.StringBuilder sb, string identifier) => inner.AppendIdentifier(sb, identifier);
 

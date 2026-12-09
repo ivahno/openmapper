@@ -93,7 +93,7 @@ internal sealed class ChildLayout(int[] ordinals, int keyOrdinal, int rowNumberO
 /// <summary>A key value normalized across integer widths, so a parent's int and a child's bigint match.</summary>
 internal readonly record struct RowKey(long Number, string? Text, Guid Uuid)
 {
-    public static bool IsSupported(ValueKind kind) => Kinds.IsIntegral(kind) || kind is ValueKind.String or ValueKind.Guid;
+    public static bool IsSupported(ValueKind kind) => ValueKinds.IsIntegral(kind) || kind is ValueKind.String or ValueKind.Guid;
 
     /// <summary>Reads the key at <paramref name="ordinal"/> by the member's kind; false when it is null.</summary>
     public static bool TryRead(DbDataReader reader, int ordinal, ValueKind kind, out RowKey key)

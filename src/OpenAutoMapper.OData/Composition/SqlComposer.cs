@@ -44,6 +44,10 @@ internal sealed class SqlComposer
 
     private const string NotComposable = "This endpoint can't compose this request; the service's log has the details.";
 
+    // Both dialects escape LIKE patterns with '!': no string literal mode reads it differently ('\\' would escape the
+    // closing quote under PostgreSQL's standard_conforming_strings=off).
+    private const string LikeEscape = " ESCAPE '!'";
+
     private readonly ODataQueryPlan _plan;
     private readonly SqlSource _root;
     private readonly ISqlDialect _d;
@@ -731,7 +735,7 @@ internal sealed class SqlComposer
                     _patterns[like] = pattern = new SqlParam(SqlValue.Of(text), StoreTypeOf(like.Target));
                 }
 
-                w.Append(like.Negated ? " NOT LIKE " : " LIKE ").Param(pattern).Append(_d.LikeEscapeClause);
+                w.Append(like.Negated ? " NOT LIKE " : " LIKE ").Param(pattern).Append(LikeEscape);
                 break;
             }
 
@@ -821,6 +825,12 @@ internal sealed class SqlComposer
                 break;
             case VLiteral l:
                 w.Param(ParamFor(l.Literal, peer));
+                break;
+            case VFunc { Function: ScalarFunction.Round or ScalarFunction.Floor or ScalarFunction.Ceiling } f when ValueKinds.IsIntegral(f.Arguments[0].Kind):
+                // An integer is already whole.
+                w.Append('(');
+                AppendValue(w, f.Arguments[0], null);
+                w.Append(')');
                 break;
             case VFunc f:
             {

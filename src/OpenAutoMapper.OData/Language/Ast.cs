@@ -92,7 +92,7 @@ internal readonly record struct ExprType(bool IsPredicate, ValueKind Kind, OData
 
     public bool IsNumeric => IsValue && Enum is null && Kinds.IsNumeric(Kind);
 
-    public bool IsIntegral => IsValue && Enum is null && Kinds.IsIntegral(Kind);
+    public bool IsIntegral => IsValue && Enum is null && ValueKinds.IsIntegral(Kind);
 
     public bool IsString => IsValue && Enum is null && Kind == ValueKind.String;
 
@@ -101,9 +101,7 @@ internal readonly record struct ExprType(bool IsPredicate, ValueKind Kind, OData
 
 internal static class Kinds
 {
-    public static bool IsIntegral(ValueKind kind) => kind is ValueKind.Byte or ValueKind.Int16 or ValueKind.Int32 or ValueKind.Int64;
-
-    public static bool IsNumeric(ValueKind kind) => IsIntegral(kind) || kind is ValueKind.Single or ValueKind.Double or ValueKind.Decimal;
+    public static bool IsNumeric(ValueKind kind) => ValueKinds.IsIntegral(kind) || kind is ValueKind.Single or ValueKind.Double or ValueKind.Decimal;
 
     /// <summary>The kind both numeric operands are promoted to (OData: integers widen; any decimal makes decimal; any
     /// floating point makes double, or single when both are single).</summary>

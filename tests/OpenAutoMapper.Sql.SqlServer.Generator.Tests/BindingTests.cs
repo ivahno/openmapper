@@ -257,9 +257,9 @@ public sealed class BindingTests
 
         Clean(run);
         Source(run).Should()
-            .Contain("SqlColumn(@\"ItemId\", @\"item_id\", @\"int\", false)")
-            .And.Contain("SqlColumn(@\"DisplayName\", @\"display_name\", @\"nvarchar(200)\", true)")
-            .And.Contain("SqlColumn(@\"CreatedAt\", @\"created_at\", @\"datetime2(7)\", false)");
+            .Contain("SqlSourceColumn(@\"ItemId\", @\"item_id\", @\"int\", false)")
+            .And.Contain("SqlSourceColumn(@\"DisplayName\", @\"display_name\", @\"nvarchar(200)\", true)")
+            .And.Contain("SqlSourceColumn(@\"CreatedAt\", @\"created_at\", @\"datetime2(7)\", false)");
     }
 
     private static GeneratorRun Run(string members) => GeneratorHarness.Run(GeneratorHarness.Metadata, GeneratorHarness.Usings + $$"""

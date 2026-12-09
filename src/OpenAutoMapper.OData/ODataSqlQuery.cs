@@ -97,7 +97,7 @@ public sealed class ODataSqlQuery<T>
         var pk = ByClrName(parentType, MemberName(parentKey));
         var ck = ByClrName(childType, MemberName(childKey));
         var keysMatch = RowKey.IsSupported(pk.Kind) && RowKey.IsSupported(ck.Kind)
-            && (Kinds.IsIntegral(pk.Kind) ? Kinds.IsIntegral(ck.Kind) : pk.Kind == ck.Kind)
+            && (ValueKinds.IsIntegral(pk.Kind) ? ValueKinds.IsIntegral(ck.Kind) : pk.Kind == ck.Kind)
             && pk.Enum is null && ck.Enum is null;
         if (!keysMatch)
         {

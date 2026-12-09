@@ -317,11 +317,11 @@ internal static class EmitText
             Line(sb, $"{indent}private static readonly {Composition}.SqlSourceDescription {field} = new {Composition}.SqlSourceDescription(");
             Line(sb, $"{indent}    {Literal(method.QueryName)},");
             Line(sb, $"{indent}    {Template(select)},");
-            Line(sb, $"{indent}    new {Composition}.SqlColumn[]");
+            Line(sb, $"{indent}    new {Composition}.SqlSourceColumn[]");
             Line(sb, $"{indent}    {{");
             foreach (var column in columns)
             {
-                Line(sb, $"{indent}        new {Composition}.SqlColumn({Literal(column.Member)}, {Literal(column.Name)}, {Literal(column.StoreType)}, {(column.Nullable ? "true" : "false")}),");
+                Line(sb, $"{indent}        new {Composition}.SqlSourceColumn({Literal(column.Member)}, {Literal(column.Name)}, {Literal(column.StoreType)}, {(column.Nullable ? "true" : "false")}),");
             }
 
             Line(sb, $"{indent}    }},");
