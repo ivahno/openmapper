@@ -29,7 +29,9 @@ internal static class PgTypeNames
         return name switch
         {
             "boolean" => kind == "Boolean",
-            "smallint" => kind is "Int16" or "Int32" or "Int64" or "Enum",
+            // PostgreSQL has no one-byte integer: a byte is sent as smallint and read from one (checked, so a value out
+            // of range throws rather than wrapping).
+            "smallint" => kind is "Byte" or "Int16" or "Int32" or "Int64" or "Enum",
             "integer" => kind is "Int32" or "Int64" or "Enum",
             "bigint" => kind is "Int64" or "Enum",
             "numeric" => kind == "Decimal",

@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - SQL Server: the generator binds a result column to a member ignoring underscores as well as case (`created_at` fills `CreatedAt`), as the PostgreSQL generator, the runtime and `oam sql verify` already did, so the same snake_case SQL builds against both providers. A column of a member's exact name (ignoring case) wins; a column that matches two members only ignoring underscores is OMSQL002, and two columns that meet one member are OMSQL019. Queries that built before generate the same code.
+- PostgreSQL: a `byte` member reads a `smallint` column (PostgreSQL has no one-byte integer; a `byte` parameter was already sent as `smallint`). The read is checked, as for an enum, so a value out of range throws instead of wrapping. It was OMSQL012 once the query was described, though the same member read the same column while it wasn't; `oam sql verify` follows the same rule.
 
 ## [1.2.1] - 2026-12-07
 

@@ -369,6 +369,26 @@ public sealed class GeneratorTests
         run.GeneratedSources.Single().Should().Contain("checked((global::Shop.Q.Grade)__reader.GetInt16(0))");
     }
 
+    // Integration of the OData sample (1.3.0): a byte member (SQL Server's tinyint, OData's Edm.Byte) over PostgreSQL's
+    // smallint, its only one-byte-capable column, builds once described and reads with a checked narrowing, as an enum does.
+    [Fact]
+    public void A_byte_member_reads_a_smallint_column_checked()
+    {
+        const string sql = "select grade from shop.item where item_id = @id";
+        var body = $$"""
+                public sealed record Graded(byte Grade);
+                [Sql("{{sql}}")]
+                public static partial Task<Graded?> GradeAsync(this ISqlSession session, long id, CancellationToken cancellationToken);
+            """;
+        var description = Usings + "\n" + Describe("Shop.Q.GradeAsync", sql, [("id", "bigint")], ("grade", "smallint", "not null"));
+
+        var run = Run(Queries(body), description);
+
+        run.CompilationErrors.Should().BeEmpty();
+        run.GeneratorDiagnostics.Should().BeEmpty();
+        run.GeneratedSources.Single().Should().Contain("checked((byte)__reader.GetInt16(0))");
+    }
+
     // Shipped in 1.2.0 and found by Windows CI: a Windows checkout gives a multi-line SQL literal CRLF line endings, so
     // the key no longer matched a description prepared on macOS or Linux (OMSQL021, an error under warnings-as-errors).
     [Fact]

@@ -13,6 +13,8 @@ public sealed class PgTypeNamesTests
     [InlineData("character varying(20)", "String", true)]
     [InlineData("integer", "Int64", true)]
     [InlineData("bigint", "Int32", false)]
+    [InlineData("smallint", "Byte", true)] // the only PostgreSQL column a byte member can read (checked)
+    [InlineData("integer", "Byte", false)]
     [InlineData("timestamp with time zone", "DateTimeOffset", true)]
     [InlineData("xid", "UInt32", true)]
     [InlineData("shop.status", "Int32", true)] // unknown to the rules: Npgsql decides
@@ -46,8 +48,9 @@ public sealed class PgTypeNamesTests
             {
                 PgTypeNames.Known(scalar.Name).Should().BeTrue(scalar.Name);
 
-                // byte is sent as smallint (PostgreSQL has no one-byte integer); smallint isn't read back into byte (narrowing).
-                PgTypeNames.Fits(scalar.Name, kind.ToString()).Should().Be(kind != ClrKind.Byte, $"{scalar.Name} for {kind}");
+                // byte is sent as smallint (PostgreSQL has no one-byte integer), and read back from it with a checked
+                // narrowing, as an enum over byte is.
+                PgTypeNames.Fits(scalar.Name, kind.ToString()).Should().BeTrue($"{scalar.Name} for {kind}");
             }
         }
     }
