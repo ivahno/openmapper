@@ -1,0 +1,111 @@
+using OpenAutoMapper.OData.Language;
+using OpenAutoMapper.Sql;
+
+namespace OpenAutoMapper.OData;
+
+/// <summary>
+/// A validated OData request for the entity type <typeparamref name="T"/>: <c>$select $filter $orderby $top $skip
+/// $count $expand $apply</c> and parameter aliases (ADR 0004 D6), parsed against <typeparamref name="T"/>'s member
+/// table. Every client mistake is an <see cref="ODataException"/>. Compose it around a base query with
+/// <see cref="ApplyTo"/>.
+/// </summary>
+public sealed class ODataQuery<T>
+    where T : IODataEntity<T>
+{
+    internal ODataQuery(ODataQueryPlan plan, ODataRequestInfo request)
+    {
+        Plan = plan;
+        Request = request;
+    }
+
+    internal ODataQueryPlan Plan { get; }
+
+    internal ODataRequestInfo Request { get; }
+
+    /// <summary>Composes this request around a base query (ADR 0004 D3). Nothing runs until the result executes.</summary>
+    public ODataSqlQuery<T> ApplyTo(SqlSource<T> source)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        return new ODataSqlQuery<T>(this, source);
+    }
+
+    internal static ODataQuery<T> Create(IReadOnlyList<KeyValuePair<string, string>> raw, ODataRequestKind kind, string? key, ODataLimits limits, ODataRequestInfo request)
+    {
+        var (options, aliases) = ODataParser.Collect(raw);
+        var plan = ODataParser.Parse(T.EntityType, options, aliases, kind, key, limits);
+        return new ODataQuery<T>(plan, request);
+    }
+}
+
+/// <summary>Parses OData requests without HTTP (hosting binds them from the request itself).</summary>
+public static class ODataQuery
+{
+    /// <summary>
+    /// Parses a query string such as <c>$filter=Total gt 100&amp;$top=10</c> (a leading '?' is allowed). Names and values
+    /// are percent-decoded; '+' is kept as '+'. Without HTTP, use the result with <see cref="ODataSqlQuery{T}.ToListAsync"/>.
+    /// </summary>
+    public static ODataQuery<T> Parse<T>(string? queryString, ODataLimits? limits = null)
+        where T : IODataEntity<T>
+    {
+        limits ??= ODataLimits.Default;
+        var text = queryString ?? "";
+        if (text.StartsWith('?'))
+        {
+            text = text[1..];
+        }
+
+        if (text.Length > limits.MaxQueryLength)
+        {
+            throw ODataException.BadRequest("LimitExceeded", $"The query string is longer than {limits.MaxQueryLength.ToString(System.Globalization.CultureInfo.InvariantCulture)} characters.");
+        }
+
+        var raw = new List<KeyValuePair<string, string>>();
+        foreach (var part in text.Split('&'))
+        {
+            if (part.Length == 0)
+            {
+                continue;
+            }
+
+            var eq = part.IndexOf('=', StringComparison.Ordinal);
+            var name = eq < 0 ? part : part[..eq];
+            var value = eq < 0 ? "" : part[(eq + 1)..];
+            raw.Add(new(Uri.UnescapeDataString(name), Uri.UnescapeDataString(value)));
+        }
+
+        return Parse<T>(raw, limits);
+    }
+
+    /// <summary>Parses decoded query options (name, value), e.g. from a request's query collection.</summary>
+    public static ODataQuery<T> Parse<T>(IEnumerable<KeyValuePair<string, string>> options, ODataLimits? limits = null)
+        where T : IODataEntity<T>
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        limits ??= ODataLimits.Default;
+        var raw = options.ToList();
+        return ODataQuery<T>.Create(raw, ODataRequestKind.Collection, null, limits, new ODataRequestInfo
+        {
+            ServiceRoot = "",
+            EntitySet = T.EntityType.Name,
+            RequestUrl = "",
+            RawQuery = raw,
+            PageSize = limits.PageSize,
+        });
+    }
+}
+
+/// <summary>What the response needs to know about the request: URLs, the raw options (for nextLink), the page size.</summary>
+internal sealed class ODataRequestInfo
+{
+    /// <summary>scheme://host/pathbase/prefix, without a trailing '/'.</summary>
+    public required string ServiceRoot { get; init; }
+
+    public required string EntitySet { get; init; }
+
+    /// <summary>The request URL without its query string.</summary>
+    public required string RequestUrl { get; init; }
+
+    public required IReadOnlyList<KeyValuePair<string, string>> RawQuery { get; init; }
+
+    public required int PageSize { get; init; }
+}
