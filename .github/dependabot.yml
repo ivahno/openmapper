@@ -7,6 +7,10 @@ updates:
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 10
+    # Propose a version once it has been on the registry for 7 days, so that a proposed version has cleared the
+    # release gate's 5-day cooldown (eng/dependency-gate.py age) by the time it merges. Security updates aren't delayed.
+    cooldown:
+      default-days: 7
     labels:
       - "dependencies"
     ignore:
@@ -68,6 +72,10 @@ updates:
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
+    # Propose a version once it has been on the registry for 7 days, so that a proposed version has cleared the
+    # release gate's 5-day cooldown (eng/dependency-gate.py age) by the time it merges. Security updates aren't delayed.
+    cooldown:
+      default-days: 7
     labels:
       - "dependencies"
       - "ci"
