@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- The benchmarks pin Microsoft.Diagnostics.Runtime 4.2.751201: BenchmarkDotNet 0.15.8 (the latest) depends on 3.1.512801, inside CVE-2026-69805 (external control of a file path, elevation of privilege; fixed in 4.1.740301). Only this repository's benchmarks use it, and only BenchmarkDotNet's disassembly diagnoser, which no benchmark uses, loads it; no package depends on it. OWASP Dependency-Check found it; NuGet's audit doesn't list it.
 - `dotnet package list --vulnerable --include-transitive` reports no vulnerable package in the repository. `Microsoft.Bcl.Cryptography` 10.0.16 (GHSA-jhxf-6qff-p2jg, CVE-2026-128145) is in 1.3.0.
 
 ## [1.3.0] - 2026-12-11
