@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  OWASP Dependency-Check suppressions (eng/dependency-check.sh). Dependency-Check matches a NuGet package to NVD
+  products by name, and some packages are matched to a different product: a database client to the database server, a
+  Docker client to the Docker daemon. Each entry below suppresses one such wrong product (CPE) for named packages only,
+  so a CVE filed against the package's own product (for example cpe:/a:npgsql:npgsql) still fails the gate.
+  Reviewed 2026-12-11 with Dependency-Check 13.0.0. Add an entry only for a wrong product, with the reason.
+-->
+<suppressions xmlns="https://jeremylong.github.io/DependencyCheck/dependency-suppression.1.3.xsd">
+  <suppress>
+    <notes><![CDATA[
+    Npgsql and Testcontainers.PostgreSql are matched to the PostgreSQL server (CVEs of the server, 2013-2020). Npgsql is
+    a client library; its own advisory, CVE-2024-32655 (GHSA-x9vc-6hfv-hg8c), affects versions before 8.0.3.
+    ]]></notes>
+    <packageUrl regex="true">^pkg:nuget/(Npgsql|Testcontainers\.PostgreSql)@.*$</packageUrl>
+    <cpe>cpe:/a:postgresql:postgresql</cpe>
+  </suppress>
+  <suppress>
+    <notes><![CDATA[
+    Npgsql and Testcontainers.PostgreSql are matched to WWW-SQL, an unrelated CGI program from the 1990s.
+    ]]></notes>
+    <packageUrl regex="true">^pkg:nuget/(Npgsql|Testcontainers\.PostgreSql)@.*$</packageUrl>
+    <cpe>cpe:/a:www-sql_project:www-sql</cpe>
+  </suppress>
+  <suppress>
+    <notes><![CDATA[
+    Docker.DotNet.Enhanced (a Docker API client that Testcontainers uses in the integration tests) is matched to Docker
+    Engine / Moby, the daemon, and to an unrelated "connections" project.
+    ]]></notes>
+    <packageUrl regex="true">^pkg:nuget/Docker\.DotNet\.Enhanced(\..+)?@.*$</packageUrl>
+    <cpe>cpe:/a:docker:engine</cpe>
+  </suppress>
+  <suppress>
+    <notes><![CDATA[
+    See above: Docker.DotNet.Enhanced.Unix and .X509 are also matched to an unrelated "connections" project.
+    ]]></notes>
+    <packageUrl regex="true">^pkg:nuget/Docker\.DotNet\.Enhanced(\..+)?@.*$</packageUrl>
+    <cpe>cpe:/a:connections_project:connections</cpe>
+  </suppress>
+  <suppress>
+    <notes><![CDATA[
+    Packages whose metadata names NuGet are matched to the NuGet client (CVE-2022-30184, NuGet credentials; CVE-2022-41064,
+    .NET Framework). These packages are not the NuGet client and contain neither.
+    ]]></notes>
+    <packageUrl regex="true">^pkg:nuget/(Microsoft\.CodeAnalysis\.Analyzers|Microsoft\.NETCore\.Platforms|NETStandard\.Library|System\.Security\.Cryptography\.ProtectedData)@.*$</packageUrl>
+    <cpe>cpe:/a:microsoft:nuget</cpe>
+  </suppress>
+  <suppress>
+    <notes><![CDATA[
+    NETStandard.Library is matched to Microsoft Project ("project_standard"), an unrelated desktop product.
+    ]]></notes>
+    <packageUrl regex="true">^pkg:nuget/NETStandard\.Library@.*$</packageUrl>
+    <cpe>cpe:/a:microsoft:project_standard</cpe>
+  </suppress>
+  <suppress>
+    <notes><![CDATA[
+    Microsoft.SourceLink.GitHub (build time only) is matched to GitHub Enterprise (CVE-2012-2055, a 2012 web application
+    flaw).
+    ]]></notes>
+    <packageUrl regex="true">^pkg:nuget/Microsoft\.SourceLink\.GitHub@.*$</packageUrl>
+    <cpe>cpe:/a:github:github</cpe>
+  </suppress>
+</suppressions>

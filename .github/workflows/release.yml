@@ -188,9 +188,22 @@ jobs:
           path: validation-screenshots/odata/logs/
           if-no-files-found: ignore
 
+  # OWASP Dependency-Check and package age (.github/workflows/dependency-check.yml): a High or Critical finding
+  # (CVSS 7.0 or more) or a package version published on nuget.org less than 5 days ago stops the release. To release
+  # anyway: gh variable set RELEASE_GATE_OVERRIDE --body <tag>, then re-run the failed jobs. The override names one tag,
+  # so it never carries over to the next release.
+  dependency-gate:
+    name: Dependency gate
+    uses: ./.github/workflows/dependency-check.yml
+    with:
+      enforce: true
+      override: ${{ vars.RELEASE_GATE_OVERRIDE }}
+    secrets:
+      NVD_API_KEY: ${{ secrets.NVD_API_KEY }}
+
   publish:
     name: Publish
-    needs: [test, smoke, sql-sample, pg-sample, odata-sample]
+    needs: [test, smoke, sql-sample, pg-sample, odata-sample, dependency-gate]
     runs-on: ubuntu-latest
     # NuGet trusted publishing is bound to this workflow file and environment.
     environment: production

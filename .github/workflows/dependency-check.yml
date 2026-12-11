@@ -1,0 +1,113 @@
+name: Dependency Check
+
+# OWASP Dependency-Check over every resolved package (eng/dependency-check.sh) and the age of each package version on
+# nuget.org (eng/dependency-gate.py age). On pushes, pull requests, the weekly run and manual runs it reports only:
+# warnings, the job summary and the HTML report as an artifact. The release workflow calls it with enforce: true, and
+# then it fails on a High or Critical finding (CVSS 7.0 or more) or a package version published less than 5 days ago,
+# unless the repository variable RELEASE_GATE_OVERRIDE names the tag being released (for example v1.3.1).
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+    branches: [main, dev]
+  schedule:
+    - cron: '17 6 * * 1'   # Mondays 06:17 UTC: new CVEs between releases
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      enforce:
+        description: Fail on a High finding or a young package unless RELEASE_GATE_OVERRIDE names this tag.
+        type: boolean
+        default: false
+      override:
+        description: The caller's RELEASE_GATE_OVERRIDE; it lets the release go ahead only when it equals the tag.
+        type: string
+        default: ''
+    secrets:
+      NVD_API_KEY:
+        required: false
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: true
+  MIN_PACKAGE_AGE_DAYS: 5
+
+jobs:
+  dependency-check:
+    name: Dependency Check (OWASP, package age)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+            11.0.x
+
+      - name: Restore
+        run: dotnet restore OpenAutoMapper.slnx
+
+      - name: Day stamp for the vulnerability database cache
+        id: day
+        run: echo "day=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
+
+      # One database per day (about 300 MB); later runs that day, and the release, update it incrementally.
+      - name: Restore the vulnerability database
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/dependency-check-data
+          key: dependency-check-13.0.0-${{ steps.day.outputs.day }}
+          restore-keys: dependency-check-13.0.0-
+
+      - name: OWASP Dependency-Check (fails on CVSS 7.0 or more)
+        id: vulnerabilities
+        continue-on-error: true
+        env:
+          NVD_API_KEY: ${{ secrets.NVD_API_KEY }}
+          DEPENDENCY_CHECK_DATA: ${{ runner.temp }}/dependency-check-data
+        run: ./eng/dependency-check.sh "$RUNNER_TEMP/dependency-check"
+
+      - name: Package age (fails under 5 days on nuget.org)
+        id: age
+        continue-on-error: true
+        run: python3 eng/dependency-gate.py age "$RUNNER_TEMP/dependency-check/packages.json" --min-days "$MIN_PACKAGE_AGE_DAYS"
+
+      - name: Upload the report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: dependency-check-report
+          path: ${{ runner.temp }}/dependency-check/report/
+          if-no-files-found: ignore
+
+      - name: Gate
+        env:
+          ENFORCE: ${{ inputs.enforce }}
+          OVERRIDE: ${{ inputs.override }}
+          TAG: ${{ github.ref_name }}
+          VULNERABILITIES: ${{ steps.vulnerabilities.outcome }}
+          AGE: ${{ steps.age.outcome }}
+        run: |
+          if [ "$VULNERABILITIES" = success ] && [ "$AGE" = success ]; then
+            echo "Dependency gate passed."
+            exit 0
+          fi
+          findings="Dependency-Check: $VULNERABILITIES; package age (${MIN_PACKAGE_AGE_DAYS} days): $AGE. Details in the job summary and the dependency-check-report artifact."
+          if [ "$ENFORCE" != true ]; then
+            echo "::warning title=Dependency gate::$findings A release would stop here."
+            exit 0
+          fi
+          if [ -n "$OVERRIDE" ] && [ "$OVERRIDE" = "$TAG" ]; then
+            echo "::warning title=Dependency gate overridden::$findings RELEASE_GATE_OVERRIDE=$TAG lets this release go ahead."
+            echo "**The dependency gate failed and was overridden for $TAG (RELEASE_GATE_OVERRIDE).**" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo "::error title=Dependency gate::$findings The release stops. To release anyway, set the repository variable RELEASE_GATE_OVERRIDE to $TAG (gh variable set RELEASE_GATE_OVERRIDE --body $TAG) and re-run the failed jobs."
+          exit 1
