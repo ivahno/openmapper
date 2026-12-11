@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- Pull requests pass a SAST check (`.github/workflows/sast.yml`): Semgrep Community Edition over every tracked file (the C# sources, tests and samples, the workflows, the scripts, committed secrets), with the registry rule sets `p/default`, `p/csharp`, `p/github-actions`, `p/python` and `p/secrets`. A Medium, High or Critical finding, or a suppression comment without a rule id and a reason, fails the check unless a maintainer adds the `sast-override` label to the pull request. The ruleset on `dev` requires the check. Pushes and a weekly run report the same findings without failing. Run it locally with `eng/sast.sh <out-dir>`; CONTRIBUTING.md describes suppressions.
+- The first scan's findings, each reviewed: the workflows pin every action to a commit SHA, with the version in a comment, instead of a movable tag. Dependabot proposes a version only after 7 days on the registry (`cooldown`), so a proposed version has cleared the release gate's 5-day package age check. Ten SQL text, XML, URL and subprocess findings are false positives and carry a suppression with the reason, among them the SQL Server and PostgreSQL sessions' `CreateCommand(string sql)`, which takes SQL text by design.
+
 ## [1.3.1] - 2026-12-11
 
 ### Changed

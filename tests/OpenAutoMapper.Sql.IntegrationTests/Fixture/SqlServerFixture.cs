@@ -100,6 +100,7 @@ public sealed class SqlServerFixture : IAsyncLifetime
 
     private static async Task ExecuteAsync(SqlConnection connection, string sql)
     {
+        // nosemgrep: csharp-sqli -- runs the test schema script and the fixture's own bracket-quoted DDL; no input reaches it
         await using var command = new SqlCommand(sql, connection);
         await command.ExecuteNonQueryAsync().ConfigureAwait(false);
     }

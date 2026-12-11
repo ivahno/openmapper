@@ -114,6 +114,7 @@ def published(key):
     request = urllib.request.Request(url, headers={"Accept-Encoding": "gzip", "User-Agent": "openmapper-dependency-gate"})
     for attempt in range(3):
         try:
+            # nosemgrep: dynamic-urllib-use-detected -- a fixed https://api.nuget.org URL; only the package id and version, from the restore, vary
             with urllib.request.urlopen(request, timeout=30) as response:
                 body = response.read()
                 if response.headers.get("Content-Encoding") == "gzip" or body[:2] == b"\x1f\x8b":

@@ -54,6 +54,26 @@ dotnet test --collect:"XPlat Code Coverage"
 
 A maintainer will review your PR. Please be patient and responsive to feedback.
 
+## Static Analysis (SAST)
+
+Every pull request runs Semgrep Community Edition over all tracked files (`.github/workflows/sast.yml`). Run it locally
+with Docker:
+
+```bash
+eng/sast.sh "${TMPDIR:-/tmp}/oam-sast"   # the report goes outside the repository
+```
+
+The check fails on a Medium, High or Critical finding. Fix the code, or, when the finding is a false positive,
+suppress it on the flagged line or the line above with the rule id and the reason:
+
+```csharp
+// nosemgrep: csharp-sqli -- the only interpolated value is the database name, bracket-quoted with ] doubled
+```
+
+A suppression without a rule id or a reason fails the check too. When a finding has to wait for a later fix, a
+maintainer can add the `sast-override` label to the pull request: the check runs again and reports the findings as
+warnings.
+
 ## Coding Standards
 
 - Use **file-scoped namespaces** (`namespace Foo;` not `namespace Foo { }`).
@@ -100,7 +120,7 @@ test(generator): add verify tests for collection mapping
 ## Branch Protection
 
 - All changes to `main` require a pull request.
-- CI must pass before merging.
+- CI must pass before merging. Pull requests into `dev` can't merge until the `SAST (Semgrep)` check passes.
 - Linear history is enforced (rebase merging).
 
 ## Questions?

@@ -27,6 +27,7 @@ def main() -> int:
 
     lines = {}  # (package, filename, line) -> covered
     for path in files:
+        # nosemgrep: use-defused-xml-parse -- parses the coverage files this run's tests wrote; ElementTree resolves no external entities and expat 2.4.1+ limits entity expansion
         root = ET.parse(path).getroot()
         for package in root.iterfind("packages/package"):
             name = package.get("name", "")

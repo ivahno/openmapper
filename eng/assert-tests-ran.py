@@ -27,6 +27,7 @@ def main() -> int:
     for path in files:
         # Count per-test outcomes: skipped tests are "NotExecuted" results, which the
         # summary counters don't report.
+        # nosemgrep: use-defused-xml-parse -- parses the TRX files this run's tests wrote; ElementTree resolves no external entities and expat 2.4.1+ limits entity expansion
         outcomes = [r.get("outcome", "") for r in ET.parse(path).getroot().iterfind("t:Results/t:UnitTestResult", NS)]
         ran = sum(1 for o in outcomes if o in ("Passed", "Failed"))
         skipped = sum(1 for o in outcomes if o == "NotExecuted")

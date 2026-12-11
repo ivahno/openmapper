@@ -1,0 +1,55 @@
+name: SAST
+
+# Semgrep Community Edition over every file git tracks (eng/sast.sh, eng/sast-gate.py): the C# sources, tests and
+# samples, the workflows, the Python and shell scripts, and committed secrets.
+#
+# A pull request into dev or main fails on a Medium, High or Critical finding, on a suppression comment without a rule
+# id and a reason, or on a scan that didn't finish. To merge anyway, a maintainer adds the `sast-override` label: the
+# job runs again on labeling and reports the same findings as warnings. Removing the label runs it again, enforcing.
+# Pushes, the weekly run and manual runs report only. The ruleset on dev requires this check.
+on:
+  pull_request:
+    branches: [main, dev]
+    # labeled/unlabeled: the override label takes effect without a new push. The job runs on every label change: a
+    # skipped run would count as a passing required check.
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+  push:
+    branches: [main, dev]
+  schedule:
+    - cron: '41 6 * * 1'   # Mondays 06:41 UTC: new registry rules between pull requests
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sast-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  sast:
+    name: SAST (Semgrep)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Semgrep
+        env:
+          SAST_MODE: >-
+            ${{ github.event_name != 'pull_request' && 'report'
+            || contains(github.event.pull_request.labels.*.name, 'sast-override') && 'override'
+            || 'enforce' }}
+        run: |
+          echo "Mode: $SAST_MODE"
+          eng/sast.sh "$RUNNER_TEMP/sast" --mode "$SAST_MODE"
+
+      - name: Upload the findings
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sast-semgrep
+          path: ${{ runner.temp }}/sast/
+          if-no-files-found: ignore

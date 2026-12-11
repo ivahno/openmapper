@@ -24,6 +24,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self._send(404, "text/plain", b"not found")
         headers = {k: v for k, v in self.headers.items() if k.lower() in ("x-tenant", "authorization", "prefer", "accept")}
         try:
+            # nosemgrep: dynamic-urllib-use-detected -- a local demo proxy: the host is the sample URL given on the command line, and only paths under /odata are forwarded
             with urllib.request.urlopen(urllib.request.Request(SAMPLE + self.path, headers=headers), timeout=30) as r:
                 return self._send(r.status, r.headers.get("Content-Type", "application/json"), r.read())
         except urllib.error.HTTPError as e:

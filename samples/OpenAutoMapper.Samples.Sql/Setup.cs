@@ -29,6 +29,7 @@ internal static partial class Setup
             if (await exists.ExecuteScalarAsync(cancellationToken) is not (null or DBNull))
             {
                 await using var marker = connection.CreateCommand();
+                // nosemgrep: csharp-sqli -- the only interpolated value is the database name, bracket-quoted with ] doubled (QUOTENAME)
                 marker.CommandText = $"SELECT CONVERT(nvarchar(100), value) FROM {quoted}.sys.extended_properties WHERE class = 0 AND name = N'oam.fixture';";
                 if (await marker.ExecuteScalarAsync(cancellationToken) is not "1")
                 {
@@ -75,6 +76,7 @@ internal static partial class Setup
     private static async Task ExecuteAsync(SqlConnection connection, string sql, CancellationToken cancellationToken)
     {
         await using var command = connection.CreateCommand();
+        // nosemgrep: csharp-sqli -- runs the sample's own schema script and its bracket-quoted DDL; no input reaches it
         command.CommandText = sql;
         await command.ExecuteNonQueryAsync(cancellationToken);
     }

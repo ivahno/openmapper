@@ -1,0 +1,2 @@
+# Semgrep scans every file git tracks (eng/sast.sh). With this file in place Semgrep doesn't apply its default ignore
+# list, which skips tests/: the tests, the benchmarks and their scripts are scanned with the rest.

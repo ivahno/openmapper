@@ -43,6 +43,7 @@ public sealed class PostgresSession : ISqlSession
     public DbCommand CreateCommand(string sql)
     {
         var command = Connection.CreateCommand();
+        // nosemgrep: csharp-sqli -- the session's command factory takes SQL text by design, like DbCommand.CommandText; generated code passes constant text and values as parameters (docs/sql.md)
         command.CommandText = sql;
         command.Transaction = Transaction;
         command.CommandTimeout = CommandTimeout ?? Connection.CommandTimeout;

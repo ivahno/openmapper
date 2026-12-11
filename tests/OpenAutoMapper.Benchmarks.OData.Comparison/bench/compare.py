@@ -261,6 +261,7 @@ def measure_allocations(name, setup, counters=None):
     collector, trace = None, os.path.join(work, f"counters-{name}-{os.getpid()}.json")
     if counters:
         duration = int(12 + len(URLS) * (2 * gap + 1 + ALLOC_N * 0.003))   # dotnet-counters stops only at --duration
+        # nosemgrep: dangerous-subprocess-use-tainted-env-args -- an argument list without a shell; TMPDIR only names the output file of a local benchmark run
         collector = subprocess.Popen([counters, "collect", "-p", str(p.pid), "--counters", "System.Runtime[dotnet.gc.heap.total_allocated]",
                                       "--refresh-interval", "1", "--format", "json", "-o", trace,
                                       "--duration", time.strftime("%H:%M:%S", time.gmtime(duration))],
