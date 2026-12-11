@@ -65,9 +65,11 @@ public sealed class IncrementalityTests
             namespace Shop;
             [OpenAutoMapper.OData.ODataEntity] public sealed partial class Extra { public int Id { get; set; } }
             """);
-        var edited = first.Input.ReplaceSyntaxTree(
-            first.Input.SyntaxTrees.First(),
-            Parse(Entities.Replace("[ODataEntity]\npublic sealed partial class LineDto", "public sealed partial class LineDto", StringComparison.Ordinal), "Source0.cs"));
+        // A Windows checkout gives the raw string CRLF line endings: match on LF, and fail if the edit misses.
+        var source = Entities.ReplaceLineEndings("\n");
+        var withoutAttribute = source.Replace("[ODataEntity]\npublic sealed partial class LineDto", "public sealed partial class LineDto", StringComparison.Ordinal);
+        withoutAttribute.Should().NotBe(source);
+        var edited = first.Input.ReplaceSyntaxTree(first.Input.SyntaxTrees.First(), Parse(withoutAttribute, "Source0.cs"));
 
         var result = first.Driver.RunGenerators(edited).GetRunResult().Results.Single();
 
