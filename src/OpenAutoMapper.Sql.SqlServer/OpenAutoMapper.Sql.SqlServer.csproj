@@ -17,6 +17,8 @@
     <ProjectReference Include="../OpenAutoMapper.Sql/OpenAutoMapper.Sql.csproj" />
     <!-- 7.1.x on net8.0, 8.x on net10.0/net11.0 (ADR 0001 D1; see Directory.Packages.props). -->
     <PackageReference Include="Microsoft.Data.SqlClient" />
+    <!-- Direct floor above 10.0.15 (GHSA-jhxf-6qff-p2jg) pulled transitively by SqlClient 8.0.0. -->
+    <PackageReference Include="Microsoft.Bcl.Cryptography" Condition="'$(TargetFramework)' != 'net8.0'" />
     <!-- Build order only: the generator is shipped (merged) as an analyzer of this package, below. It
          is not an analyzer of this project, which has no [Sql] methods. -->
     <ProjectReference Include="../OpenAutoMapper.Sql.SqlServer.Generator/OpenAutoMapper.Sql.SqlServer.Generator.csproj"

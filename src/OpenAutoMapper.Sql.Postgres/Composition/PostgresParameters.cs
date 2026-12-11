@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using System.Text;
 using Npgsql;
 using NpgsqlTypes;
 using OpenAutoMapper.Sql.Composition;
@@ -142,32 +143,113 @@ internal static class PostgresParameters
             return null;
         }
 
-        var name = storeType;
-        var open = name.IndexOf('(', StringComparison.Ordinal);
+        var span = storeType.AsSpan().Trim();
+        var open = span.IndexOf('(');
         if (open >= 0)
         {
-            var close = name.IndexOf(')', open);
-            name = name.Remove(open, (close < 0 ? name.Length : close + 1) - open);
+            // Fast path when "(...)" is at the end (e.g. "character varying(20)", "numeric(10,2)").
+            var close = span[open..].IndexOf(')');
+            if (close < 0 || open + close + 1 == span.Length)
+            {
+                span = span[..open].TrimEnd();
+            }
+            else
+            {
+                // Rare suffix after modifiers (e.g. "timestamp(6) with time zone").
+                Span<char> buf = stackalloc char[Math.Min(span.Length, 64)];
+                var head = span[..open];
+                var tail = span[(open + close + 1)..];
+                if (head.Length + tail.Length <= buf.Length)
+                {
+                    head.CopyTo(buf);
+                    tail.CopyTo(buf[head.Length..]);
+                    return MatchTypeName(buf[..(head.Length + tail.Length)].Trim());
+                }
+
+                return MatchTypeName(string.Concat(head, tail).AsSpan().Trim());
+            }
         }
 
-        return name.Trim().ToLowerInvariant() switch
+        return MatchTypeName(span);
+    }
+
+    private static NpgsqlDbType? MatchTypeName(ReadOnlySpan<char> name)
+    {
+        if (Ascii.EqualsIgnoreCase(name, "integer") || Ascii.EqualsIgnoreCase(name, "int") || Ascii.EqualsIgnoreCase(name, "int4"))
         {
-            "boolean" or "bool" => NpgsqlDbType.Boolean,
-            "smallint" or "int2" => NpgsqlDbType.Smallint,
-            "integer" or "int" or "int4" => NpgsqlDbType.Integer,
-            "bigint" or "int8" => NpgsqlDbType.Bigint,
-            "numeric" or "decimal" => NpgsqlDbType.Numeric,
-            "real" or "float4" => NpgsqlDbType.Real,
-            "double precision" or "float8" => NpgsqlDbType.Double,
-            "text" => NpgsqlDbType.Text,
-            "character varying" or "varchar" => NpgsqlDbType.Varchar,
-            "character" or "char" or "bpchar" => NpgsqlDbType.Char,
-            "uuid" => NpgsqlDbType.Uuid,
-            "date" => NpgsqlDbType.Date,
-            "time without time zone" or "time" => NpgsqlDbType.Time,
-            "timestamp without time zone" or "timestamp" => NpgsqlDbType.Timestamp,
-            "timestamp with time zone" or "timestamptz" => NpgsqlDbType.TimestampTz,
-            _ => null,
-        };
+            return NpgsqlDbType.Integer;
+        }
+
+        if (Ascii.EqualsIgnoreCase(name, "text"))
+        {
+            return NpgsqlDbType.Text;
+        }
+
+        if (Ascii.EqualsIgnoreCase(name, "character varying") || Ascii.EqualsIgnoreCase(name, "varchar"))
+        {
+            return NpgsqlDbType.Varchar;
+        }
+
+        if (Ascii.EqualsIgnoreCase(name, "numeric") || Ascii.EqualsIgnoreCase(name, "decimal"))
+        {
+            return NpgsqlDbType.Numeric;
+        }
+
+        if (Ascii.EqualsIgnoreCase(name, "timestamp with time zone") || Ascii.EqualsIgnoreCase(name, "timestamptz"))
+        {
+            return NpgsqlDbType.TimestampTz;
+        }
+
+        if (Ascii.EqualsIgnoreCase(name, "bigint") || Ascii.EqualsIgnoreCase(name, "int8"))
+        {
+            return NpgsqlDbType.Bigint;
+        }
+
+        if (Ascii.EqualsIgnoreCase(name, "smallint") || Ascii.EqualsIgnoreCase(name, "int2"))
+        {
+            return NpgsqlDbType.Smallint;
+        }
+
+        if (Ascii.EqualsIgnoreCase(name, "boolean") || Ascii.EqualsIgnoreCase(name, "bool"))
+        {
+            return NpgsqlDbType.Boolean;
+        }
+
+        if (Ascii.EqualsIgnoreCase(name, "uuid"))
+        {
+            return NpgsqlDbType.Uuid;
+        }
+
+        if (Ascii.EqualsIgnoreCase(name, "date"))
+        {
+            return NpgsqlDbType.Date;
+        }
+
+        if (Ascii.EqualsIgnoreCase(name, "double precision") || Ascii.EqualsIgnoreCase(name, "float8"))
+        {
+            return NpgsqlDbType.Double;
+        }
+
+        if (Ascii.EqualsIgnoreCase(name, "real") || Ascii.EqualsIgnoreCase(name, "float4"))
+        {
+            return NpgsqlDbType.Real;
+        }
+
+        if (Ascii.EqualsIgnoreCase(name, "time without time zone") || Ascii.EqualsIgnoreCase(name, "time"))
+        {
+            return NpgsqlDbType.Time;
+        }
+
+        if (Ascii.EqualsIgnoreCase(name, "timestamp without time zone") || Ascii.EqualsIgnoreCase(name, "timestamp"))
+        {
+            return NpgsqlDbType.Timestamp;
+        }
+
+        if (Ascii.EqualsIgnoreCase(name, "character") || Ascii.EqualsIgnoreCase(name, "char") || Ascii.EqualsIgnoreCase(name, "bpchar"))
+        {
+            return NpgsqlDbType.Char;
+        }
+
+        return null;
     }
 }

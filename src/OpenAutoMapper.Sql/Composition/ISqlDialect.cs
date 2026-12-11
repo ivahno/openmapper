@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Data;
 using System.Data.Common;
 using System.Text;
 using System.Threading;
@@ -91,6 +92,10 @@ public interface ISqlDialect
     /// <summary>Runs the statements in one round trip; result sets come back in statement order.</summary>
     Task<ComposedReader> ExecuteReaderAsync(ISqlSession session, IReadOnlyList<ComposedStatement> statements, ParameterScope batchScope, CancellationToken cancellationToken);
 
+    /// <summary>Runs the statements in one round trip with a <see cref="CommandBehavior"/> hint (used for single-statement queries).</summary>
+    Task<ComposedReader> ExecuteReaderAsync(ISqlSession session, IReadOnlyList<ComposedStatement> statements, ParameterScope batchScope, CommandBehavior behavior, CancellationToken cancellationToken) =>
+        ExecuteReaderAsync(session, statements, batchScope, cancellationToken);
+
     /// <summary>
     /// Whether the database rejected the data the composed expressions met (division by zero, an arithmetic overflow, an
     /// invalid function argument): a client error, reported as 400, not a server failure.
@@ -115,7 +120,10 @@ public interface ISqlDialect
 [EditorBrowsable(EditorBrowsableState.Never)]
 public abstract class ParameterScope
 {
-    private readonly List<(string Placeholder, SqlParam Parameter)> _described = new();
+    private List<(string Placeholder, SqlParam Parameter)>? _described;
+
+    /// <summary>Whether <see cref="Registered"/> records entries for <see cref="Describe"/> (only needed for Debug SQL logs and tests).</summary>
+    public bool RecordDescriptions { get; set; } = true;
 
     /// <summary>The placeholder for <paramref name="parameter"/>, registering it on first use.</summary>
     public abstract string Placeholder(SqlParam parameter);
@@ -123,10 +131,17 @@ public abstract class ParameterScope
     public abstract IReadOnlyList<DbParameter> Parameters { get; }
 
     /// <summary>Each placeholder and its parameter as sent, in the order they were registered (logs and tests).</summary>
-    public IReadOnlyList<(string Placeholder, SqlParam Parameter)> Describe() => _described;
+    public IReadOnlyList<(string Placeholder, SqlParam Parameter)> Describe() =>
+        _described ?? (IReadOnlyList<(string, SqlParam)>)Array.Empty<(string, SqlParam)>();
 
     /// <summary>Records a parameter the scope has just registered, for <see cref="Describe"/>.</summary>
-    protected void Registered(string placeholder, SqlParam parameter) => _described.Add((placeholder, parameter));
+    protected void Registered(string placeholder, SqlParam parameter)
+    {
+        if (RecordDescriptions)
+        {
+            (_described ??= new List<(string, SqlParam)>()).Add((placeholder, parameter));
+        }
+    }
 }
 
 [EditorBrowsable(EditorBrowsableState.Never)]
@@ -157,13 +172,14 @@ public sealed class ComposedReader : IAsyncDisposable
 [EditorBrowsable(EditorBrowsableState.Never)]
 public sealed class SqlWriter
 {
-    public SqlWriter(ISqlDialect dialect, ParameterScope scope)
+    public SqlWriter(ISqlDialect dialect, ParameterScope scope, StringBuilder? sb = null)
     {
         Dialect = dialect;
         Scope = scope;
+        Sb = sb ?? new StringBuilder(512);
     }
 
-    public StringBuilder Sb { get; } = new(512);
+    public StringBuilder Sb { get; }
 
     public ISqlDialect Dialect { get; }
 

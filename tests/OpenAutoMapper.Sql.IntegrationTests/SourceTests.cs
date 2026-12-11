@@ -25,17 +25,10 @@ public sealed class SourceTests(SqlServerFixture fixture)
 {
     private static readonly CancellationToken _ct = CancellationToken.None;
 
-    /// <summary><c>[WITH &lt;with&gt;] SELECT q.[c1], … FROM (&lt;sql&gt;) AS q</c>, each slot written by <paramref name="placeholder"/>.</summary>
+    /// <summary><c>SELECT q.[c1], … FROM (&lt;sql&gt;) AS q</c>, each slot written by <paramref name="placeholder"/>.</summary>
     internal static string Compose(SqlSourceDescription description, Func<int, string> placeholder)
     {
         var sql = new StringBuilder();
-        if (description.With is { } with)
-        {
-            sql.Append("WITH ");
-            Append(sql, with, placeholder);
-            sql.Append('\n');
-        }
-
         sql.Append("SELECT ").Append(string.Join(", ", description.Columns.Select(c => "q.[" + c.Name.Replace("]", "]]", StringComparison.Ordinal) + "]")));
         sql.Append(" FROM (\n");
         Append(sql, description.Sql, placeholder);
@@ -122,73 +115,13 @@ public sealed class SourceTests(SqlServerFixture fixture)
     }
 
     [SqlFact]
-    public async Task A_hoisted_cte_named_like_a_table_shadows_no_other_base()
-    {
-        // K3 I2: OData writes the WITH lists of all the bases of a statement in front of it. A CTE named Item shadowed the
-        // table that another base names without a schema; renamed per base, it doesn't.
-        await using var connection = await fixture.OpenAsync();
-        var session = new SqlServerSession(connection);
-        var description = session.InactiveItems().Description;
-
-        var sql = new StringBuilder("WITH ");
-        Append(sql, description.With!, _ => throw new InvalidOperationException("no parameters"));
-        sql.Append("\nSELECT (SELECT COUNT(*) FROM (\n");
-        Append(sql, description.Sql, _ => throw new InvalidOperationException("no parameters"));
-        sql.Append("\n) AS q) AS inactive, (SELECT COUNT(*) FROM Item AS other) AS every, (SELECT COUNT(*) FROM dbo.Item WHERE IsActive = 0) AS expected");
-        await using var command = session.CreateCommand(sql.ToString());
-        await using var reader = await command.ExecuteReaderAsync(_ct);
-        (await reader.ReadAsync(_ct)).Should().BeTrue();
-        var (inactive, every, expected) = (reader.GetInt32(0), reader.GetInt32(1), reader.GetInt32(2));
-
-        inactive.Should().Be(expected);
-        every.Should().BeGreaterThan(inactive, "the other base reads the table dbo.Item, not the CTE");
-    }
-
-    [SqlFact]
-    public async Task Hoisted_ctes_are_renamed_where_SQL_Server_binds_them_and_nowhere_else()
-    {
-        // Security review round 3: F1, a reference SQL Server binds to [Item ] (it ignores the trailing space) read the whole
-        // table once the CTE was renamed and the reference wasn't; F2, a name inside a CTE that is defined only later was
-        // renamed to it, and every request failed (Msg 208). Since round 4 that name must be qualified (dbo.Item, OMSQL026);
-        // the CTE defined after it is still renamed where the query references it.
-        await using var connection = await fixture.OpenAsync();
-        var session = new SqlServerSession(connection);
-
-        async Task<int> CountAsync(SqlSourceDescription description)
-        {
-            var sql = new StringBuilder("WITH ");
-            Append(sql, description.With!, _ => throw new InvalidOperationException("no parameters"));
-            sql.Append("\nSELECT COUNT(*) FROM (\n");
-            Append(sql, description.Sql, _ => throw new InvalidOperationException("no parameters"));
-            sql.Append("\n) AS q");
-            await using var command = session.CreateCommand(sql.ToString());
-            return Convert.ToInt32(await command.ExecuteScalarAsync(_ct), System.Globalization.CultureInfo.InvariantCulture);
-        }
-
-        async Task<int> ExpectedAsync(int active)
-        {
-            await using var command = session.CreateCommand("SELECT COUNT(*) FROM dbo.Item WHERE IsActive = " + active.ToString(System.Globalization.CultureInfo.InvariantCulture));
-            return Convert.ToInt32(await command.ExecuteScalarAsync(_ct), System.Globalization.CultureInfo.InvariantCulture);
-        }
-
-        var inactive = await ExpectedAsync(0);
-        var active = await ExpectedAsync(1);
-        inactive.Should().BeGreaterThan(0);
-        active.Should().BeGreaterThan(0);
-        (await CountAsync(session.InactiveItemsSpaced().Description)).Should().Be(inactive, "the query's Item is the CTE [Item ], with its filter");
-        (await CountAsync(session.ActiveItemsForward().Description)).Should().Be(active, "dbo.Item inside 'active' is the table");
-    }
-
-    [SqlFact]
-    public async Task A_source_with_a_cte_runs_with_its_with_list_hoisted()
+    public async Task A_source_with_a_derived_table_and_enum_parameter_runs_composed()
     {
         await using var connection = await fixture.OpenAsync();
         var session = new SqlServerSession(connection);
 
         var source = session.Stock(QuantityLevel.Some, "WH-NORTH");
 
-        source.Description.With.Should().NotBeNull();
-        source.Description.With!.Segments[0].Should().MatchRegex("^oa[0-9a-f]{8}_shipped AS \\(", "each base's CTEs have a prefix of their own");
         source.Description.Sql.Segments[0].Should().StartWith("SELECT i.ItemId");
         source.Parameters.Select(p => p.Name).Should().Equal("level", "warehouse");
 

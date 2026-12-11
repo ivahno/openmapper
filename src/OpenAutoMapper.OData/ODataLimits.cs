@@ -17,6 +17,9 @@ public sealed class ODataLimits
     /// </summary>
     public int MaxTop { get; init; } = 100;
 
+    /// <summary>The largest <c>$skip</c> accepted at the root and inside <c>$expand</c>.</summary>
+    public int MaxSkip { get; init; } = 10_000;
+
     /// <summary>
     /// Operators, operands and calls per request: $filter, every $apply step, $orderby, every $expand option at every level
     /// and every expansion of a parameter alias count together. It also bounds what has no limit of its own: an <c>in</c>
@@ -27,6 +30,9 @@ public sealed class ODataLimits
 
     /// <summary>How deep <c>$expand</c> may nest (<c>$expand=Lines($expand=Product)</c> is 2).</summary>
     public int MaxExpansionDepth { get; init; } = 2;
+
+    /// <summary>How many <c>$expand</c> items a single request may include across all nesting levels.</summary>
+    public int MaxExpandCount { get; init; } = 8;
 
     /// <summary>How deep any/all may nest within one expression.</summary>
     public int MaxAnyAllDepth { get; init; } = 2;
@@ -57,4 +63,20 @@ public sealed class ODataLimits
     /// one level of collection expansion is refused at a little over half of it.
     /// </summary>
     public long MaxResponseBytes { get; init; } = 32L * 1024 * 1024;
+
+    internal void Validate()
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(PageSize);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(MaxTop);
+        ArgumentOutOfRangeException.ThrowIfNegative(MaxSkip);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(MaxNodeCount);
+        ArgumentOutOfRangeException.ThrowIfNegative(MaxExpansionDepth);
+        ArgumentOutOfRangeException.ThrowIfNegative(MaxExpandCount);
+        ArgumentOutOfRangeException.ThrowIfNegative(MaxAnyAllDepth);
+        ArgumentOutOfRangeException.ThrowIfNegative(MaxAnyAllCount);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(MaxQueryLength);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(MaxSqlLength);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(MaxResponseRows);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(MaxResponseBytes);
+    }
 }

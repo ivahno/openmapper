@@ -1,9 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Data;
 using System.Data.Common;
 using System.Globalization;
-using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -22,6 +22,9 @@ namespace OpenAutoMapper.Sql.Postgres;
 [EditorBrowsable(EditorBrowsableState.Never)]
 public sealed class PostgresDialect : ISqlDialect
 {
+    private static readonly string[] _cachedPlaceholders = CreatePlaceholders(64);
+    private static readonly EmptyBatchScope _emptyBatchScope = new();
+
     private PostgresDialect()
     {
     }
@@ -34,11 +37,21 @@ public sealed class PostgresDialect : ISqlDialect
     {
         ArgumentNullException.ThrowIfNull(sb);
         ArgumentNullException.ThrowIfNull(identifier);
-        sb.Append('"').Append(identifier.Replace("\"", "\"\"", StringComparison.Ordinal)).Append('"');
+        sb.Append('"');
+        if (identifier.Contains('"', StringComparison.Ordinal))
+        {
+            sb.Append(identifier.Replace("\"", "\"\"", StringComparison.Ordinal));
+        }
+        else
+        {
+            sb.Append(identifier);
+        }
+
+        sb.Append('"');
     }
 
     // Npgsql's positional mode numbers parameters per batch command, so every statement gets its own scope.
-    public ParameterScope CreateBatchScope() => new Scope();
+    public ParameterScope CreateBatchScope() => _emptyBatchScope;
 
     public ParameterScope CreateStatementScope(ParameterScope batchScope) => new Scope();
 
@@ -56,63 +69,40 @@ public sealed class PostgresDialect : ISqlDialect
     {
         ArgumentNullException.ThrowIfNull(writer);
         var w = writer;
-        var args = arguments.ToArray();
-
-        // Date parts of a timestamptz are taken in UTC, as SQL Server's dialect does with SWITCHOFFSET.
-        void Temporal(SqlWriter x)
-        {
-            if (argumentKind == ValueKind.DateTimeOffset)
-            {
-                x.Append("((");
-                args[0](x);
-                x.Append(") AT TIME ZONE 'UTC')");
-            }
-            else
-            {
-                args[0](x);
-            }
-        }
-
-        void Part(string part, bool floor)
-        {
-            w.Append(floor ? "CAST(FLOOR(EXTRACT(" : "CAST(EXTRACT(").Append(part).Append(" FROM ");
-            Temporal(w);
-            w.Append(floor ? ")) AS integer)" : ") AS integer)");
-        }
 
         switch (scalarFunction)
         {
             case ScalarFunction.ToLower:
-                w.Call("lower", args);
+                w.Call("lower", arguments);
                 break;
             case ScalarFunction.ToUpper:
-                w.Call("upper", args);
+                w.Call("upper", arguments);
                 break;
             case ScalarFunction.Trim:
-                w.Call("btrim", args);
+                w.Call("btrim", arguments);
                 break;
             case ScalarFunction.Length:
-                w.Call("char_length", args);
+                w.Call("char_length", arguments);
                 break;
             case ScalarFunction.IndexOf:
                 w.Append("(strpos(");
-                args[0](w);
+                arguments[0](w);
                 w.Append(", ");
-                args[1](w);
+                arguments[1](w);
                 w.Append(") - 1)");
                 break;
             case ScalarFunction.Substring:
                 // substr takes integer positions: a bigint argument (a bigint column, or arithmetic that stays Edm.Int64)
                 // would find no function (42883). A value beyond integer is then a data error (22003), as on SQL Server.
                 w.Append("substr(");
-                args[0](w);
+                arguments[0](w);
                 w.Append(", CAST(");
-                args[1](w);
+                arguments[1](w);
                 w.Append(" AS integer) + 1");
-                if (args.Length > 2)
+                if (arguments.Length > 2)
                 {
                     w.Append(", CAST(");
-                    args[2](w);
+                    arguments[2](w);
                     w.Append(" AS integer)");
                 }
 
@@ -121,37 +111,37 @@ public sealed class PostgresDialect : ISqlDialect
             case ScalarFunction.Concat:
                 // || is null when either side is (concat() would treat null as empty).
                 w.Append('(');
-                args[0](w);
+                arguments[0](w);
                 w.Append(" || ");
-                args[1](w);
+                arguments[1](w);
                 w.Append(')');
                 break;
             case ScalarFunction.Year:
-                Part("YEAR", false);
+                AppendPart(w, "YEAR", false, argumentKind, arguments[0]);
                 break;
             case ScalarFunction.Month:
-                Part("MONTH", false);
+                AppendPart(w, "MONTH", false, argumentKind, arguments[0]);
                 break;
             case ScalarFunction.Day:
-                Part("DAY", false);
+                AppendPart(w, "DAY", false, argumentKind, arguments[0]);
                 break;
             case ScalarFunction.Hour:
-                Part("HOUR", false);
+                AppendPart(w, "HOUR", false, argumentKind, arguments[0]);
                 break;
             case ScalarFunction.Minute:
-                Part("MINUTE", false);
+                AppendPart(w, "MINUTE", false, argumentKind, arguments[0]);
                 break;
             case ScalarFunction.Second:
-                Part("SECOND", true);   // EXTRACT(SECOND …) includes the fraction
+                AppendPart(w, "SECOND", true, argumentKind, arguments[0]);   // EXTRACT(SECOND …) includes the fraction
                 break;
             case ScalarFunction.Date:
                 w.Append("CAST(");
-                Temporal(w);
+                AppendTemporal(w, argumentKind, arguments[0]);
                 w.Append(" AS date)");
                 break;
             case ScalarFunction.Time:
                 w.Append("CAST(");
-                Temporal(w);
+                AppendTemporal(w, argumentKind, arguments[0]);
                 w.Append(" AS time)");
                 break;
             case ScalarFunction.Now:
@@ -160,21 +150,43 @@ public sealed class PostgresDialect : ISqlDialect
             case ScalarFunction.Round when argumentKind is ValueKind.Double or ValueKind.Single:
                 // round(double precision) breaks ties to even; numeric rounds them away from zero, as SQL Server does.
                 w.Append("CAST(round(CAST(");
-                args[0](w);
+                arguments[0](w);
                 w.Append(" AS numeric)) AS double precision)");
                 break;
             case ScalarFunction.Round:
-                w.Call("round", args);
+                w.Call("round", arguments);
                 break;
             case ScalarFunction.Floor:
-                w.Call("floor", args);
+                w.Call("floor", arguments);
                 break;
             case ScalarFunction.Ceiling:
-                w.Call("ceil", args);
+                w.Call("ceil", arguments);
                 break;
             default:
                 throw new NotSupportedException($"Function {scalarFunction} is not supported by the PostgreSQL dialect.");
         }
+    }
+
+    // Date parts of a timestamptz are taken in UTC, as SQL Server's dialect does with SWITCHOFFSET.
+    private static void AppendTemporal(SqlWriter x, ValueKind argumentKind, Action<SqlWriter> arg)
+    {
+        if (argumentKind == ValueKind.DateTimeOffset)
+        {
+            x.Append("((");
+            arg(x);
+            x.Append(") AT TIME ZONE 'UTC')");
+        }
+        else
+        {
+            arg(x);
+        }
+    }
+
+    private static void AppendPart(SqlWriter w, string part, bool floor, ValueKind argumentKind, Action<SqlWriter> arg)
+    {
+        w.Append(floor ? "CAST(FLOOR(EXTRACT(" : "CAST(EXTRACT(").Append(part).Append(" FROM ");
+        AppendTemporal(w, argumentKind, arg);
+        w.Append(floor ? ")) AS integer)" : ") AS integer)");
     }
 
     public void AppendAggregate(SqlWriter writer, AggregateKind aggregate, ValueKind source, Action<SqlWriter>? argument)
@@ -224,40 +236,62 @@ public sealed class PostgresDialect : ISqlDialect
 
     public string Constant(bool value) => value ? "TRUE" : "FALSE";
 
-    public async Task<ComposedReader> ExecuteReaderAsync(ISqlSession session, IReadOnlyList<ComposedStatement> statements, ParameterScope batchScope, CancellationToken cancellationToken)
+    public Task<ComposedReader> ExecuteReaderAsync(ISqlSession session, IReadOnlyList<ComposedStatement> statements, ParameterScope batchScope, CancellationToken cancellationToken) =>
+        ExecuteReaderAsync(session, statements, batchScope, CommandBehavior.Default, cancellationToken);
+
+    public async Task<ComposedReader> ExecuteReaderAsync(ISqlSession session, IReadOnlyList<ComposedStatement> statements, ParameterScope batchScope, CommandBehavior behavior, CancellationToken cancellationToken)
     {
         var pg = session as PostgresSession ?? throw new ArgumentException("The PostgreSQL dialect runs on a PostgresSession.", nameof(session));
         ArgumentNullException.ThrowIfNull(statements);
         if (statements.Count == 1)
         {
             var command = pg.CreateCommand(statements[0].Sql);
-            foreach (var p in statements[0].Scope.Parameters)
+            try
             {
-                command.Parameters.Add(p);
-            }
+                var parameters = statements[0].Scope.Parameters;
+                for (var i = 0; i < parameters.Count; i++)
+                {
+                    command.Parameters.Add(parameters[i]);
+                }
 
-            return new ComposedReader(await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false), command);
+                return new ComposedReader(await command.ExecuteReaderAsync(behavior, cancellationToken).ConfigureAwait(false), command);
+            }
+            catch
+            {
+                await command.DisposeAsync().ConfigureAwait(false);
+                throw;
+            }
         }
 
         // Positional parameters allow one statement per command: several statements go in one NpgsqlBatch.
         var batch = new NpgsqlBatch(pg.Connection, pg.Transaction);
-        if (pg.CommandTimeout is { } timeout)
+        try
         {
-            batch.Timeout = timeout;
-        }
-
-        foreach (var s in statements)
-        {
-            var command = new NpgsqlBatchCommand(s.Sql);
-            foreach (var p in s.Scope.Parameters)
+            if (pg.CommandTimeout is { } timeout)
             {
-                command.Parameters.Add((NpgsqlParameter)p);
+                batch.Timeout = timeout;
             }
 
-            batch.BatchCommands.Add(command);
-        }
+            for (var i = 0; i < statements.Count; i++)
+            {
+                var s = statements[i];
+                var command = new NpgsqlBatchCommand(s.Sql);
+                var parameters = s.Scope.Parameters;
+                for (var j = 0; j < parameters.Count; j++)
+                {
+                    command.Parameters.Add((NpgsqlParameter)parameters[j]);
+                }
 
-        return new ComposedReader(await batch.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false), batch);
+                batch.BatchCommands.Add(command);
+            }
+
+            return new ComposedReader(await batch.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false), batch);
+        }
+        catch
+        {
+            await batch.DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
     }
 
     /// <summary>SQLSTATE class 22 (data exception): division by zero, numeric out of range, invalid argument…</summary>
@@ -310,7 +344,10 @@ public sealed class PostgresDialect : ISqlDialect
                 _parameters.Add(PostgresParameters.FromStoreType(parameter.StoreType, parameter.Value));
             }
 
-            placeholder = "$" + _parameters.Count.ToString(CultureInfo.InvariantCulture);
+            var index = _parameters.Count;
+            placeholder = index <= _cachedPlaceholders.Length
+                ? _cachedPlaceholders[index - 1]
+                : "$" + index.ToString(CultureInfo.InvariantCulture);
             Registered(placeholder, parameter);
             if (cast is not null)
             {
@@ -320,5 +357,23 @@ public sealed class PostgresDialect : ISqlDialect
             _placeholders[parameter] = placeholder;
             return placeholder;
         }
+    }
+
+    private static string[] CreatePlaceholders(int count)
+    {
+        var list = new string[count];
+        for (var i = 0; i < count; i++)
+        {
+            list[i] = "$" + (i + 1).ToString(CultureInfo.InvariantCulture);
+        }
+
+        return list;
+    }
+
+    private sealed class EmptyBatchScope : ParameterScope
+    {
+        public override IReadOnlyList<DbParameter> Parameters => Array.Empty<DbParameter>();
+
+        public override string Placeholder(SqlParam parameter) => throw new NotSupportedException("Use a statement scope on PostgreSQL.");
     }
 }

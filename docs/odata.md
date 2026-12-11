@@ -181,17 +181,9 @@ The rules (details in [SQL Mapping](sql.md#base-queries-for-odata-sqlsourcet)):
   enum (an `int` enum in a `smallint` column): a filter sends a value at the column's width, and a member whose value
   the column can't hold (`Escalated = 40000` over a `smallint`) at a wider one, so it matches no row. This needs no extra conversions on
   `NpgsqlSlimDataSourceBuilder`.
-- On SQL Server, a `WITH` list is moved in front of the composed statement, because SQL Server can't nest a CTE in a
-  derived table; its CTEs get a prefix of their own (`oa1a2b3c4d_priced`), so the lists of several base queries share
-  a statement and no CTE hides a table another base names. SQL Server matches table names to CTEs under the database's
-  collation, which the build can't know, so in a base query with a `WITH` give every table its schema (`dbo.orders`)
-  and spell each CTE reference exactly as the CTE is named (only trailing spaces may differ). Any other table name
-  without a schema, in a `FROM`, `JOIN`, `APPLY`, subquery or CTE, a one-part table-valued function included, is error
-  OMSQL026: a reference the renaming missed would read the table without the CTE's filters, such as a tenant filter.
-  SQL Server ignores the schema and database in front of a name that starts with `#`, so `tempdb..#x` refers to a CTE
-  named `#x`: a CTE whose name starts with `#`, and a table name whose last part does, are OMSQL026 too. Two CTEs whose
-  names differ only in case are OMSQL028, and a CTE name over 117 characters is OMSQL027. PostgreSQL nests the `WITH`
-  as written.
+- On SQL Server, top-level `WITH` (CTE) clauses are refused (OMSQL023) because SQL Server cannot nest a CTE in a derived
+  table; rewrite it as a derived table (`FROM (SELECT …) AS x`), view, or inline table-valued function. PostgreSQL nests
+  `WITH` as written.
 - On SQL Server, the base is cut where the T-SQL parser ends its query, which is before a trailing `FOR SYSTEM_TIME` of
   a table without an alias; anything after the query other than whitespace, comments and `;` is OMSQL023. Give that
   table an alias (`FROM dbo.orders FOR SYSTEM_TIME ALL AS o`).
@@ -566,8 +558,10 @@ The limits of a service, as `ODataLimits` names them, with their defaults:
 |---|---|---|
 | `PageSize` | 100 | Rows per response; beyond them, `@odata.nextLink`. |
 | `MaxTop` | 100 | `$top`, also inside `$expand`; and the children per parent of an expansion without its own `$top`. |
+| `MaxSkip` | 10,000 | `$skip`, at the root and inside `$expand`. |
 | `MaxNodeCount` | 100 | Operators, operands and calls of the whole request: `$filter`, every `$apply` step, `$orderby`, every `$expand` option at every level and every use of a parameter alias count together. It also bounds the items of an `in` list and the `filter(…)` steps of `$apply`, each at least one node, the aggregates of `$apply` (two nodes each, with the alias) and the keys of `$orderby` (one each; a member named again adds no key). |
 | `MaxExpansionDepth` | 2 | `$expand` levels. |
+| `MaxExpandCount` | 8 | Total `$expand` items across all nesting levels in one request. |
 | `MaxAnyAllDepth` | 2 | Nesting of `any`/`all` within one expression. |
 | `MaxAnyAllCount` | 10 | `any`/`all` operators in the whole request (each is a correlated subquery). |
 | `MaxQueryLength` | 4096 | Characters in the query string, checked before it is parsed. |
@@ -698,13 +692,11 @@ The OData generator reports errors on `[ODataEntity]` types:
 A type with errors in its members still gets an implementation of `IODataEntity<T>` whose members throw, so its OMODATA
 error is the build's only one.
 
-The SQL generators check the base queries. The codes that matter most here are OMSQL023 (not a single `SELECT`),
-OMSQL024 (top-level `ORDER BY`, paging or `INTO`), OMSQL008, OMSQL009 and OMSQL019 (column names), OMSQL010 to
-OMSQL012 (columns against the view model's OData members), OMSQL025 (`[SqlIgnore]` on an OData member), OMSQL026
-(SQL Server: a table without its schema in a base query with a `WITH`), OMSQL027 and OMSQL028 (SQL Server CTE names
-that can't be renamed safely), OMSQL002
-(method shape; also a column that matches two members ignoring underscores) and, on PostgreSQL, OMSQL021 (not
-described yet). See [Diagnostics](diagnostics.md#sql-diagnostics-omsql).
+The SQL generators check the base queries. The codes that matter most here are OMSQL023 (not a single `SELECT`, or a
+top-level `WITH` CTE on SQL Server), OMSQL024 (top-level `ORDER BY`, paging, `INTO` or `FOR`), OMSQL008, OMSQL009 and
+OMSQL019 (column names), OMSQL010 to OMSQL012 (columns against the view model's OData members), OMSQL025 (`[SqlIgnore]`
+on an OData member), OMSQL002 (method shape; also a column that matches two members ignoring underscores) and, on
+PostgreSQL, OMSQL021 (not described yet). See [Diagnostics](diagnostics.md#sql-diagnostics-omsql).
 
 ## Not supported
 

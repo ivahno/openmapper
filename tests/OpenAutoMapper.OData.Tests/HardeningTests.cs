@@ -553,4 +553,89 @@ public class HardeningTests(ITestOutputHelper output)
         d.IsOpenTimeout(new InvalidOperationException("The ConnectionString property has not been initialized."), connection, TimeSpan.Zero).Should().BeFalse();
         d.IsOpenTimeout(new IOException(), connection, TimeSpan.FromSeconds(5)).Should().BeFalse();
     }
+
+    // ---------------- Neon review hardening: MaxSkip, MaxExpandCount, NextLink overflow, LIKE fixed char, chunked buffer ----------------
+
+    [Fact]
+    public void MaxSkip_is_enforced_at_root_and_inside_expand()
+    {
+        var root = Assert.Throws<ODataException>(() => Composer.Query<TOrder>("$skip=10001"));
+        (root.Status, root.Code, root.Target).Should().Be((400, "LimitExceeded", "$skip"));
+
+        var nested = Assert.Throws<ODataException>(() => Composer.Query<TOrder>("$expand=Lines($skip=10001)"));
+        (nested.Status, nested.Code, nested.Target).Should().Be((400, "LimitExceeded", "$expand(Lines)/$skip"));
+
+        Composer.Query<TOrder>("$skip=10000&$expand=Lines($skip=10000)").Plan.Skip.Should().Be(10000);
+    }
+
+    [Fact]
+    public void MaxExpandCount_caps_total_expansions_across_all_levels()
+    {
+        var limits = new ODataLimits { MaxExpandCount = 2 };
+        // Lines + Product + Customer = 3 expansions across depth 2.
+        var ex = Assert.Throws<ODataException>(() => Composer.Query<TOrder>("$expand=Lines($expand=Product),Customer", limits: limits));
+        (ex.Status, ex.Code, ex.Target).Should().Be((400, "LimitExceeded", "$expand"));
+        ex.Message.Should().Contain("MaxExpandCount");
+
+        // Exactly 2 expansions is accepted.
+        Composer.Query<TOrder>("$expand=Lines($expand=Product)", limits: limits).Plan.Expand.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task NextLink_uses_64bit_skip_arithmetic_without_overflow()
+    {
+        var limits = new ODataLimits { MaxSkip = int.MaxValue, PageSize = 1 };
+        var dialect = new CannedDialect(PostgresDialect.Instance, _ => [Orders(2)]);
+        var src = new Sources(new FakeSession(), dialect);
+        var query = Composer.Query<TOrder>($"$select=Id&$skip={int.MaxValue - 1}&$top=2", limits: limits);
+        using var res = await src.All(query).ExecuteAsync(null, CancellationToken.None);
+        var json = Encoding.UTF8.GetString(res.Body.Span);
+        json.Should().Contain("%24skip=2147483647");
+
+        var queryMax = Composer.Query<TOrder>($"$select=Id&$skip={int.MaxValue}&$top=2", limits: limits);
+        using var resMax = await src.All(queryMax).ExecuteAsync(null, CancellationToken.None);
+        Encoding.UTF8.GetString(resMax.Body.Span).Should().Contain("%24skip=2147483648");
+    }
+
+    [Fact]
+    public void LIKE_never_binds_fixed_length_char_nchar_or_bpchar_and_overlong_nchar_widens()
+    {
+        Sql.SqlSource<TProduct> WithStoreType(ISqlDialect dialect, string storeType) =>
+            new(new FakeSession(), dialect, new SqlSourceDescription("Test.FixedChar",
+                new SqlTemplate(["SELECT p.id, p.name FROM products p"], []),
+                [new SqlSourceColumn("Id", "id", "bigint", false), new SqlSourceColumn("Name", "name", storeType, false)]), []);
+
+        var (_, msParams) = Composer.Sql(Composer.Query<TProduct>("$select=Id&$filter=startswith(Name,'ab')").ApplyTo(WithStoreType(SqlServerDialect.Instance, "nchar(10)")));
+        msParams[0].Parameter.StoreType.Should().Be("nvarchar(4000)", "nchar(10) would pad the LIKE pattern and cap at 4000");
+
+        var (_, pgParams) = Composer.Sql(Composer.Query<TProduct>("$select=Id&$filter=endswith(Name,' ')").ApplyTo(WithStoreType(PostgresDialect.Instance, "character(10)")));
+        pgParams[0].Parameter.StoreType.Should().BeNull("bpchar strips trailing spaces when cast to text for LIKE");
+
+        // Over-long equality literal (> 4000 chars on nchar, > 8000 on char) widens to nvarchar(4000) -> nvarchar(max) instead of truncating.
+        string SentType(string value, string columnType)
+        {
+            var scope = SqlServerDialect.Instance.CreateBatchScope();
+            scope.Placeholder(new SqlParam(SqlValue.Of(value), columnType));
+            return scope.Describe().Single().Parameter.StoreType!;
+        }
+
+        SentType(new string('a', 4001), "nchar(10)").Should().Be("nvarchar(4000)");
+        SentType(new string('a', 8001), "char(10)").Should().Be("nvarchar(4000)");
+    }
+
+    [Fact]
+    public async Task PooledBufferWriter_writes_multi_chunk_and_enforces_byte_budget_early()
+    {
+        var budget = new Composition.ResponseBudget(new ODataLimits { MaxResponseBytes = 100_000 });
+        using var w = new Json.PooledBufferWriter(1024, budget.Bytes);
+        var payload = new byte[70_000];
+        Array.Fill(payload, (byte)'x');
+        payload.CopyTo(w.GetSpan(payload.Length));
+        w.Advance(payload.Length);
+        w.TotalBytes.Should().Be(70_000);
+        using var ms = new MemoryStream();
+        await w.WriteToAsync(ms, CancellationToken.None);
+        ms.Length.Should().Be(70_000);
+        Assert.Throws<ODataException>(() => w.GetSpan(40_000)).Code.Should().Be("LimitExceeded");
+    }
 }

@@ -95,30 +95,6 @@ internal static class SqlEmitter
                 Report(SqlDiagnostics.BaseTopLevelClause, new[] { method.QueryName, string.Join(", ", baseQuery.Clauses) });
                 baseProblem = bind.Shape != ResultShape.Known;
             }
-
-            // The hoisted CTEs are renamed (CteRenames), with the references spelled exactly as they are. A table name
-            // without a schema that SQL Server might still bind to a CTE under the database's collation, a CTE or table
-            // name that starts with '#' (SQL Server binds tempdb..#x to a CTE named #x), two CTEs equal ignoring case, or
-            // a name the prefix would push past 128 characters fails the build instead.
-            foreach (var reference in baseQuery.UnqualifiedReferences.Items)
-            {
-                Report(SqlDiagnostics.CteUnqualifiedReference, new[] { method.QueryName, reference });
-            }
-
-            foreach (var name in baseQuery.HashNames.Items)
-            {
-                Report(SqlDiagnostics.CteHashName, new[] { method.QueryName, name.Name, name.Text });
-            }
-
-            foreach (var pair in baseQuery.SameNameCtes.Items)
-            {
-                Report(SqlDiagnostics.CteSameName, new[] { method.QueryName, pair.Name, pair.Text });
-            }
-
-            foreach (var name in baseQuery.CteNames.Items.Select(n => n.Name).Distinct(StringComparer.Ordinal).Where(n => CtePrefixLength + n.Length > MaxNameLength))
-            {
-                Report(SqlDiagnostics.CteNameTooLong, new[] { method.QueryName, name, CtePrefixLength.ToString(System.Globalization.CultureInfo.InvariantCulture), (MaxNameLength - CtePrefixLength).ToString(System.Globalization.CultureInfo.InvariantCulture) });
-            }
         }
 
         var parameterCode = new List<string>();
@@ -512,10 +488,7 @@ internal static class SqlEmitter
         return $"({typeName})global::System.Convert.ToInt64(__reader.GetValue({ordinal}), global::System.Globalization.CultureInfo.InvariantCulture)";
     }
 
-    /// <summary>
-    /// A SqlSource&lt;T&gt; (ADR 0004 D3): the SQL cut at its parameters, a WITH hoisted into its own template (SQL Server can't
-    /// nest a CTE in a derived table). Both templates number the parameters by first appearance, and share it.
-    /// </summary>
+    /// <summary>A SqlSource&lt;T&gt; (ADR 0004 D3): the SQL cut at its parameters, numbered by first appearance.</summary>
     private static string RenderSource(MethodModel method, BaseQuery baseQuery, List<RegistryParameter> registryParameters, List<RegistryColumn> registryColumns, List<SourceColumn> columns, Dictionary<string, string> creators)
     {
         string? Canonical(string variable) => method.Parameters.Items.FirstOrDefault(p => string.Equals("@" + p.Name, variable, StringComparison.OrdinalIgnoreCase))?.Name;
@@ -525,62 +498,9 @@ internal static class SqlEmitter
             .Select(r => (r.Start, r.Length, r.Name!))
             .ToList();
         var order = new List<string>();
-        var renames = CteRenames(method, baseQuery);
-        var with = baseQuery.WithStart < 0 ? null : Cut(method.Sql, baseQuery.WithStart, baseQuery.WithEnd, references, order, renames);
-        var select = Cut(method.Sql, baseQuery.SelectStart, baseQuery.SelectEnd, references, order, renames);
+        var select = Cut(method.Sql, baseQuery.SelectStart, baseQuery.SelectEnd, references, order);
         return EmitText.RenderSource(method, new ProviderEmit(GeneratedCode, "global::Microsoft.Data.SqlClient.SqlCommand", "ScalarAsync<int>"), method.Sql, registryParameters, registryColumns,
-            "global::OpenAutoMapper.Sql.SqlServer.SqlServerDialect.Instance", select, with, columns, order.Select(n => (n, creators[n])).ToList());
-    }
-
-    /// <summary>"oa" + 8 hex digits + "_": the prefix of a base query's CTEs.</summary>
-    private const int CtePrefixLength = 11;
-
-    /// <summary>SQL Server's longest name (sysname).</summary>
-    private const int MaxNameLength = 128;
-
-    /// <summary>
-    /// The new names of a base query's CTEs: a prefix of its own (from the method's name and signature) on each, so the
-    /// hoisted WITH lists of several bases compose into one statement without a clash, and no CTE shadows a table that
-    /// another base names without a schema. Every occurrence of a CTE gets the same new name, from its definition without
-    /// trailing spaces (a reference is spelled exactly as the CTE, trailing spaces aside; OMSQL026 refuses any other). An
-    /// unaliased reference keeps its old name as the alias, for the column qualifiers. A name the prefix would push past
-    /// 128 characters is OMSQL027, so no source is generated for it.
-    /// </summary>
-    private static List<(int Start, int Length, string Text)> CteRenames(MethodModel method, BaseQuery baseQuery)
-    {
-        var prefix = "oa" + Fnv(method.QueryName + "\n" + method.Signature).ToString("x8", System.Globalization.CultureInfo.InvariantCulture) + "_";
-        var renames = new List<(int, int, string)>();
-        foreach (var n in baseQuery.CteNames.Items)
-        {
-            var name = prefix + n.Name;
-            var text = n.Quote switch
-            {
-                '"' => "\"" + name.Replace("\"", "\"\"") + "\"",
-                '\0' when IsRegularIdentifier(name) => name,
-                _ => "[" + name.Replace("]", "]]") + "]",
-            };
-            renames.Add((n.Start, n.Length, n.KeepAsAlias ? text + " AS " + method.Sql.Substring(n.Start, n.Length) : text));
-        }
-
-        return renames;
-    }
-
-    /// <summary>Whether a name can be written without quotes: letters, digits, '_', '@', '#' and '$', starting with a letter.</summary>
-    private static bool IsRegularIdentifier(string name) =>
-        name.Length > 0 && char.IsLetter(name[0]) && name.All(c => char.IsLetterOrDigit(c) || c is '_' or '@' or '#' or '$');
-
-    private static uint Fnv(string text)
-    {
-        unchecked
-        {
-            var hash = 2166136261u;
-            foreach (var c in text)
-            {
-                hash = (hash ^ c) * 16777619u;
-            }
-
-            return hash;
-        }
+            "global::OpenAutoMapper.Sql.SqlServer.SqlServerDialect.Instance", select, columns, order.Select(n => (n, creators[n])).ToList());
     }
 
     private const string GeneratedCode = "[global::System.CodeDom.Compiler.GeneratedCode(\"OpenAutoMapper.Sql.SqlServer.Generator\", \"1.1.0\")]";

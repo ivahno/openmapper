@@ -114,7 +114,7 @@ transaction and an optional timeout in seconds. You own the connection: open it,
 ## What the build checks
 
 For each `[Sql]` method the generator parses the SQL and checks it against the metadata. A mistake is a build error
-(OMSQL001–OMSQL028, all errors but the warning OMSQL021; see [Diagnostics](diagnostics.md#sql-diagnostics-omsql)),
+(OMSQL001–OMSQL025, all errors but the warning OMSQL021; see [Diagnostics](diagnostics.md#sql-diagnostics-omsql)),
 reported on the attribute:
 
 - **Tables and columns exist**, and an unqualified column isn't ambiguous across the joined tables.
@@ -154,12 +154,12 @@ provider's session (`SqlServerSession` or `PostgresSession`, not `ISqlSession`, 
 build time), then the SQL's parameters, and no `CancellationToken`. OData wraps the query as a derived table
 (`SELECT … FROM (<base>) AS q WHERE … ORDER BY …`), so the build checks more than for other methods:
 
-- the SQL is a single `SELECT` (OMSQL023). On SQL Server that includes all of its text: the base is cut where the T-SQL
-  parser ends the query, and the parser ends it before a trailing `FOR SYSTEM_TIME` of a table without an alias
-  (`FROM dbo.orders FOR SYSTEM_TIME ALL`), so anything but whitespace, comments and `;` after the query is OMSQL023.
-  Give that table an alias (`FOR SYSTEM_TIME ALL AS o`), or move it into a CTE or a derived table;
+- the SQL is a single `SELECT` (OMSQL023). On SQL Server, a top-level `WITH` (CTE) is refused (SQL Server cannot nest a
+  CTE in a derived table; rewrite it as a derived table, view, or inline table-valued function), and anything after the
+  query other than whitespace, comments and `;` is also OMSQL023 (for example a trailing `FOR SYSTEM_TIME` on an
+  unaliased table: write `FROM dbo.orders FOR SYSTEM_TIME ALL AS o`, or move it into a derived table);
 - its top level has no `ORDER BY`, `TOP`, `OFFSET`/`FETCH`, `INTO`, `FOR` or `OPTION` (PostgreSQL: `ORDER BY`,
-  `LIMIT`, `OFFSET`, `FETCH`, `INTO`) (OMSQL024); inside a subquery or a CTE they are fine;
+  `LIMIT`, `OFFSET`, `FETCH`, `INTO`, `FOR`) (OMSQL024); inside a subquery (or a PostgreSQL CTE) they are fine;
 - every column has a unique name (OMSQL009, OMSQL019) and is listed: no `*` (OMSQL008).
 
 Its columns bind to `T`'s members by the same name rules as rows (OMSQL010, OMSQL011, OMSQL012), but the members are
@@ -168,29 +168,10 @@ inherited, computed ones included, without `[ODataIgnore]` or `[JsonIgnore]`. `T
 each row as JSON), so setters and constructors don't matter; a computed member (`public string Display => …`) needs a
 column the query computes (`first || ' ' || last AS display`). `[SqlIgnore]` doesn't leave a member out here: it is
 error OMSQL025; use `[ODataIgnore]`. A member typed as an `[ODataEntity]`, or a collection of one (`List<OrderLineDto>`,
-`CustomerDto`), is a navigation: it binds to no column, and OData fills it from the entity set mapped for its type. On
-SQL Server a `WITH` list is moved before the composed `SELECT`, because SQL Server can't nest a CTE in a derived table,
-and its CTEs get a prefix of their own (`oa1a2b3c4d_priced`; an unaliased reference keeps the old name as its alias), so
-several bases' lists share a statement and none hides a table another base names. SQL Server matches a table name to a
-CTE under the database's collation, which may equate names that look different (`æ` and `ae`, katakana and hiragana,
-`order_lɪnes` and `order_lines`, `ssz` and `szsz` in Hungarian), so the build doesn't guess. In a base query with a
-`WITH`:
+`CustomerDto`), is a navigation: it binds to no column, and OData fills it from the entity set mapped for its type.
+PostgreSQL nests `WITH` CTEs inside the derived table as written.
 
-- give every table its schema (`dbo.orders`); a schema-qualified name never refers to a CTE, unless its last part
-  starts with `#` (below);
-- spell a CTE reference exactly as the CTE is named (only trailing spaces may differ). It is renamed with the CTE where
-  SQL Server binds it: in the query, in a later CTE, or in the CTE itself;
-- any other table name without a schema is error OMSQL026, wherever it is: `FROM`, `JOIN`, `APPLY`, a subquery, a CTE,
-  or a one-part table-valued function (`fn(1)`; built-in rowset functions such as `STRING_SPLIT` and `OPENJSON` take no
-  schema and are fine);
-- don't start a CTE's name with `#`, and read temporary tables only in a base query without a `WITH`. SQL Server ignores
-  the server, database and schema in front of a name that starts with `#`, so `tempdb..#x`, `dbo.#x` and `.#x` refer
-  to a CTE named `#x`, and after the renaming such a reference would read a temporary table (a global `##x` may be
-  another session's). A CTE whose name starts with `#`, and a table name whose last part does (`#t`, `tempdb..#t`,
-  `dbo.##t`), are error OMSQL026;
-- two CTEs whose names differ only in case are error OMSQL028, and a CTE name over 117 characters is OMSQL027.
-
-A column read through a CTE or a derived table has no store type at build time. On PostgreSQL the columns come from
+A column read through a derived table has no store type at build time on SQL Server. On PostgreSQL the columns come from
 `oam sql prepare`, as for any query; until a source is described it builds with OMSQL021, and calling it throws
 `InvalidOperationException` (its entity set answers 500).
 
@@ -201,14 +182,6 @@ A column read through a CTE or a derived table has no store type at build time. 
     WHERE o.TenantId = @tenantId
     """)]
 public static partial SqlSource<OrderDto> Orders(SqlServerSession session, int tenantId);
-
-// SQL Server, with a WITH: the tables carry their schema, and the CTE is referenced exactly as it is named.
-[Sql("""
-    WITH recent AS (SELECT o.Id, o.Number, o.Total, o.CustomerId FROM dbo.Orders AS o WHERE o.TenantId = @tenantId)
-    SELECT r.Id, r.Number, r.Total, c.Name AS CustomerName
-    FROM recent AS r JOIN dbo.Customers AS c ON c.Id = r.CustomerId
-    """)]
-public static partial SqlSource<OrderDto> RecentOrders(SqlServerSession session, int tenantId);
 ```
 
 Result types of the other methods are classes with settable properties or positional records (`[SqlIgnore]` on a member, or on a record's constructor parameter, leaves it out). For SQL written in code, readers check the result's column names once per result set and then read by position; a procedure's result is matched to members by name. The generated code follows your

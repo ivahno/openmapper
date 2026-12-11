@@ -24,17 +24,10 @@ public sealed class SourceTests(PostgresFixture fixture)
 {
     private static readonly CancellationToken _none = CancellationToken.None;
 
-    /// <summary><c>[WITH &lt;with&gt;] SELECT q."c1", … FROM (&lt;sql&gt;) AS q</c>, each slot written by <paramref name="placeholder"/>.</summary>
+    /// <summary><c>SELECT q."c1", … FROM (&lt;sql&gt;) AS q</c>, each slot written by <paramref name="placeholder"/>.</summary>
     internal static string Compose(SqlSourceDescription description, Func<int, string> placeholder)
     {
         var sql = new StringBuilder();
-        if (description.With is { } with)
-        {
-            sql.Append("WITH ");
-            Append(sql, with, placeholder);
-            sql.Append('\n');
-        }
-
         sql.Append("SELECT ").Append(string.Join(", ", description.Columns.Select(c => "q.\"" + c.Name.Replace("\"", "\"\"", StringComparison.Ordinal) + "\"")));
         sql.Append(" FROM (\n");
         Append(sql, description.Sql, placeholder);
@@ -101,7 +94,6 @@ public sealed class SourceTests(PostgresFixture fixture)
         source.Dialect.Should().BeSameAs(PostgresDialect.Instance);
         source.Description.Name.Should().Be("OpenAutoMapper.Sql.Postgres.IntegrationTests.Data.Sources.Items");
         source.Description.Sql.Slots.Should().Equal(0, 0, 1, 2);
-        source.Description.With.Should().BeNull("PostgreSQL nests a CTE in a derived table");
         source.Parameters.Select(p => p.Name).Should().Equal("minPrice", "grade", "skus");
         source.Description.Columns.Select(c => c.Member).Should().Equal("ItemId", "Sku", "Name", "Price", "Tags", "Grade");
         source.Description.FindColumn("Notes").Should().BeNull("a navigation binds to no column");

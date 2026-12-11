@@ -164,30 +164,6 @@ public class ComposedSqlTests
     }
 
     [Fact]
-    public void A_hoisted_WITH_starts_each_statement_that_uses_the_base()
-    {
-        var orders = Sources.SqlServer.Orders(withCte: true);
-        var (sql, ps) = Sql(Sources.SqlServer, "$filter=Total gt 1&$select=Id&$count=true&$expand=Lines($select=Id)", orders);
-        var statements = sql.Split(";\n");
-        statements.Should().HaveCount(3).And.OnlyContain(s => s.StartsWith("WITH recent AS (SELECT * FROM dbo.orders WHERE tenant_id = @tenantId)\n", StringComparison.Ordinal));
-        statements[2].Should().Contain("FROM (\nSELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM recent o\n) AS q");
-        ps.Count(p => p.Parameter.IsBaseParameter).Should().Be(2);   // the orders' tenant (shared by WITH and body) and the lines'
-    }
-
-    [Fact]
-    public void The_hoisted_WITH_lists_of_two_bases_share_one_statement()
-    {
-        // A 501 until the SQL Server generator gave each base's CTEs names of their own: the lists can't clash now.
-        var q = Composer.Query<TOrder>("$select=Id&$expand=Lines($select=Id)");
-        var (sql, _) = Composer.Sql(q.ApplyTo(Sources.SqlServer.Orders(withCte: true), _ => NavigationSource.Of(Sources.SqlServer.Lines(withCte: true))));
-
-        var statements = sql.Split(";\n");
-        statements[0].Should().StartWith("WITH lines_cte AS (SELECT * FROM dbo.lines),\nrecent AS (SELECT * FROM dbo.orders WHERE tenant_id = @tenantId)\nSELECT ");
-        statements[1].Should().StartWith("WITH recent AS (SELECT * FROM dbo.orders WHERE tenant_id = @tenantId)\nSELECT ");
-        sql.Split("WITH").Should().HaveCount(3, "one WITH per statement");
-    }
-
-    [Fact]
     public void Lookup_by_key_adds_the_key_comparison()
     {
         var (sql, ps) = Composer.Sql(Sources.Postgres.All(Composer.Query<TOrder>("$select=Id", Language.ODataRequestKind.Entity, "5")));

@@ -32,24 +32,10 @@ internal sealed record VariableSpan(string Name, int Start, int Length);
 
 /// <summary>
 /// What a SqlSource&lt;T&gt; needs of its base query (ADR 0004 D3), recorded for every SQL text and reported only for a
-/// source: why it isn't a single SELECT, the clauses at its top level that sort, page or redirect rows, where its CTE
-/// list and its query are (offsets; <see cref="WithStart"/> is -1 without a WITH), its variable references, and with a
-/// WITH: the CTE names to rename (<see cref="CteName"/>), the table names without a schema that aren't spelled exactly
-/// as a CTE in scope (<see cref="UnqualifiedReferences"/>, as written, each once; OMSQL026), the CTEs and the table
-/// references, qualified or not, whose names start with '#' (<see cref="HashNames"/>: "CTE" or "table reference", then
-/// the name as written, each once; OMSQL026), and the CTEs whose names are equal to an earlier one's ignoring case
-/// (<see cref="SameNameCtes"/>: the earlier name, then this one; OMSQL028).
+/// source: why it isn't a single SELECT, the clauses at its top level that sort, page or redirect rows, where its query
+/// is (offsets), and its variable references.
 /// </summary>
-internal sealed record BaseQuery(string? Problem, EquatableArray<string> Clauses, int WithStart, int WithEnd, int SelectStart, int SelectEnd, EquatableArray<VariableSpan> Variables, EquatableArray<CteName> CteNames, EquatableArray<string> UnqualifiedReferences, EquatableArray<NamedText> HashNames, EquatableArray<NamedText> SameNameCtes);
-
-/// <summary>
-/// A CTE name in a base query's text: its definition, or a table reference to it (no schema). The hoisted WITH lists of
-/// several bases share one statement, so the emitter gives each base's CTEs a prefix of their own; an unaliased reference
-/// keeps its old name as the alias (<c>FROM priced</c> becomes <c>FROM oa…_priced AS priced</c>), so column qualifiers
-/// stay valid. <see cref="Cte"/> is the index of the CTE in the WITH list; <see cref="Name"/> is that CTE's name as
-/// defined, without trailing spaces, the same at every occurrence; <see cref="Quote"/> is the occurrence's '[', '"' or '\0'.
-/// </summary>
-internal sealed record CteName(int Start, int Length, int Cte, string Name, char Quote, bool KeepAsAlias);
+internal sealed record BaseQuery(string? Problem, EquatableArray<string> Clauses, int SelectStart, int SelectEnd, EquatableArray<VariableSpan> Variables);
 
 /// <summary>
 /// The equatable result of binding one SQL text against the metadata. It is its own incremental step,
@@ -277,50 +263,38 @@ internal static class SqlBinder
     }
 
     /// <summary>
-    /// The batch as a SqlSource's base (ADR 0004 D3): OData wraps it as a derived table, so it must be one SELECT, and its
-    /// top level must neither sort, page nor redirect rows. A WITH is hoisted: its CTE list goes before the composed
-    /// SELECT (SQL Server can't nest a CTE in a derived table). Offsets cut the SQL text where ScriptDom found each part,
-    /// so the text it leaves outside them must be whitespace, comments and ';' (<see cref="TextOutside"/>).
+    /// The batch as a SqlSource's base (ADR 0004 D3): OData wraps it as a derived table, so it must be one SELECT
+    /// without a top-level WITH (SQL Server cannot nest a CTE in a derived table), and its top level must neither sort,
+    /// page nor redirect rows. Offsets cut the SQL text where ScriptDom found the query, so the text it leaves outside
+    /// must be whitespace, comments and ';' (<see cref="TextOutside"/>).
     /// </summary>
     private static BaseQuery ReadBase(string sql, List<TSqlStatement> topLevel)
     {
         var none = EquatableArray<string>.Empty;
         if (topLevel.Count != 1 || topLevel[0] is not SelectStatement select)
         {
-            return new BaseQuery(topLevel.Count == 1 ? "its statement is not a SELECT" : $"it has {topLevel.Count} statements", none, -1, -1, -1, -1, EquatableArray<VariableSpan>.Empty, EquatableArray<CteName>.Empty, EquatableArray<string>.Empty, EquatableArray<NamedText>.Empty, EquatableArray<NamedText>.Empty);
+            return new BaseQuery(topLevel.Count == 1 ? "its statement is not a SELECT" : $"it has {topLevel.Count} statements", none, -1, -1, EquatableArray<VariableSpan>.Empty);
         }
 
-        var ctes = select.WithCtesAndXmlNamespaces?.CommonTableExpressions;
-        if (select.WithCtesAndXmlNamespaces?.XmlNamespaces is not null)
+        if (select.WithCtesAndXmlNamespaces is not null)
         {
-            return new BaseQuery("WITH XMLNAMESPACES can't be moved before the SELECT that OData composes", none, -1, -1, -1, -1, EquatableArray<VariableSpan>.Empty, EquatableArray<CteName>.Empty, EquatableArray<string>.Empty, EquatableArray<NamedText>.Empty, EquatableArray<NamedText>.Empty);
+            return new BaseQuery("SQL Server cannot nest a WITH (CTE) in a derived table; rewrite it as a subquery (derived table), view, or inline table-valued function", none, -1, -1, EquatableArray<VariableSpan>.Empty);
         }
 
         var query = select.QueryExpression;
         var clauses = new List<string>();
-        if (query is QuerySpecification { TopRowFilter: not null })
+        var inner = query;
+        while (inner is QueryParenthesisExpression paren)
         {
-            clauses.Add("TOP");
+            CollectQueryClauses(paren, clauses);
+            inner = paren.QueryExpression;
         }
 
-        if (query.OrderByClause is not null)
-        {
-            clauses.Add("ORDER BY");
-        }
-
-        if (query.OffsetClause is not null)
-        {
-            clauses.Add("OFFSET/FETCH");
-        }
+        CollectQueryClauses(inner, clauses);
 
         if (select.Into is not null)
         {
             clauses.Add("INTO");
-        }
-
-        if (query.ForClause is not null)
-        {
-            clauses.Add("FOR");
         }
 
         if (select.OptimizerHints.Count > 0)
@@ -330,85 +304,53 @@ internal static class SqlBinder
 
         var variables = new VariableCollector();
         select.Accept(variables);
-        var (withStart, withEnd) = ctes is { Count: > 0 }
-            ? (ctes[0].StartOffset, ctes[ctes.Count - 1].StartOffset + ctes[ctes.Count - 1].FragmentLength)
-            : (-1, -1);
-        var cteNames = new List<CteName>();
-        var unqualified = new List<(int Start, string Name)>();
-        var hashNames = new List<(int Start, NamedText Name)>();
-        var sameName = new List<NamedText>();
-        if (ctes is { Count: > 0 })
-        {
-            // SQL Server compares names under the database's collation, which no build-time folding reproduces (security
-            // review rounds 3 and 4: æ/ae, kana, small capitals, ignorable characters, Hungarian contractions). So the rule
-            // depends on no collation: a table name without a schema is renamed with a CTE only when it is spelled exactly
-            // as that CTE (ordinal; SQL Server ignores trailing spaces), which binds to it under every collation, and any
-            // other one fails the build (OMSQL026). A schema-qualified name binds to a CTE only when its last part starts
-            // with '#': SQL Server ignores the server, database and schema in front of a temporary object's name, so
-            // tempdb..#x, dbo.#x and .#x bind to a CTE named #x (round 5, the only such first character in a sweep of the
-            // BMP, under every collation tried). So a CTE whose name starts with '#', and a table reference whose last part
-            // does, qualified or not, fail the build too (OMSQL026); every other qualified name never binds to a CTE. A CTE
-            // sees itself (recursion) and the CTEs before it, the query all of them (F2). Two CTEs equal ignoring case are
-            // OMSQL028: the database refuses them (Msg 239) under a case-insensitive collation, and they are a trap under
-            // the others.
-            var names = ctes.Select(c => c.ExpressionName.Value.TrimEnd(' ')).ToList();
-            for (var i = 0; i < ctes.Count; i++)
-            {
-                cteNames.Add(Name(ctes[i].ExpressionName, i, names[i], keepAsAlias: false));
-                if (StartsWithHash(names[i]))
-                {
-                    hashNames.Add((ctes[i].ExpressionName.StartOffset, new NamedText("CTE", ctes[i].ExpressionName.Value)));
-                }
-
-                var earlier = names.FindIndex(0, i, n => string.Equals(n, names[i], StringComparison.OrdinalIgnoreCase));
-                if (earlier >= 0)
-                {
-                    sameName.Add(new NamedText(ctes[earlier].ExpressionName.Value, ctes[i].ExpressionName.Value));
-                }
-            }
-
-            for (var i = 0; i <= ctes.Count; i++)
-            {
-                var references = new CteReferences(sql, names, inScope: Math.Min(i + 1, ctes.Count));
-                (i < ctes.Count ? (TSqlFragment)ctes[i].QueryExpression : query).Accept(references);
-                cteNames.AddRange(references.Found.Select(r => Name(r.Name.BaseIdentifier, r.Cte, names[r.Cte], keepAsAlias: r.Unaliased)));
-                unqualified.AddRange(references.Unqualified);
-                hashNames.AddRange(references.Hashed.Select(h => (h.Start, new NamedText("table reference", h.Text))));
-            }
-        }
 
         // A top-level clause is OMSQL024 already (OPTION, too, lies outside the query).
         var (selectStart, selectEnd) = (query.StartOffset, query.StartOffset + query.FragmentLength);
-        var outside = clauses.Count == 0 ? TextOutside(sql, select, withStart, withEnd, selectStart, selectEnd) : null;
+        var outside = clauses.Count == 0 ? TextOutside(sql, select, selectStart, selectEnd) : null;
         var problem = outside is null
             ? null
-            : $"the SQL Server parser leaves '{outside}' outside its query, so the query OData composes would lose it; give the table in front of it an alias (FROM dbo.t FOR SYSTEM_TIME ALL AS t), or move it into a CTE or a derived table";
-        return new BaseQuery(problem, EquatableArray<string>.From(clauses), withStart, withEnd, selectStart, selectEnd,
-            EquatableArray<VariableSpan>.From(variables.Spans), EquatableArray<CteName>.From(cteNames.OrderBy(n => n.Start)),
-            EquatableArray<string>.From(unqualified.OrderBy(u => u.Start).Select(u => u.Name).Distinct(StringComparer.Ordinal)),
-            EquatableArray<NamedText>.From(hashNames.OrderBy(h => h.Start).Select(h => h.Name).Distinct()), EquatableArray<NamedText>.From(sameName));
+            : $"the SQL Server parser leaves '{outside}' outside its query, so the query OData composes would lose it; give the table in front of it an alias (FROM dbo.t FOR SYSTEM_TIME ALL AS t), or move it into a derived table";
+        return new BaseQuery(problem, EquatableArray<string>.From(clauses), selectStart, selectEnd, EquatableArray<VariableSpan>.From(variables.Spans));
 
-        static CteName Name(Identifier identifier, int cte, string name, bool keepAsAlias) =>
-            new(identifier.StartOffset, identifier.FragmentLength, cte, name,
-                identifier.QuoteType switch { QuoteType.SquareBracket => '[', QuoteType.DoubleQuote => '"', _ => '\0' }, keepAsAlias);
+        static void CollectQueryClauses(QueryExpression q, List<string> list)
+        {
+            if (q is QuerySpecification { TopRowFilter: not null } && !list.Contains("TOP"))
+            {
+                list.Add("TOP");
+            }
+
+            if (q.OrderByClause is not null && !list.Contains("ORDER BY"))
+            {
+                list.Add("ORDER BY");
+            }
+
+            if (q.OffsetClause is not null && !list.Contains("OFFSET/FETCH"))
+            {
+                list.Add("OFFSET/FETCH");
+            }
+
+            if (q.ForClause is not null && !list.Contains("FOR"))
+            {
+                list.Add("FOR");
+            }
+        }
     }
 
     /// <summary>
-    /// The text that ScriptDom leaves outside the parts of a base that are cut out of it (its WITH list and its query),
-    /// from the first token that is not whitespace, a comment, ';' or the WITH keyword in front of the list, to the last
-    /// such token after it; null if there is none. An extent may end early: before a trailing FOR SYSTEM_TIME clause of
-    /// an unaliased table, or before the last ')' of FOR SYSTEM_TIME CONTAINED IN (…) (security review round 5), and the
-    /// composed query would lose what the cut leaves out (a wider result, or Msg 102).
+    /// The text that ScriptDom leaves outside the query part cut out of a base, from the first token that is not
+    /// whitespace, a comment or ';', to the last such token after it; null if there is none. An extent may end early:
+    /// before a trailing FOR SYSTEM_TIME clause of an unaliased table, or before the last ')' of FOR SYSTEM_TIME
+    /// CONTAINED IN (…), and the composed query would lose what the cut leaves out (a wider result, or Msg 102).
     /// </summary>
-    private static string? TextOutside(string sql, SelectStatement select, int withStart, int withEnd, int selectStart, int selectEnd)
+    private static string? TextOutside(string sql, SelectStatement select, int selectStart, int selectEnd)
     {
         var tokens = select.ScriptTokenStream;
-        var withKeyword = withStart >= 0;
         int first = -1, last = -1;
         for (var i = 0; i < tokens.Count; i++)
         {
             var token = tokens[i];
-            if (token.Offset >= selectStart && token.Offset < selectEnd || token.Offset >= withStart && token.Offset < withEnd)
+            if (token.Offset >= selectStart && token.Offset < selectEnd)
             {
                 if (first >= 0)
                 {
@@ -424,92 +366,11 @@ internal static class SqlBinder
                 continue;
             }
 
-            if (token.TokenType == TSqlTokenType.With && withKeyword && token.Offset < withStart)
-            {
-                withKeyword = false;
-                continue;
-            }
-
             first = first < 0 ? i : first;
             last = i;
         }
 
         return first < 0 ? null : sql.Substring(tokens[first].Offset, tokens[last].Offset + (tokens[last].Text ?? "").Length - tokens[first].Offset);
-    }
-
-    /// <summary>A temporary object's name: SQL Server ignores the server, database and schema in front of it.</summary>
-    private static bool StartsWithHash(string name) => name.Length > 0 && name[0] == '#';
-
-    /// <summary>
-    /// The table names of one query block that start with '#', qualified or not (<see cref="Hashed"/>, as written), and of
-    /// the others without a schema: those spelled exactly as one of the first <paramref name="inScope"/> CTEs, trailing
-    /// spaces aside (<see cref="Found"/>), and every other one (<see cref="Unqualified"/>), a table-valued function's and
-    /// a full-text, semantic or change table's included.
-    /// </summary>
-    private sealed class CteReferences(string sql, List<string> ctes, int inScope) : TSqlFragmentVisitor
-    {
-        public List<(SchemaObjectName Name, int Cte, bool Unaliased)> Found { get; } = new();
-
-        public List<(int Start, string Name)> Unqualified { get; } = new();
-
-        public List<(int Start, string Text)> Hashed { get; } = new();
-
-        public override void Visit(NamedTableReference node)
-        {
-            var name = node.SchemaObject;
-            if (Hash(name) || IsQualified(name))
-            {
-                return;
-            }
-
-            var reference = name.BaseIdentifier.Value.TrimEnd(' ');
-            var cte = ctes.FindIndex(0, inScope, c => string.Equals(c, reference, StringComparison.Ordinal));
-            if (cte >= 0)
-            {
-                Found.Add((name, cte, node.Alias is null));
-            }
-            else
-            {
-                Unqualified.Add((name.StartOffset, name.BaseIdentifier.Value));
-            }
-        }
-
-        public override void Visit(SchemaObjectFunctionTableReference node) => Refuse(node.SchemaObject);
-
-        public override void Visit(FullTextTableReference node) => Refuse(node.TableName);
-
-        public override void Visit(SemanticTableReference node) => Refuse(node.TableName);
-
-        public override void Visit(ChangeTableChangesTableReference node) => Refuse(node.Target);
-
-        public override void Visit(ChangeTableVersionTableReference node) => Refuse(node.Target);
-
-        private void Refuse(SchemaObjectName? name)
-        {
-            if (name is not null && !Hash(name) && !IsQualified(name))
-            {
-                Unqualified.Add((name.StartOffset, name.BaseIdentifier.Value));
-            }
-        }
-
-        // A name whose last part starts with '#', qualified or not: SQL Server ignores what is in front of it, so it may
-        // bind to a CTE whatever its qualifiers (tempdb..#x, dbo.#x, .#x). Refused, and neither renamed nor OMSQL026's other
-        // message, whose advice (qualify it) would not help.
-        private bool Hash(SchemaObjectName name)
-        {
-            if (!StartsWithHash(name.BaseIdentifier.Value))
-            {
-                return false;
-            }
-
-            Hashed.Add((name.StartOffset, sql.Substring(name.StartOffset, name.FragmentLength)));
-            return true;
-        }
-
-        // ..Item (an empty schema) counts: SQL Server binds it to the table in the default schema, never to a CTE. Not so a
-        // name whose last part starts with '#' (Hash, checked first): SQL Server ignores its qualifiers.
-        private static bool IsQualified(SchemaObjectName name) =>
-            name.SchemaIdentifier is not null || name.DatabaseIdentifier is not null || name.ServerIdentifier is not null;
     }
 
     private sealed class VariableCollector : TSqlFragmentVisitor

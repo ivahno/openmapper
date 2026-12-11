@@ -18,12 +18,28 @@ internal sealed class ExpressionBudget(ODataLimits limits)
 
     public int AnyAll { get; set; }
 
+    public int Expands { get; set; }
+
     /// <summary>Counts one node, or throws a 400 (LimitExceeded) at the lexer's position.</summary>
     public void Count(Lexer lx)
     {
         if (++Nodes > Limits.MaxNodeCount)
         {
             throw lx.Error("LimitExceeded", $"The request's expressions have more than {Limits.MaxNodeCount.ToString(CultureInfo.InvariantCulture)} nodes in all (MaxNodeCount covers $filter, $apply, $orderby, $expand and parameter aliases together)");
+        }
+    }
+
+    /// <summary>Counts one $expand item across all nesting levels (bounded by both MaxExpandCount and MaxNodeCount).</summary>
+    public void Expand()
+    {
+        if (++Expands > Limits.MaxExpandCount)
+        {
+            throw ODataException.BadRequest("LimitExceeded", $"The request expands more than {Limits.MaxExpandCount.ToString(CultureInfo.InvariantCulture)} navigations in all (MaxExpandCount).", "$expand");
+        }
+
+        if (++Nodes > Limits.MaxNodeCount)
+        {
+            throw ODataException.BadRequest("LimitExceeded", $"The request's expressions have more than {Limits.MaxNodeCount.ToString(CultureInfo.InvariantCulture)} nodes in all (MaxNodeCount covers $filter, $apply, $orderby, $expand and parameter aliases together).", "$expand");
         }
     }
 }
@@ -96,7 +112,7 @@ internal sealed class FilterParser
     private readonly ExpressionBudget _budget;
     private readonly ODataLimits _limits;
     private readonly IReadOnlyDictionary<string, string> _aliases;
-    private readonly List<Scope> _lambdas = [];
+    private List<Scope>? _lambdas;
     private Lexer _lx;
     private int _depth;
     private int _callDepth;
@@ -415,14 +431,43 @@ internal sealed class FilterParser
 
     private ODataEnumType? FindEnum(string fullName)
     {
-        foreach (var scope in _lambdas.Prepend(_scope))
+        foreach (var m in _scope.Members)
         {
-            foreach (var m in scope.Members)
+            if (m.Enum?.FullName == fullName)
             {
-                if (m.Enum?.FullName == fullName)
+                return m.Enum;
+            }
+        }
+
+        if (_lambdas is not null)
+        {
+            for (var i = 0; i < _lambdas.Count; i++)
+            {
+                foreach (var m in _lambdas[i].Members)
                 {
-                    return m.Enum;
+                    if (m.Enum?.FullName == fullName)
+                    {
+                        return m.Enum;
+                    }
                 }
+            }
+        }
+
+        return null;
+    }
+
+    private Scope? FindLambda(string name)
+    {
+        if (_lambdas is null)
+        {
+            return null;
+        }
+
+        for (var i = 0; i < _lambdas.Count; i++)
+        {
+            if (_lambdas[i].LambdaVariable == name)
+            {
+                return _lambdas[i];
             }
         }
 
@@ -448,7 +493,7 @@ internal sealed class FilterParser
             throw ODataException.NotSupported(name, _lx.Target);
         }
 
-        if (_lambdas.Find(l => l.LambdaVariable == name) is { } lambda)
+        if (FindLambda(name) is { } lambda)
         {
             _lx.Expect(Tok.Slash, $"'/' after lambda variable '{name}'");
             var memberName = _lx.TakeIdentifier("a property name");
@@ -471,7 +516,7 @@ internal sealed class FilterParser
         {
             // Inside a lambda, any/all over the row's own collection would read the whole collection again for every
             // element of the outer one (quadratic); only paths from a lambda variable correlate on the element.
-            if (_lambdas.Count > 0)
+            if (_lambdas is { Count: > 0 })
             {
                 throw ODataException.NotSupported(
                     $"any/all over '{nav.Name}' inside a lambda that doesn't start from a lambda variable (write {_lambdas[^1].LambdaVariable}/…, not {nav.Name}/…)", _lx.Target);
@@ -521,7 +566,8 @@ internal sealed class FilterParser
         }
 
         _lx.Next();
-        if (_lambdas.Count + 1 > _limits.MaxAnyAllDepth)
+        var lambdaDepth = _lambdas?.Count ?? 0;
+        if (lambdaDepth + 1 > _limits.MaxAnyAllDepth)
         {
             throw _lx.Error("LimitExceeded", $"any/all nesting is limited to {_limits.MaxAnyAllDepth.ToString(CultureInfo.InvariantCulture)}");
         }
@@ -544,14 +590,14 @@ internal sealed class FilterParser
         }
 
         var variable = _lx.TakeIdentifier("a lambda variable");
-        if (_lambdas.Exists(l => l.LambdaVariable == variable) || variable.StartsWith('$') || variable.Contains('.', StringComparison.Ordinal))
+        if (FindLambda(variable) is not null || variable.StartsWith('$') || variable.Contains('.', StringComparison.Ordinal))
         {
             throw _lx.Error("SyntaxError", $"Invalid lambda variable '{variable}'");
         }
 
         _lx.Expect(Tok.Colon, "':'");
         var lambda = new Scope(nav.Target, nav.Target.Members, variable, nav);
-        _lambdas.Add(lambda);
+        (_lambdas ??= []).Add(lambda);
         var predicate = Bool(ParseOr());
         _lambdas.RemoveAt(_lambdas.Count - 1);
         _lx.Expect(Tok.RParen, "')'");

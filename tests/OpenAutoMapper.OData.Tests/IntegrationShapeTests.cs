@@ -27,34 +27,32 @@ public class IntegrationShapeTests
             : new SqlParam(name, () => SqlServerParameters.BigInt("@" + name, value));
         var description = new SqlSourceDescription(
             "Test.Data.Repeated",
-            new SqlTemplate(["SELECT p.id, p.name FROM recent p WHERE p.a = ", " OR p.b = ", " OR p.c = ", "\n-- trailing comment\n"], [0, 1, 0]),
-            [new SqlSourceColumn("Id", "id", "", true), new SqlSourceColumn("Name", "name", "", true)],
-            with: new SqlTemplate(["recent AS (SELECT * FROM products WHERE since > ", ")"], [2]));
-        return new SqlSource<TProduct>(new FakeSession(), dialect, description, [P("a", 1), P("b", 2), P("c", 3)]);
+            new SqlTemplate(["SELECT p.id, p.name FROM products p WHERE p.a = ", " OR p.b = ", " OR p.c = ", "\n-- trailing comment\n"], [0, 1, 0]),
+            [new SqlSourceColumn("Id", "id", "", true), new SqlSourceColumn("Name", "name", "", true)]);
+        return new SqlSource<TProduct>(new FakeSession(), dialect, description, [P("a", 1), P("b", 2)]);
     }
 
     [Fact]
-    public void Slots_in_order_of_first_appearance_and_a_parameter_only_in_WITH_on_PostgreSQL()
+    public void Slots_in_order_of_first_appearance_on_PostgreSQL()
     {
         var (sql, ps) = Composer.Sql(Composer.Query<TProduct>("$select=Id&$filter=Name eq 'x'&$count=true").ApplyTo(Repeated(PostgresDialect.Instance)));
         var statements = sql.Split(";\n");
         statements.Should().HaveCount(2);
         foreach (var s in statements)
         {
-            s.Should().StartWith("WITH recent AS (SELECT * FROM products WHERE since > $3)\n");
             s.Should().Contain("WHERE p.a = $1 OR p.b = $2 OR p.c = $1\n-- trailing comment\n\n) AS q WHERE");
         }
 
-        ps.Where(p => p.Parameter.IsBaseParameter).Select(p => (p.Placeholder, p.Parameter.Name)).Distinct().Should().Equal(("$1", "a"), ("$2", "b"), ("$3", "c"));
+        ps.Where(p => p.Parameter.IsBaseParameter).Select(p => (p.Placeholder, p.Parameter.Name)).Distinct().Should().Equal(("$1", "a"), ("$2", "b"));
     }
 
     [Fact]
-    public void Slots_in_order_of_first_appearance_and_a_parameter_only_in_WITH_on_SQL_Server()
+    public void Slots_in_order_of_first_appearance_on_SQL_Server()
     {
         var (sql, _) = Composer.Sql(Composer.Query<TProduct>("$select=Id&$count=true").ApplyTo(Repeated(SqlServerDialect.Instance)));
         sql.Should().Be(
-            "WITH recent AS (SELECT * FROM products WHERE since > @c)\nSELECT COUNT_BIG(*) FROM (\nSELECT p.id, p.name FROM recent p WHERE p.a = @a OR p.b = @b OR p.c = @a\n-- trailing comment\n\n) AS q;\n" +
-            "WITH recent AS (SELECT * FROM products WHERE since > @c)\nSELECT q.[id] FROM (\nSELECT p.id, p.name FROM recent p WHERE p.a = @a OR p.b = @b OR p.c = @a\n-- trailing comment\n\n) AS q ORDER BY q.[id] OFFSET 0 ROWS FETCH NEXT @p1 ROWS ONLY");
+            "SELECT COUNT_BIG(*) FROM (\nSELECT p.id, p.name FROM products p WHERE p.a = @a OR p.b = @b OR p.c = @a\n-- trailing comment\n\n) AS q;\n" +
+            "SELECT q.[id] FROM (\nSELECT p.id, p.name FROM products p WHERE p.a = @a OR p.b = @b OR p.c = @a\n-- trailing comment\n\n) AS q ORDER BY q.[id] OFFSET 0 ROWS FETCH NEXT @p1 ROWS ONLY");
     }
 
     [Theory]

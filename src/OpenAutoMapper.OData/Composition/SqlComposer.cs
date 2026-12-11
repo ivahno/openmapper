@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 using OpenAutoMapper.OData.Language;
 using OpenAutoMapper.Sql.Composition;
 
@@ -53,12 +54,12 @@ internal sealed class SqlComposer
     private readonly ISqlDialect _d;
     private readonly NavigationSources _sources;
     private readonly Dictionary<Scope, (string Alias, SqlSource? Source)> _bindings = [];
-    private readonly Dictionary<LiteralExpr, SqlParam> _literals = [];
-    private readonly Dictionary<PLike, SqlParam> _patterns = [];
-    private readonly Dictionary<Expr, Pred> _lowered = [];
+    private Dictionary<LiteralExpr, SqlParam>? _literals;
+    private Dictionary<PLike, SqlParam>? _patterns;
+    private Dictionary<Expr, Pred>? _lowered;
     private readonly Pred? _filter;
     private readonly ExpandNode[] _nodes;
-    private List<SqlSource>? _statementSources;
+    private readonly StringBuilder _sb = new(512);
     private SqlParam? _parentTake;
     private SqlParam? _skip;
     private SqlParam? _rowCap;
@@ -66,6 +67,7 @@ internal sealed class SqlComposer
     private int _nextNodeId;
     private int _composedLength;
     private readonly List<ParameterScope> _scopes = [];
+    private bool _describe;
     private CancellationToken _cancellationToken;
 
     public SqlComposer(ODataQueryPlan plan, SqlSource root, NavigationSources sources)
@@ -112,11 +114,13 @@ internal sealed class SqlComposer
     /// <see cref="ODataLimits.MaxSqlLength"/>, and between statements when <paramref name="cancellationToken"/> is cancelled.
     /// Called once per composer.
     /// </summary>
-    public ComposedBatch Compose(int take, bool fetchOneMore, CancellationToken cancellationToken = default)
+    public ComposedBatch Compose(int take, bool fetchOneMore, bool describe = true, CancellationToken cancellationToken = default)
     {
+        _describe = describe;
         _cancellationToken = cancellationToken;
         var batchScope = _d.CreateBatchScope();
-        var statements = new List<ComposedStatement>();
+        batchScope.RecordDescriptions = describe;
+        var statements = new List<ComposedStatement>(1 + _nodes.Length);
         var wantCount = _plan.Count || _plan.Kind == ODataRequestKind.Count;
         if (wantCount)
         {
@@ -124,18 +128,21 @@ internal sealed class SqlComposer
         }
 
         var hasPage = _plan.Kind != ODataRequestKind.Count && take > 0;
-        var children = new List<(ExpandNode, ChildLayout)>();
-        RowLayout page = new([], [], []);
+        var children = _nodes.Length == 0 ? [] : new List<(ExpandNode, ChildLayout)>(_nodes.Length);
+        RowLayout page = RowLayout.Empty;
         if (hasPage)
         {
             _parentTake = new SqlParam(SqlValue.Of(take));
             _skip = _plan.Skip > 0 ? new SqlParam(SqlValue.Of(_plan.Skip)) : null;
-            _rowCap = new SqlParam(SqlValue.Of((long)_plan.Limits.MaxResponseRows + 1));
-            foreach (var node in PostOrder(_nodes))
+            if (_nodes.Length > 0)
             {
-                ChildLayout layout = null!;
-                statements.Add(Statement(batchScope, w => layout = ChildrenStatement(w, node)));
-                children.Add((node, layout));
+                _rowCap = new SqlParam(SqlValue.Of((long)_plan.Limits.MaxResponseRows + 1));
+                foreach (var node in PostOrder(_nodes))
+                {
+                    ChildLayout layout = null!;
+                    statements.Add(Statement(batchScope, w => layout = ChildrenStatement(w, node)));
+                    children.Add((node, layout));
+                }
             }
 
             var fetch = fetchOneMore ? new SqlParam(SqlValue.Of(take + 1)) : _parentTake;
@@ -172,37 +179,18 @@ internal sealed class SqlComposer
     {
         _cancellationToken.ThrowIfCancellationRequested();
         var scope = _d.CreateStatementScope(batchScope);
+        scope.RecordDescriptions = _describe;
 
         // The base query's own parameters take the first numbers ($1…) or their own names (@tenantId) in every statement.
-        foreach (var p in _root.Parameters)
+        for (var i = 0; i < _root.Parameters.Length; i++)
         {
-            scope.Placeholder(p);
+            scope.Placeholder(_root.Parameters[i]);
         }
 
-        _statementSources = [];
-        var body = new SqlWriter(_d, scope);
+        _sb.Clear();
+        var body = new SqlWriter(_d, scope, _sb);
         write(body);
-        var withs = HoistedWith(_statementSources);
-        _statementSources = null;
-        if (withs.Count == 0)
-        {
-            return Finished(body.ToString(), scope);
-        }
-
-        var head = new SqlWriter(_d, scope);
-        head.Append("WITH ");
-        for (var i = 0; i < withs.Count; i++)
-        {
-            if (i > 0)
-            {
-                head.Append(",\n");
-            }
-
-            head.Template(withs[i].Description.With!, withs[i].Parameters);
-        }
-
-        head.Append('\n').Append(body.ToString());
-        return Finished(head.ToString(), scope);
+        return Finished(body.ToString(), scope);
     }
 
     private ComposedStatement Finished(string sql, ParameterScope scope)
@@ -211,12 +199,28 @@ internal sealed class SqlComposer
         CheckLength(null);
 
         // SQL Server's statements share the batch's scope; PostgreSQL's each have their own (and repeat the base's).
-        if (!_scopes.Exists(x => ReferenceEquals(x, scope)))
+        var exists = false;
+        for (var i = 0; i < _scopes.Count; i++)
+        {
+            if (ReferenceEquals(_scopes[i], scope))
+            {
+                exists = true;
+                break;
+            }
+        }
+
+        if (!exists)
         {
             _scopes.Add(scope);
         }
 
-        if (_scopes.Sum(x => x.Parameters.Count) > MaxParameters)
+        var totalParams = 0;
+        for (var i = 0; i < _scopes.Count; i++)
+        {
+            totalParams += _scopes[i].Parameters.Count;
+        }
+
+        if (totalParams > MaxParameters)
         {
             throw ODataException.BadRequest("LimitExceeded",
                 $"The request needs more than {MaxParameters.ToString(CultureInfo.InvariantCulture)} parameters (one per literal, per statement on PostgreSQL); use fewer values.");
@@ -240,39 +244,8 @@ internal sealed class SqlComposer
         }
     }
 
-    /// <summary>
-    /// The hoisted WITH lists the statement needs, each base's once, written one after the other. The SQL Server generator
-    /// gives each base's CTEs names of their own (a prefix per [Sql] method), so the lists of two bases never clash, and a
-    /// CTE never shadows a table another base names without a schema. A request reads one source per type, so a base is
-    /// never met here with two sets of parameter values.
-    /// </summary>
-    private static List<SqlSource> HoistedWith(List<SqlSource> sources)
-    {
-        var result = new List<SqlSource>();
-        foreach (var s in sources)
-        {
-            if (s.Description.With is not { } with)
-            {
-                continue;
-            }
-
-            var same = result.Find(r => ReferenceEquals(r.Description, s.Description));
-            if (same is null)
-            {
-                result.Add(s);
-            }
-            else if (with.Slots.Length > 0 && !ReferenceEquals(same.Parameters, s.Parameters))
-            {
-                throw new InvalidOperationException($"{s.Description.Name} is read with two sets of parameter values in one statement.");
-            }
-        }
-
-        return result;
-    }
-
     private void AppendBase(SqlWriter w, SqlSource source)
     {
-        _statementSources?.Add(source);
         w.Append("(\n").Template(source.Description.Sql, source.Parameters).Append("\n)");
         CheckLength(w);
     }
@@ -291,10 +264,11 @@ internal sealed class SqlComposer
     private RowLayout PageStatement(SqlWriter w, SqlParam fetch)
     {
         var output = _plan.Output;
-        var ordinals = Enumerable.Repeat(-1, output.Members.Length).ToArray();
+        var ordinals = new int[output.Members.Length];
+        Array.Fill(ordinals, -1);
         w.Append("SELECT ");
         var n = 0;
-        var apply = new List<(ODataMember, int)>();
+        var apply = _plan.Apply is not null ? new (ODataMember, int)[_plan.Select.Length] : [];
         foreach (var m in _plan.Select)
         {
             if (n > 0)
@@ -305,30 +279,47 @@ internal sealed class SqlComposer
             AppendColumn(w, output, m);
             if (_plan.Apply is not null)
             {
-                apply.Add((m, n));
+                apply[n] = (m, n);
             }
 
             ordinals[m.Index] = n++;
         }
 
-        var parentKeys = new int[_nodes.Length];
-        for (var i = 0; i < _nodes.Length; i++)
+        int[] written = ordinals;
+        int[] parentKeys;
+        if (_nodes.Length == 0)
         {
-            var key = _nodes[i].Navigation.ParentKey;
-            if (ordinals[key.Index] >= 0)
+            parentKeys = [];
+        }
+        else
+        {
+            parentKeys = new int[_nodes.Length];
+            var addedExtra = false;
+            for (var i = 0; i < _nodes.Length; i++)
             {
-                parentKeys[i] = ordinals[key.Index];
-                continue;
-            }
+                var key = _nodes[i].Navigation.ParentKey;
+                if (ordinals[key.Index] >= 0)
+                {
+                    parentKeys[i] = ordinals[key.Index];
+                    continue;
+                }
 
-            if (n > 0)
-            {
-                w.Append(", ");
-            }
+                if (!addedExtra)
+                {
+                    // Copy the selected ordinals before adding unselected expansion keys.
+                    written = (int[])ordinals.Clone();
+                    addedExtra = true;
+                }
 
-            AppendColumn(w, output, key);
-            ordinals[key.Index] = n;   // read by the writer only when selected; the mask is rebuilt below
-            parentKeys[i] = n++;
+                if (n > 0)
+                {
+                    w.Append(", ");
+                }
+
+                AppendColumn(w, output, key);
+                ordinals[key.Index] = n;
+                parentKeys[i] = n++;
+            }
         }
 
         if (n == 0)
@@ -336,19 +327,12 @@ internal sealed class SqlComposer
             throw ODataException.BadRequest("InvalidSelect", "$select selects nothing.", "$select");
         }
 
-        // Members selected only as expansion keys are not written.
-        var written = Enumerable.Repeat(-1, output.Members.Length).ToArray();
-        foreach (var m in _plan.Select)
-        {
-            written[m.Index] = ordinals[m.Index];
-        }
-
         w.Append(" FROM ");
         AppendRelation(w);
         AppendWhere(w, _filter);
         AppendOrderBy(w, "q", output, _plan.OrderBy, StableKey());
         _d.AppendPaging(w, fetch, _skip);
-        return new RowLayout(written, parentKeys, [.. apply]);
+        return new RowLayout(written, parentKeys, apply);
     }
 
     /// <summary>The children of one expansion for the whole page, numbered per parent (collections).</summary>
@@ -357,7 +341,8 @@ internal sealed class SqlComposer
         var spec = node.Spec;
         var nav = node.Navigation;
         var scope = spec.Scope;
-        var ordinals = Enumerable.Repeat(-1, scope.Members.Length).ToArray();
+        var ordinals = new int[scope.Members.Length];
+        Array.Fill(ordinals, -1);
         var alias = node.IsCollection ? node.PageAlias : node.Alias;
         w.Append("SELECT ");
         var n = 0;
@@ -459,7 +444,7 @@ internal sealed class SqlComposer
         }
 
         w.Append(", ROW_NUMBER() OVER (PARTITION BY ").Column(node.Alias, childKey);
-        AppendOrderBy(w, node.Alias, scope, spec.OrderBy, scope.Entity!.Key.Select(k => scope.Members[k]).ToArray());
+        AppendOrderBy(w, node.Alias, scope, spec.OrderBy, scope.Entity!.KeyMembers);
         w.Append(") AS ").Identifier(RowNumber);
         if (count)
         {
@@ -585,6 +570,7 @@ internal sealed class SqlComposer
     /// <summary>Lowered once per request, so a filter rendered in several statements binds the same parameters.</summary>
     private Pred Lower(Expr e)
     {
+        _lowered ??= [];
         if (!_lowered.TryGetValue(e, out var p))
         {
             _lowered[e] = p = NullSemantics.WhenTrue(e, IsNullable);
@@ -605,41 +591,59 @@ internal sealed class SqlComposer
     }
 
     /// <summary>The paging tie-breaker: the entity key, or every grouping property of $apply.</summary>
-    private ODataMember[] StableKey() =>
-        _plan.Apply is { } a ? a.Output.Members.Take(a.GroupBy.Length).ToArray()
-        : _plan.EntityType.Key.Select(k => _plan.Root.Members[k]).ToArray();
+    private ODataMember[] StableKey()
+    {
+        if (_plan.Apply is { } a)
+        {
+            var keys = new ODataMember[a.GroupBy.Length];
+            Array.Copy(a.Output.Members, keys, keys.Length);
+            return keys;
+        }
+
+        return _plan.EntityType.KeyMembers;
+    }
 
     private void AppendOrderBy(SqlWriter w, string alias, Scope scope, OrderKey[] keys, ODataMember[] stable)
     {
-        var all = new List<OrderKey>(keys);
-        foreach (var k in stable)
+        var written = 0;
+        for (var i = 0; i < keys.Length; i++)
         {
-            if (!all.Exists(x => x.Member == k))
-            {
-                all.Add(new OrderKey(k, false));
-            }
-        }
-
-        if (all.Count == 0)
-        {
-            if (_d.PagingNeedsOrderBy)
-            {
-                w.Append(" ORDER BY (SELECT NULL)");
-            }
-
-            return;
-        }
-
-        for (var i = 0; i < all.Count; i++)
-        {
-            w.Append(i == 0 ? " ORDER BY " : ", ");
-            w.Column(alias, Col(scope, all[i].Member).Column);
-            if (all[i].Descending)
+            w.Append(written++ == 0 ? " ORDER BY " : ", ");
+            w.Column(alias, Col(scope, keys[i].Member).Column);
+            if (keys[i].Descending)
             {
                 w.Append(" DESC");
             }
 
-            _d.AppendNullOrdering(w.Sb, all[i].Descending, IsNullable(scope, all[i].Member));
+            _d.AppendNullOrdering(w.Sb, keys[i].Descending, IsNullable(scope, keys[i].Member));
+        }
+
+        for (var i = 0; i < stable.Length; i++)
+        {
+            var m = stable[i];
+            var duplicate = false;
+            for (var j = 0; j < keys.Length; j++)
+            {
+                if (keys[j].Member == m)
+                {
+                    duplicate = true;
+                    break;
+                }
+            }
+
+            if (duplicate)
+            {
+                continue;
+            }
+
+            w.Append(written++ == 0 ? " ORDER BY " : ", ");
+            w.Column(alias, Col(scope, m).Column);
+            _d.AppendNullOrdering(w.Sb, false, IsNullable(scope, m));
+        }
+
+        if (written == 0 && _d.PagingNeedsOrderBy)
+        {
+            w.Append(" ORDER BY (SELECT NULL)");
         }
     }
 
@@ -707,12 +711,16 @@ internal sealed class SqlComposer
             case PLike like:
                 {
                     AppendValue(w, like.Target, null);
+                    _patterns ??= [];
                     if (!_patterns.TryGetValue(like, out var pattern))
                     {
-                        var esc = like.Literal.Replace("!", "!!", StringComparison.Ordinal).Replace("%", "!%", StringComparison.Ordinal)
-                            .Replace("_", "!_", StringComparison.Ordinal).Replace("[", "![", StringComparison.Ordinal);
+                        var lit = like.Literal;
+                        var esc = lit.AsSpan().IndexOfAny("!%_[") < 0
+                            ? lit
+                            : lit.Replace("!", "!!", StringComparison.Ordinal).Replace("%", "!%", StringComparison.Ordinal)
+                                .Replace("_", "!_", StringComparison.Ordinal).Replace("[", "![", StringComparison.Ordinal);
                         var text = like.Kind switch { LikeKind.Contains => "%" + esc + "%", LikeKind.StartsWith => esc + "%", _ => "%" + esc };
-                        _patterns[like] = pattern = new SqlParam(SqlValue.Of(text), StoreTypeOf(like.Target));
+                        _patterns[like] = pattern = new SqlParam(SqlValue.Of(text), LikeStoreType(StoreTypeOf(like.Target)));
                     }
 
                     w.Append(like.Negated ? " NOT LIKE " : " LIKE ").Param(pattern).Append(LikeEscape);
@@ -835,6 +843,7 @@ internal sealed class SqlComposer
     /// </summary>
     private SqlParam ParamFor(LiteralExpr literal, VExpr? peer)
     {
+        _literals ??= [];
         if (_literals.TryGetValue(literal, out var p))
         {
             return p;
@@ -857,6 +866,36 @@ internal sealed class SqlComposer
         p = new SqlParam(value, storeType);
         _literals[literal] = p;
         return p;
+    }
+
+    /// <summary>
+    /// Never bind a LIKE pattern as fixed-length char/nchar/bpchar: SQL Server right-pads fixed-length parameters (breaking
+    /// startswith/contains) and caps widened nchar at 4000 (silently truncating long escaped patterns), while PostgreSQL
+    /// strips trailing spaces when casting bpchar to text (turning endswith(x,' ') into LIKE '%').
+    /// </summary>
+    private static string? LikeStoreType(string? storeType)
+    {
+        if (storeType is null)
+        {
+            return null;
+        }
+
+        var span = storeType.AsSpan().Trim();
+        var open = span.IndexOf('(');
+        if (open >= 0)
+        {
+            span = span[..open].TrimEnd();
+        }
+
+        if (Ascii.EqualsIgnoreCase(span, "char")
+            || Ascii.EqualsIgnoreCase(span, "nchar")
+            || Ascii.EqualsIgnoreCase(span, "character")
+            || Ascii.EqualsIgnoreCase(span, "bpchar"))
+        {
+            return null;
+        }
+
+        return storeType;
     }
 
     private static string? NullIfEmpty(string? s) => string.IsNullOrWhiteSpace(s) ? null : s;

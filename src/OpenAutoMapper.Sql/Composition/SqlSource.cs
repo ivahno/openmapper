@@ -37,20 +37,19 @@ public abstract class SqlSource
 
 /// <summary>
 /// The constant part of a base query, emitted once per <c>[Sql]</c> method by the provider generator: the SQL cut at
-/// its parameters (so composition never rewrites SQL text), an optional hoisted <c>WITH</c> prefix (SQL Server can't
-/// nest a CTE in a derived table), and each result column bound to the member of the view model it fills.
+/// its parameters (so composition never rewrites SQL text) and each result column bound to the member of the view
+/// model it fills.
 /// </summary>
 [EditorBrowsable(EditorBrowsableState.Never)]
 public sealed class SqlSourceDescription
 {
     private readonly Dictionary<string, SqlSourceColumn> _byMember;
 
-    public SqlSourceDescription(string name, SqlTemplate sql, SqlSourceColumn[] columns, SqlTemplate? with = null)
+    public SqlSourceDescription(string name, SqlTemplate sql, SqlSourceColumn[] columns)
     {
         Name = name ?? throw new ArgumentNullException(nameof(name));
         Sql = sql ?? throw new ArgumentNullException(nameof(sql));
         Columns = columns ?? throw new ArgumentNullException(nameof(columns));
-        With = with;
         _byMember = new Dictionary<string, SqlSourceColumn>(columns.Length, StringComparer.Ordinal);
         foreach (var column in columns)
         {
@@ -61,11 +60,8 @@ public sealed class SqlSourceDescription
     /// <summary>The method, e.g. "OrderData.Orders"; for logs and errors.</summary>
     public string Name { get; }
 
-    /// <summary>The base <c>SELECT</c> (without a hoisted <c>WITH</c>).</summary>
+    /// <summary>The base <c>SELECT</c>.</summary>
     public SqlTemplate Sql { get; }
-
-    /// <summary>The CTE list of a hoisted <c>WITH</c> (the text after <c>WITH</c>), or null.</summary>
-    public SqlTemplate? With { get; }
 
     /// <summary>Result columns in SELECT order, each bound to a member of the view model.</summary>
     public SqlSourceColumn[] Columns { get; }

@@ -37,6 +37,7 @@ public sealed class HostingTests : IAsyncLifetime
         var builder = WebApplication.CreateSlimBuilder();
         builder.WebHost.UseTestServer();
         builder.Logging.ClearProviders();
+        builder.Logging.SetMinimumLevel(LogLevel.Debug);
         builder.Logging.AddProvider(new ListLogger(_logs));
         builder.Services.AddScoped<FakeSession>();
         _app = builder.Build();
@@ -44,7 +45,6 @@ public sealed class HostingTests : IAsyncLifetime
         _dialect = new CannedDialect(PostgresDialect.Instance, s => _results(s));
         MapAll(_app.MapODataService<FakeSession>("/odata/"));
         MapAll(_app.MapODataService<FakeSession>("/rooted", serviceRoot: new Uri("https://api.example.com/v1/odata/")));
-        MapAll(_app.MapODataService<FakeSession>("/ctes"), withCte: true);
         _app.MapODataService<FakeSession>("/tenantless").MapEntitySet("Tenantless", (s, user) =>
             user.FindFirst("tenant") is null ? throw new ODataException(400, "MissingTenant", "No tenant.") : SourcesFor(s, user).Products());
         await _app.StartAsync();
@@ -58,9 +58,9 @@ public sealed class HostingTests : IAsyncLifetime
     }
 
     /// <summary>Every view model of the tests, each the source of its navigations, with the tenant of the request's user.</summary>
-    private void MapAll(ODataServiceBuilder<FakeSession> odata, bool withCte = false) => odata
-        .MapEntitySet("Orders", (s, user) => SourcesFor(s, user).Orders(withCte: withCte))
-        .MapEntitySet("Lines", (s, user) => SourcesFor(s, user).Lines(withCte: withCte))
+    private void MapAll(ODataServiceBuilder<FakeSession> odata) => odata
+        .MapEntitySet("Orders", (s, user) => SourcesFor(s, user).Orders())
+        .MapEntitySet("Lines", (s, user) => SourcesFor(s, user).Lines())
         .MapEntitySet("Products", (s, user) => SourcesFor(s, user).Products())
         .MapEntitySet("Customers", (s, user) => SourcesFor(s, user).Customers());
 
@@ -325,17 +325,6 @@ public sealed class HostingTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Two_bases_with_a_WITH_list_each_compose_into_one_request()
-    {
-        // Answered 501 until each base's CTEs had names of their own (the SQL Server generator renames them).
-        _results = s => s.Select(_ => Table.Of(["id", "order_id"], [typeof(int), typeof(int)])).ToArray();
-        var (status, _, _, _) = await GetAsync("/ctes/Orders?$select=Id&$expand=Lines($select=Id)");
-        status.Should().Be(HttpStatusCode.OK);
-        _dialect.Executed.Last().Select(s => s.Sql).Should().HaveCount(2).And.Contain(sql => sql.Contains("lines_cte AS (", StringComparison.Ordinal) && sql.Contains("recent AS (", StringComparison.Ordinal));
-        _logs.Where(l => l.Level >= LogLevel.Warning).Should().BeEmpty();
-    }
-
-    [Fact]
     public async Task The_request_abort_token_reaches_the_database_call()
     {
         using var cts = new CancellationTokenSource();
@@ -478,6 +467,75 @@ public sealed class HostingTests : IAsyncLifetime
         using var down = await client.GetAsync(new Uri("/refused/Products", UriKind.Relative));
         ((int)down.StatusCode, down.Headers.RetryAfter).Should().Be((500, (System.Net.Http.Headers.RetryConditionHeaderValue?)null));
         logs.Should().Contain(l => l.Level == LogLevel.Error && l.Exception == refused);
+    }
+
+    [Fact]
+    public async Task MapODataService_configure_overload_validates_navigations_synchronously()
+    {
+        await using var bad = NewApp();
+        var ex = Assert.Throws<InvalidOperationException>(() => bad.MapODataService<FakeSession>("/sync-bad", odata => odata
+            .MapEntitySet("Orders", (s, user) => SourcesFor(s, user).Orders())));
+        ex.Message.Should().Contain("No entity set of the OData service at '/sync-bad' maps");
+
+        await using var good = NewApp();
+        good.MapODataService<FakeSession>("/sync-ok", odata => odata
+            .MapEntitySet("Products", s => new Sources(s, _dialect).Products())
+            .MapEntitySet("Orders", (s, user) => SourcesFor(s, user).Orders())
+            .MapEntitySet("Lines", (s, user, ctx) => new Sources(s, _dialect, int.Parse(ctx.Request.Headers["X-Custom-Tenant"].FirstOrDefault() ?? "1", CultureInfo.InvariantCulture)).Lines())
+            .MapEntitySet("Customers", (s, user) => SourcesFor(s, user).Customers()));
+        await good.StartAsync();
+        using var client = good.GetTestClient();
+        _results = _ => [Table.Of(["id", "name"], [typeof(long), typeof(string)], [1L, "Widget"])];
+        using var prodRes = await client.GetAsync(new Uri("/sync-ok/Products?$select=Id,Name", UriKind.Relative));
+        prodRes.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        _results = _ => [Table.Of(["id"], [typeof(int)], [10])];
+        using var req = new HttpRequestMessage(HttpMethod.Get, "/sync-ok/Lines?$select=Id");
+        req.Headers.Add("X-Custom-Tenant", "42");
+        using var lineRes = await client.SendAsync(req);
+        lineRes.StatusCode.Should().Be(HttpStatusCode.OK);
+        ((NpgsqlParameter<int>)_dialect.Executed.Last()[0].Scope.Parameters[0]).TypedValue.Should().Be(42);
+    }
+
+    [Fact]
+    public async Task Prefer_maxpagesize_equal_to_default_still_emits_Preference_Applied()
+    {
+        _results = _ => [Page((1, "a"))];
+        using var req = new HttpRequestMessage(HttpMethod.Get, "/odata/Orders?$select=Id,Name");
+        req.Headers.Add("Prefer", "odata.maxpagesize=100");
+        using var res = await _client.SendAsync(req);
+        res.StatusCode.Should().Be(HttpStatusCode.OK);
+        res.Headers.GetValues("Preference-Applied").Should().ContainSingle().Which.Should().Be("odata.maxpagesize=100");
+    }
+
+    [Fact]
+    public async Task Root_PathBase_slash_never_produces_protocol_relative_urls()
+    {
+        await using var app = NewApp();
+        app.Use(static (ctx, next) =>
+        {
+            ctx.Request.PathBase = new PathString("/");
+            return next(ctx);
+        });
+        MapAll(app.MapODataService<FakeSession>("/odata"));
+        await app.StartAsync();
+        using var client = app.GetTestClient();
+        _results = _ => [Page((1, "a"), (2, "b"))];
+        using var res = await client.GetAsync(new Uri("/odata/Orders?$select=Id,Name&$top=1", UriKind.Relative));
+        res.StatusCode.Should().Be(HttpStatusCode.OK);
+        var json = await res.Content.ReadAsStringAsync();
+        json.Should().Contain("\"@odata.context\":\"/odata/$metadata#Orders(Id,Name)\"");
+        json.Should().NotContain("//odata");
+    }
+
+    [Fact]
+    public void Invalid_ODataLimits_fail_fast_at_MapODataService()
+    {
+        using var app = NewApp();
+        Assert.Throws<ArgumentOutOfRangeException>(() => app.MapODataService<FakeSession>("/bad1", new ODataLimits { PageSize = 0 }));
+        Assert.Throws<ArgumentOutOfRangeException>(() => app.MapODataService<FakeSession>("/bad2", new ODataLimits { MaxSkip = -1 }));
+        Assert.Throws<ArgumentOutOfRangeException>(() => app.MapODataService<FakeSession>("/bad3", new ODataLimits { MaxExpandCount = -1 }));
+        Assert.Throws<ArgumentOutOfRangeException>(() => app.MapODataService<FakeSession>("/bad4", new ODataLimits { MaxResponseBytes = 0 }));
     }
 
     private static WebApplication NewApp(List<(LogLevel Level, string Message, Exception? Exception)>? logs = null)

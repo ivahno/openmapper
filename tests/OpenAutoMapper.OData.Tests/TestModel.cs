@@ -57,7 +57,7 @@ internal sealed class Sources(ISqlSession session, ISqlDialect dialect, int tena
         ? new SqlParam("tenantId", () => new NpgsqlParameter<int> { TypedValue = tenant })
         : new SqlParam("tenantId", () => SqlServerParameters.Int("@tenantId", tenant));
 
-    public SqlSource<TOrder> Orders(bool withCte = false, bool unknownTypes = false)
+    public SqlSource<TOrder> Orders(bool unknownTypes = false)
     {
         var columns = _orderColumns.Select(c => new SqlSourceColumn(
             c.Member,
@@ -65,15 +65,12 @@ internal sealed class Sources(ISqlSession session, ISqlDialect dialect, int tena
             unknownTypes ? "" : IsPostgres ? c.Pg : c.Ms,
             unknownTypes || c.Nullable)).ToArray();
         var select = "SELECT " + string.Join(", ", _orderColumns.Select(c => "o." + c.Column));
-        SqlTemplate? with = withCte ? new SqlTemplate(["recent AS (SELECT * FROM " + Table("orders") + " WHERE tenant_id = ", ")"], [0]) : null;
-        var sql = withCte
-            ? new SqlTemplate([select + " FROM recent o"], [])
-            : new SqlTemplate([select + " FROM " + Table("orders") + " o WHERE o.tenant_id = ", ""], [0]);
-        var description = new SqlSourceDescription("Test.Data.Orders", sql, columns, with);
+        var sql = new SqlTemplate([select + " FROM " + Table("orders") + " o WHERE o.tenant_id = ", ""], [0]);
+        var description = new SqlSourceDescription("Test.Data.Orders", sql, columns);
         return new SqlSource<TOrder>(Session, Dialect, description, [Tenant()]);
     }
 
-    public SqlSource<TLine> Lines(bool withCte = false)
+    public SqlSource<TLine> Lines()
     {
         SqlSourceColumn[] columns =
         [
@@ -82,9 +79,8 @@ internal sealed class Sources(ISqlSession session, ISqlDialect dialect, int tena
             new("Qty", "qty", IsPostgres ? "integer" : "int", false),
             new("ProductId", "product_id", "bigint", false),
         ];
-        SqlTemplate? with = withCte ? new SqlTemplate(["lines_cte AS (SELECT * FROM " + Table("lines") + ")"], []) : null;
-        var sql = new SqlTemplate([withCte ? "SELECT l.id, l.order_id, l.qty, l.product_id FROM lines_cte l WHERE l.tenant_id = " : "SELECT l.id, l.order_id, l.qty, l.product_id FROM " + Table("lines") + " l WHERE l.tenant_id = ", ""], [0]);
-        return new SqlSource<TLine>(Session, Dialect, new SqlSourceDescription("Test.Data.Lines", sql, columns, with), [Tenant()]);
+        var sql = new SqlTemplate(["SELECT l.id, l.order_id, l.qty, l.product_id FROM " + Table("lines") + " l WHERE l.tenant_id = ", ""], [0]);
+        return new SqlSource<TLine>(Session, Dialect, new SqlSourceDescription("Test.Data.Lines", sql, columns), [Tenant()]);
     }
 
     public SqlSource<TProduct> Products() =>
@@ -293,7 +289,7 @@ internal sealed class ListLogger(List<(LogLevel Level, string Message, Exception
     public IDisposable? BeginScope<TState>(TState state)
         where TState : notnull => null;
 
-    public bool IsEnabled(LogLevel logLevel) => logLevel >= LogLevel.Information;
+    public bool IsEnabled(LogLevel logLevel) => true;
 
     public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
     {

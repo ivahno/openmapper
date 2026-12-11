@@ -4,7 +4,6 @@ using System.ComponentModel;
 using System.Data;
 using System.Data.Common;
 using System.Globalization;
-using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -27,6 +26,8 @@ public sealed class SqlServerDialect : ISqlDialect
     // Errors SQL Server raises for the data a composed expression meets: 8134 divide by zero; 8115, 220, 232 arithmetic
     // overflow; 517 date overflow; 536/537 invalid SUBSTRING/LEFT length; 8114, 245, 248, 241, 242 conversions.
     private static readonly int[] _dataErrors = [8134, 8115, 220, 232, 517, 536, 537, 8114, 245, 248, 241, 242];
+    private static readonly string[] _cachedNames = CreateNames(64);
+    private static readonly string[] _cachedPlaceholders = CreatePlaceholders(64);
 
     private SqlServerDialect()
     {
@@ -40,7 +41,17 @@ public sealed class SqlServerDialect : ISqlDialect
     {
         ArgumentNullException.ThrowIfNull(sb);
         ArgumentNullException.ThrowIfNull(identifier);
-        sb.Append('[').Append(identifier.Replace("]", "]]", StringComparison.Ordinal)).Append(']');
+        sb.Append('[');
+        if (identifier.Contains(']', StringComparison.Ordinal))
+        {
+            sb.Append(identifier.Replace("]", "]]", StringComparison.Ordinal));
+        }
+        else
+        {
+            sb.Append(identifier);
+        }
+
+        sb.Append(']');
     }
 
     public ParameterScope CreateBatchScope() => new Scope();
@@ -68,47 +79,24 @@ public sealed class SqlServerDialect : ISqlDialect
     {
         ArgumentNullException.ThrowIfNull(writer);
         var w = writer;
-        var args = arguments.ToArray();
-
-        // Date parts of a datetimeoffset are taken in UTC, as PostgreSQL returns timestamptz.
-        void Temporal()
-        {
-            if (argumentKind == ValueKind.DateTimeOffset)
-            {
-                w.Append("SWITCHOFFSET(");
-                args[0](w);
-                w.Append(", '+00:00')");
-            }
-            else
-            {
-                args[0](w);
-            }
-        }
-
-        void Part(string part)
-        {
-            w.Append("DATEPART(").Append(part).Append(", ");
-            Temporal();
-            w.Append(')');
-        }
 
         switch (scalarFunction)
         {
             case ScalarFunction.ToLower:
-                w.Call("LOWER", args);
+                w.Call("LOWER", arguments);
                 break;
             case ScalarFunction.ToUpper:
-                w.Call("UPPER", args);
+                w.Call("UPPER", arguments);
                 break;
             case ScalarFunction.Trim:
                 w.Append("LTRIM(RTRIM(");
-                args[0](w);
+                arguments[0](w);
                 w.Append("))");
                 break;
             case ScalarFunction.Length:
                 // LEN ignores trailing spaces; DATALENGTH counts them (UTF-16 code units).
                 w.Append("(DATALENGTH(CAST(");
-                args[0](w);
+                arguments[0](w);
                 w.Append(" AS nvarchar(max))) / 2)");
                 break;
             case ScalarFunction.IndexOf:
@@ -116,22 +104,22 @@ public sealed class SqlServerDialect : ISqlDialect
                 // nesting level. CHARINDEX('', x) is 0 where OData's indexof(x,'') is 0, not -1, so subtract
                 // SIGN(DATALENGTH(needle)), which is 0 for '' and 1 otherwise; a null argument gives null.
                 w.Append("(SELECT CHARINDEX(oa_f.n, oa_f.h) - SIGN(DATALENGTH(oa_f.n)) FROM (SELECT ");
-                args[0](w);
+                arguments[0](w);
                 w.Append(" AS h, ");
-                args[1](w);
+                arguments[1](w);
                 w.Append(" AS n) AS oa_f)");
                 break;
             case ScalarFunction.Substring:
                 // int positions, as PostgreSQL's: a bigint beyond int is an arithmetic overflow (8115) on both providers.
                 w.Append("SUBSTRING(");
-                args[0](w);
+                arguments[0](w);
                 w.Append(", CAST(");
-                args[1](w);
+                arguments[1](w);
                 w.Append(" AS int) + 1, ");
-                if (args.Length > 2)
+                if (arguments.Length > 2)
                 {
                     w.Append("CAST(");
-                    args[2](w);
+                    arguments[2](w);
                     w.Append(" AS int)");
                 }
                 else
@@ -144,37 +132,37 @@ public sealed class SqlServerDialect : ISqlDialect
             case ScalarFunction.Concat:
                 // + is null when either side is (CONCAT would treat null as empty); nvarchar(max) avoids truncation.
                 w.Append("(CAST(");
-                args[0](w);
+                arguments[0](w);
                 w.Append(" AS nvarchar(max)) + ");
-                args[1](w);
+                arguments[1](w);
                 w.Append(')');
                 break;
             case ScalarFunction.Year:
-                Part("year");
+                AppendPart(w, "year", argumentKind, arguments[0]);
                 break;
             case ScalarFunction.Month:
-                Part("month");
+                AppendPart(w, "month", argumentKind, arguments[0]);
                 break;
             case ScalarFunction.Day:
-                Part("day");
+                AppendPart(w, "day", argumentKind, arguments[0]);
                 break;
             case ScalarFunction.Hour:
-                Part("hour");
+                AppendPart(w, "hour", argumentKind, arguments[0]);
                 break;
             case ScalarFunction.Minute:
-                Part("minute");
+                AppendPart(w, "minute", argumentKind, arguments[0]);
                 break;
             case ScalarFunction.Second:
-                Part("second");
+                AppendPart(w, "second", argumentKind, arguments[0]);
                 break;
             case ScalarFunction.Date:
                 w.Append("CAST(");
-                Temporal();
+                AppendTemporal(w, argumentKind, arguments[0]);
                 w.Append(" AS date)");
                 break;
             case ScalarFunction.Time:
                 w.Append("CAST(");
-                Temporal();
+                AppendTemporal(w, argumentKind, arguments[0]);
                 w.Append(" AS time)");
                 break;
             case ScalarFunction.Now:
@@ -182,18 +170,40 @@ public sealed class SqlServerDialect : ISqlDialect
                 break;
             case ScalarFunction.Round:
                 w.Append("ROUND(");
-                args[0](w);
+                arguments[0](w);
                 w.Append(", 0)");
                 break;
             case ScalarFunction.Floor:
-                w.Call("FLOOR", args);
+                w.Call("FLOOR", arguments);
                 break;
             case ScalarFunction.Ceiling:
-                w.Call("CEILING", args);
+                w.Call("CEILING", arguments);
                 break;
             default:
                 throw new NotSupportedException($"Function {scalarFunction} is not supported by the SQL Server dialect.");
         }
+    }
+
+    // Date parts of a datetimeoffset are taken in UTC, as PostgreSQL returns timestamptz.
+    private static void AppendTemporal(SqlWriter w, ValueKind argumentKind, Action<SqlWriter> arg)
+    {
+        if (argumentKind == ValueKind.DateTimeOffset)
+        {
+            w.Append("SWITCHOFFSET(");
+            arg(w);
+            w.Append(", '+00:00')");
+        }
+        else
+        {
+            arg(w);
+        }
+    }
+
+    private static void AppendPart(SqlWriter w, string part, ValueKind argumentKind, Action<SqlWriter> arg)
+    {
+        w.Append("DATEPART(").Append(part).Append(", ");
+        AppendTemporal(w, argumentKind, arg);
+        w.Append(')');
     }
 
     public void AppendAggregate(SqlWriter writer, AggregateKind aggregate, ValueKind source, Action<SqlWriter>? argument)
@@ -238,25 +248,59 @@ public sealed class SqlServerDialect : ISqlDialect
 
     public string Constant(bool value) => value ? "1=1" : "1=0";
 
-    public async Task<ComposedReader> ExecuteReaderAsync(ISqlSession session, IReadOnlyList<ComposedStatement> statements, ParameterScope batchScope, CancellationToken cancellationToken)
+    public Task<ComposedReader> ExecuteReaderAsync(ISqlSession session, IReadOnlyList<ComposedStatement> statements, ParameterScope batchScope, CancellationToken cancellationToken) =>
+        ExecuteReaderAsync(session, statements, batchScope, CommandBehavior.Default, cancellationToken);
+
+    public async Task<ComposedReader> ExecuteReaderAsync(ISqlSession session, IReadOnlyList<ComposedStatement> statements, ParameterScope batchScope, CommandBehavior behavior, CancellationToken cancellationToken)
     {
         var ms = session as SqlServerSession ?? throw new ArgumentException("The SQL Server dialect runs on a SqlServerSession.", nameof(session));
         ArgumentNullException.ThrowIfNull(statements);
         ArgumentNullException.ThrowIfNull(batchScope);
-        var command = ms.CreateCommand(string.Join(";\n", statements.Select(s => s.Sql)) + ";");
-        foreach (var p in batchScope.Parameters)
+        string sql;
+        if (statements.Count == 1)
         {
-            command.Parameters.Add(p);
+            sql = statements[0].Sql;
+        }
+        else
+        {
+            var sb = new StringBuilder();
+            for (var i = 0; i < statements.Count; i++)
+            {
+                if (i > 0)
+                {
+                    sb.Append(";\n");
+                }
+
+                sb.Append(statements[i].Sql);
+            }
+
+            sb.Append(';');
+            sql = sb.ToString();
         }
 
-        return new ComposedReader(await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false), command);
+        var command = ms.CreateCommand(sql);
+        try
+        {
+            var parameters = batchScope.Parameters;
+            for (var i = 0; i < parameters.Count; i++)
+            {
+                command.Parameters.Add(parameters[i]);
+            }
+
+            return new ComposedReader(await command.ExecuteReaderAsync(statements.Count == 1 ? behavior : CommandBehavior.Default, cancellationToken).ConfigureAwait(false), command);
+        }
+        catch
+        {
+            await command.DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
     }
 
     public bool IsDataError(DbException exception) =>
         exception is SqlException e && Array.IndexOf(_dataErrors, e.Number) >= 0;
 
-    /// <summary>SqlClient's command timeout ("Execution Timeout Expired") is error number -2; a cancelled token is not.</summary>
-    public bool IsTimeout(DbException exception) => exception is SqlException { Number: -2 };
+    /// <summary>SqlClient's command timeout (-2) or SQL Server's lock timeout (1222); a cancelled token is not.</summary>
+    public bool IsTimeout(DbException exception) => exception is SqlException { Number: -2 or 1222 };
 
     /// <summary>
     /// SqlClient's connect timeout is a SqlException -2 or 258 (WAIT_TIMEOUT). Its pool timeout ("Timeout expired. The
@@ -286,13 +330,32 @@ public sealed class SqlServerDialect : ISqlDialect
 
             // The base query's own names first (@tenantId); a second source with the same name gets @tenantId2.
             var stem = parameter.Name;
-            var candidate = stem ?? "p" + (++_next).ToString(CultureInfo.InvariantCulture);
-            for (var i = 2; !_used.Add(candidate); i++)
+            string candidate;
+            if (stem is null)
             {
-                candidate = stem is null ? "p" + (++_next).ToString(CultureInfo.InvariantCulture) : stem + i.ToString(CultureInfo.InvariantCulture);
+                var n = ++_next;
+                candidate = n <= _cachedNames.Length ? _cachedNames[n - 1] : "p" + n.ToString(CultureInfo.InvariantCulture);
+                while (!_used.Add(candidate))
+                {
+                    n = ++_next;
+                    candidate = n <= _cachedNames.Length ? _cachedNames[n - 1] : "p" + n.ToString(CultureInfo.InvariantCulture);
+                }
+
+                name = n <= _cachedPlaceholders.Length && ReferenceEquals(candidate, _cachedNames[n - 1])
+                    ? _cachedPlaceholders[n - 1]
+                    : "@" + candidate;
+            }
+            else
+            {
+                candidate = stem;
+                for (var i = 2; !_used.Add(candidate); i++)
+                {
+                    candidate = stem + i.ToString(CultureInfo.InvariantCulture);
+                }
+
+                name = "@" + candidate;
             }
 
-            name = "@" + candidate;
             _names[parameter] = name;
             if (parameter.IsBaseParameter)
             {
@@ -305,13 +368,38 @@ public sealed class SqlServerDialect : ISqlDialect
             {
                 // SQL Server has no infinite real (8023): a single beyond its range travels as float.
                 var value = parameter.Value is { Kind: ValueKind.Single } single && !float.IsFinite((float)single.Dbl) ? SqlValue.Of(single.Dbl) : parameter.Value;
-                var storeType = StoreTypeFor(new SqlParam(value, parameter.StoreType));
+                var storeType = StoreTypeFor(value, parameter.StoreType);
                 _parameters.Add(SqlServerParameters.FromStoreType(name, storeType, Box(value)));
-                Registered(name, new SqlParam(value, storeType));   // for logs: the type actually sent
+                if (RecordDescriptions)
+                {
+                    Registered(name, new SqlParam(value, storeType));   // for logs: the type actually sent
+                }
             }
 
             return name;
         }
+    }
+
+    private static string[] CreateNames(int count)
+    {
+        var list = new string[count];
+        for (var i = 0; i < count; i++)
+        {
+            list[i] = "p" + (i + 1).ToString(CultureInfo.InvariantCulture);
+        }
+
+        return list;
+    }
+
+    private static string[] CreatePlaceholders(int count)
+    {
+        var list = new string[count];
+        for (var i = 0; i < count; i++)
+        {
+            list[i] = "@p" + (i + 1).ToString(CultureInfo.InvariantCulture);
+        }
+
+        return list;
     }
 
     /// <summary>
@@ -319,10 +407,11 @@ public sealed class SqlServerDialect : ISqlDialect
     /// more decimals than the column, beyond its integer range, outside datetime's range, or with characters a varchar
     /// can't hold would otherwise be rounded, overflow or be converted inside SqlClient.
     /// </summary>
-    internal static string StoreTypeFor(SqlParam p)
+    internal static string StoreTypeFor(SqlParam p) => StoreTypeFor(p.Value, p.StoreType);
+
+    private static string StoreTypeFor(SqlValue v, string? storeType)
     {
-        var v = p.Value;
-        if (p.StoreType is { } st && SqlServerStoreType.TryParse(st, out var t) && Fits(v, t))
+        if (storeType is { } st && SqlServerStoreType.TryParse(st, out var t) && Fits(v, t))
         {
             return st;
         }
@@ -343,7 +432,7 @@ public sealed class SqlServerDialect : ISqlDialect
             ValueKind.DateTime => "datetime2(7)",
             ValueKind.DateOnly => "date",
             ValueKind.TimeOnly => "time(7)",
-            _ => throw new ArgumentOutOfRangeException(nameof(p), v.Kind, "Unsupported value kind."),
+            _ => throw new ArgumentOutOfRangeException(nameof(v), v.Kind, "Unsupported value kind."),
         };
     }
 
@@ -361,8 +450,10 @@ public sealed class SqlServerDialect : ISqlDialect
         ValueKind.Decimal => t.Type == SqlDbType.Decimal && v.Dec.Scale <= t.Scale && IntegerDigits(v.Dec) <= t.Precision - t.Scale,
         ValueKind.Single => t.Type is SqlDbType.Real or SqlDbType.Float && float.IsFinite((float)v.Dbl),
         ValueKind.Double => t.Type == SqlDbType.Float && double.IsFinite(v.Dbl),
-        ValueKind.String => t.Type is SqlDbType.NVarChar or SqlDbType.NChar
-            || (t.Type is SqlDbType.VarChar or SqlDbType.Char && IsAscii(v.Str!)),
+        ValueKind.String => t.Type == SqlDbType.NVarChar
+            || (t.Type == SqlDbType.NChar && v.Str!.Length <= 4000)
+            || (t.Type == SqlDbType.VarChar && IsAscii(v.Str!))
+            || (t.Type == SqlDbType.Char && v.Str!.Length <= 8000 && IsAscii(v.Str!)),
         ValueKind.Guid => t.Type == SqlDbType.UniqueIdentifier,
         // A temporal value fits when the column's scale holds its fraction exactly (else SqlClient would round it).
         ValueKind.DateTimeOffset => t.Type == SqlDbType.DateTimeOffset && HoldsFraction(v.Time.Ticks, t.Scale),

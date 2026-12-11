@@ -29,5 +29,5 @@ row type, and mistakes are build errors.
 
 - Guide: https://ivahno.github.io/openmapper/sql.html
 - The `oam` tool (scaffolding, schema checks): https://ivahno.github.io/openmapper/cli.html
-- Diagnostics OMSQL001–OMSQL028: https://ivahno.github.io/openmapper/diagnostics.html
+- Diagnostics OMSQL001–OMSQL025: https://ivahno.github.io/openmapper/diagnostics.html
 - `SqlSource<T>` base queries for OData: https://ivahno.github.io/openmapper/odata.html

@@ -16,10 +16,10 @@ public static partial class ODataService
 
     public static ODataServiceBuilder<SqlServerSession> MapSqlServer(this IEndpointRouteBuilder app, Uri? serviceRoot)
     {
-        return app.MapODataService<SqlServerSession>("/odata", serviceRoot: serviceRoot)
+        return app.MapODataService<SqlServerSession>("/odata", odata => odata
             .MapEntitySet("Orders", (s, user) => OrderData.Orders(s, user.TenantId()))
             .MapEntitySet("OrderLines", (s, user) => OrderData.Lines(s, user.TenantId()))
             .MapEntitySet("Customers", (s, user) => CustomerData.Customers(s, user.TenantId()))
-            .MapEntitySet("Products", (s, _) => ProductData.Products(s));
+            .MapEntitySet("Products", s => ProductData.Products(s)), serviceRoot: serviceRoot);
     }
 }

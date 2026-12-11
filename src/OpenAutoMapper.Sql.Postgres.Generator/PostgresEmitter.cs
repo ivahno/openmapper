@@ -331,6 +331,7 @@ internal static class PostgresEmitter
             var clause = i > 0 && words[i - 1] == "as" || statement.TopLevelWordQualified[i] ? null : words[i] switch
             {
                 "order" when i + 1 < words.Count && words[i + 1] == "by" => "ORDER BY",
+                "for" when i + 1 < words.Count && words[i + 1] is "update" or "share" or "no" or "key" => "FOR",
                 "limit" or "offset" or "fetch" or "into" => words[i].ToUpperInvariant(),
                 _ => null,
             };
@@ -362,7 +363,7 @@ internal static class PostgresEmitter
         if (described is null)
         {
             report(SqlDiagnostics.NotDescribed, new[] { method.QueryName, noDescriptions ? "has no description" : "changed since it was described", "the method throws InvalidOperationException and its entity set answers 500 until it is described" });
-            return RenderSource(method, Provider(key), method.Sql, registryParameters, registryColumns, Dialect, null, null, sourceColumns, Array.Empty<(string, string)>(),
+            return RenderSource(method, Provider(key), method.Sql, registryParameters, registryColumns, Dialect, null, sourceColumns, Array.Empty<(string, string)>(),
                 $"The SQL of {method.QueryName} has no current description (OMSQL021), so the columns OData composes over are not known; run 'oam sql prepare' and build again.");
         }
 
@@ -370,7 +371,7 @@ internal static class PostgresEmitter
         string Canonical(string name) => method.Parameters.Items.First(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase)).Name;
         var order = new List<string>();
         var template = Cut(method.Sql, statement.Start, statement.End, statement.Placeholders.Where(p => creators.ContainsKey(p.Name)).Select(p => (p.Start, p.Name.Length + 1, Canonical(p.Name))), order);
-        return RenderSource(method, Provider(key), method.Sql, registryParameters, registryColumns, Dialect, template, null, sourceColumns, order.Select(n => (n, creators[n])).ToList());
+        return RenderSource(method, Provider(key), method.Sql, registryParameters, registryColumns, Dialect, template, sourceColumns, order.Select(n => (n, creators[n])).ToList());
     }
 
     private const string Dialect = "global::OpenAutoMapper.Sql.Postgres.PostgresDialect.Instance";

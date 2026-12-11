@@ -105,6 +105,8 @@ internal sealed class ExpandNode
 /// <summary>Where the columns of the page are: per member index, the reader ordinal or -1, and each root expansion's parent key.</summary>
 internal sealed class RowLayout(int[] ordinals, int[] parentKeyOrdinals, (ODataMember Member, int Ordinal)[] applyColumns)
 {
+    public static readonly RowLayout Empty = new([], [], []);
+
     public int[] Ordinals { get; } = ordinals;
 
     /// <summary>Aligned with the root expansion nodes.</summary>
@@ -198,26 +200,169 @@ internal sealed class ResponseBudget(ODataLimits limits)
     }
 }
 
-/// <summary>The children of one page for one navigation, written per parent key as pre-serialized JSON.</summary>
-internal abstract class ChildBuffer
+/// <summary>The children of one page for one navigation, written per parent key as pre-serialized JSON in pooled slabs.</summary>
+internal abstract class ChildBuffer : IDisposable
 {
     public abstract Task ReadAsync(DbDataReader reader, ResponseBudget budget, CancellationToken cancellationToken);
 
     /// <summary>Writes <c>"Nav@odata.count"</c> (if asked) and <c>"Nav":[…]</c> or <c>"Nav":{…}|null</c> for the parent row.</summary>
     public abstract void WriteFor(Utf8JsonWriter writer, DbDataReader parent, int parentKeyOrdinal);
+
+    public abstract void Dispose();
+}
+
+/// <summary>
+/// Pooled slab storage for contiguous UTF-8 JSON slices (one per parent key in <see cref="ChildBuffer"/>): avoids
+/// per-parent <see cref="ArrayBufferWriter{T}"/> and per-row <c>byte[]</c> allocations, stays off the LOH for normal
+/// payloads, and clears all pooled slices on <see cref="Dispose"/>.
+/// </summary>
+internal sealed class PooledSlabBuffer : IBufferWriter<byte>, IDisposable
+{
+    private const int SlabSize = 64 * 1024;
+    private readonly List<(byte[] Buffer, int Used)> _slabs = [];
+    private byte[] _current;
+    private int _offset;
+    private int _start;
+
+    public PooledSlabBuffer(int initialCapacity = 8 * 1024)
+    {
+        _current = ArrayPool<byte>.Shared.Rent(initialCapacity);
+    }
+
+    public void BeginSlice() => _start = _offset;
+
+    public int CurrentSliceLength => _offset - _start;
+
+    public (byte[] Buffer, int Offset, int Length) EndSlice() => (_current, _start, _offset - _start);
+
+    public void Advance(int count) => _offset += count;
+
+    public Memory<byte> GetMemory(int sizeHint = 0)
+    {
+        Ensure(sizeHint);
+        return _current.AsMemory(_offset);
+    }
+
+    public Span<byte> GetSpan(int sizeHint = 0)
+    {
+        Ensure(sizeHint);
+        return _current.AsSpan(_offset);
+    }
+
+    private void Ensure(int sizeHint)
+    {
+        var needed = Math.Max(sizeHint, 1);
+        if (_offset + needed <= _current.Length)
+        {
+            return;
+        }
+
+        // Preserve any finished slices in _current before moving the in-progress slice to a fresh slab.
+        var inProgress = _offset - _start;
+        var nextSize = Math.Max(SlabSize, inProgress + needed);
+        if (nextSize == _current.Length && inProgress > 0)
+        {
+            nextSize = Math.Max(inProgress + needed, _current.Length * 2);
+        }
+
+        var next = ArrayPool<byte>.Shared.Rent(nextSize);
+        if (inProgress > 0)
+        {
+            _current.AsSpan(_start, inProgress).CopyTo(next);
+            _current.AsSpan(_start, inProgress).Clear();
+        }
+
+        if (_start > 0)
+        {
+            _slabs.Add((_current, _start));
+        }
+        else if (_current.Length > 0)
+        {
+            ArrayPool<byte>.Shared.Return(_current);
+        }
+
+        _current = next;
+        _start = 0;
+        _offset = inProgress;
+    }
+
+    public void Dispose()
+    {
+        for (var i = 0; i < _slabs.Count; i++)
+        {
+            var (buf, used) = _slabs[i];
+            if (used > 0)
+            {
+                buf.AsSpan(0, used).Clear();
+            }
+
+            ArrayPool<byte>.Shared.Return(buf);
+        }
+
+        _slabs.Clear();
+        var current = _current;
+        var usedCurrent = _offset;
+        _current = [];
+        _offset = 0;
+        _start = 0;
+        if (current.Length > 0)
+        {
+            if (usedCurrent > 0)
+            {
+                current.AsSpan(0, usedCurrent).Clear();
+            }
+
+            ArrayPool<byte>.Shared.Return(current);
+        }
+    }
 }
 
 internal sealed class CollectionBuffer<TChild>(ExpandNode node, ChildLayout layout, ChildBuffer[] nested) : ChildBuffer
     where TChild : IODataEntity<TChild>
 {
-    private readonly Dictionary<RowKey, Entry> _byKey = [];
+    private readonly Dictionary<RowKey, Slice> _byKey = [];
+    private PooledSlabBuffer? _slab;
+    private Dictionary<RowKey, ArrayBufferWriter<byte>>? _nonContiguous;
+
+    private readonly record struct Slice(byte[]? Buffer, int Offset, int Length, long Count);
 
     public override async Task ReadAsync(DbDataReader reader, ResponseBudget budget, CancellationToken cancellationToken)
     {
         var spec = node.Spec;
         var childKind = node.Navigation.ChildKey.Kind;
-        Utf8JsonWriter? w = null;
         var upTo = (long)spec.Skip + spec.Take;
+        var slab = _slab = new PooledSlabBuffer();
+        using var w = new Utf8JsonWriter(slab);
+
+        var hasActive = false;
+        RowKey activeKey = default;
+        long activeCount = 0;
+        var activeRows = 0;
+
+        void FinishActive()
+        {
+            if (!hasActive)
+            {
+                return;
+            }
+
+            if (activeRows > 0)
+            {
+                w.WriteEndArray();
+                w.Flush();
+                var (buf, off, len) = slab.EndSlice();
+                _byKey[activeKey] = new Slice(buf, off, len, activeCount);
+                budget.ChildBytes(1);   // closing ']'
+            }
+            else
+            {
+                _byKey[activeKey] = new Slice(null, 0, 0, activeCount);
+            }
+
+            hasActive = false;
+            activeRows = 0;
+        }
+
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
             budget.Row(node);
@@ -226,32 +371,38 @@ internal sealed class CollectionBuffer<TChild>(ExpandNode node, ChildLayout layo
                 continue;
             }
 
-            if (!_byKey.TryGetValue(key, out var e))
+            var rn = reader.GetInt64(layout.RowNumberOrdinal);
+            var inPage = rn > spec.Skip && rn <= upTo;
+
+            if (!hasActive || !activeKey.Equals(key))
             {
-                e = new Entry();
-                if (layout.CountOrdinal >= 0)
+                if (_byKey.ContainsKey(key))
                 {
-                    e.Count = reader.GetInt64(layout.CountOrdinal);
+                    // Rare fallback if database collation interleaved distinct byte sequences of a string key.
+                    FinishActive();
+                    AppendNonContiguous(key, reader, inPage, budget);
+                    continue;
                 }
 
-                _byKey[key] = e;
+                FinishActive();
+                hasActive = true;
+                activeKey = key;
+                activeCount = layout.CountOrdinal >= 0 ? reader.GetInt64(layout.CountOrdinal) : 0;
+                activeRows = 0;
             }
 
-            var rn = reader.GetInt64(layout.RowNumberOrdinal);
-            if (rn <= spec.Skip || rn > upTo)
+            if (!inPage)
             {
                 continue;   // a row that only carries the count
             }
 
-            var before = e.Json.WrittenCount;
-            e.Json.Write(e.Rows++ == 0 ? "["u8 : ","u8);
-            if (w is null)
+            var before = slab.CurrentSliceLength;
+            if (activeRows == 0)
             {
-                w = new Utf8JsonWriter(e.Json);
-            }
-            else
-            {
-                w.Reset(e.Json);
+                slab.BeginSlice();
+                before = 0;
+                w.Reset(slab);
+                w.WriteStartArray();
             }
 
             w.WriteStartObject();
@@ -263,34 +414,90 @@ internal sealed class CollectionBuffer<TChild>(ExpandNode node, ChildLayout layo
 
             w.WriteEndObject();
             w.Flush();
-            budget.ChildBytes(e.Json.WrittenCount - before);
+            activeRows++;
+            budget.ChildBytes(slab.CurrentSliceLength - before);
         }
 
-        if (w is not null)
+        FinishActive();
+        if (_nonContiguous is not null)
         {
-            await w.DisposeAsync().ConfigureAwait(false);
+            foreach (var extra in _nonContiguous.Values)
+            {
+                extra.Write("]"u8);
+            }
+        }
+    }
+
+    private void AppendNonContiguous(RowKey key, DbDataReader reader, bool inPage, ResponseBudget budget)
+    {
+        if (!inPage)
+        {
+            return;
         }
 
-        foreach (var e in _byKey.Values)
+        _nonContiguous ??= [];
+        if (!_nonContiguous.TryGetValue(key, out var extra))
         {
-            e.Json.Write(e.Rows == 0 ? "[]"u8 : "]"u8);
+            var prev = _byKey[key];
+            extra = new ArrayBufferWriter<byte>(Math.Max(256, prev.Length + 64));
+            if (prev.Buffer is not null && prev.Length > 1)
+            {
+                // Copy everything up to (excluding) the closing ']'.
+                extra.Write(prev.Buffer.AsSpan(prev.Offset, prev.Length - 1));
+                extra.Write(","u8);
+            }
+            else
+            {
+                extra.Write("["u8);
+            }
+
+            _nonContiguous[key] = extra;
         }
+        else
+        {
+            extra.Write(","u8);
+        }
+
+        var before = extra.WrittenCount;
+        using var w = new Utf8JsonWriter(extra);
+        w.WriteStartObject();
+        TChild.WriteSelected(w, reader, layout.Ordinals);
+        for (var i = 0; i < nested.Length; i++)
+        {
+            nested[i].WriteFor(w, reader, layout.NestedKeyOrdinals[i]);
+        }
+
+        w.WriteEndObject();
+        w.Flush();
+        budget.ChildBytes(extra.WrittenCount - before);
     }
 
     public override void WriteFor(Utf8JsonWriter writer, DbDataReader parent, int parentKeyOrdinal)
     {
         var nav = node.Spec.Navigation;
-        Entry? e = null;
-        var found = RowKey.TryRead(parent, parentKeyOrdinal, node.Navigation.ParentKey.Kind, out var key) && _byKey.TryGetValue(key, out e);
+        Slice slice = default;
+        var found = RowKey.TryRead(parent, parentKeyOrdinal, node.Navigation.ParentKey.Kind, out var key) && _byKey.TryGetValue(key, out slice);
         if (node.Spec.Count)
         {
-            writer.WriteNumber(nav.CountJsonName, found ? e!.Count : 0);
+            writer.WriteNumber(nav.CountJsonName, found ? slice.Count : 0);
         }
 
         writer.WritePropertyName(nav.JsonName);
         if (found)
         {
-            writer.WriteRawValue(e!.Json.WrittenSpan, skipInputValidation: true);
+            if (_nonContiguous is not null && _nonContiguous.TryGetValue(key, out var extra))
+            {
+                writer.WriteRawValue(extra.WrittenSpan, skipInputValidation: true);
+            }
+            else if (slice.Buffer is not null)
+            {
+                writer.WriteRawValue(slice.Buffer.AsSpan(slice.Offset, slice.Length), skipInputValidation: true);
+            }
+            else
+            {
+                writer.WriteStartArray();
+                writer.WriteEndArray();
+            }
         }
         else
         {
@@ -299,62 +506,67 @@ internal sealed class CollectionBuffer<TChild>(ExpandNode node, ChildLayout layo
         }
     }
 
-    private sealed class Entry
+    public override void Dispose()
     {
-        public readonly ArrayBufferWriter<byte> Json = new(256);
-        public long Count;
-        public int Rows;
+        _slab?.Dispose();
+        _slab = null;
+        _nonContiguous = null;
     }
 }
 
 internal sealed class SingleBuffer<TChild>(ExpandNode node, ChildLayout layout, ChildBuffer[] nested) : ChildBuffer
     where TChild : IODataEntity<TChild>
 {
-    private readonly Dictionary<RowKey, byte[]> _byKey = [];
+    private readonly Dictionary<RowKey, (byte[] Buffer, int Offset, int Length)> _byKey = [];
+    private PooledSlabBuffer? _slab;
 
     public override async Task ReadAsync(DbDataReader reader, ResponseBudget budget, CancellationToken cancellationToken)
     {
         var childKind = node.Navigation.ChildKey.Kind;
-        var buffer = new ArrayBufferWriter<byte>(256);
-        var w = new Utf8JsonWriter(buffer);
-        await using (w.ConfigureAwait(false))
+        var slab = _slab = new PooledSlabBuffer();
+        using var w = new Utf8JsonWriter(slab);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
-            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            budget.Row(node);
+            if (!RowKey.TryRead(reader, layout.KeyOrdinal, childKind, out var key) || _byKey.ContainsKey(key))
             {
-                budget.Row(node);
-                if (!RowKey.TryRead(reader, layout.KeyOrdinal, childKind, out var key) || _byKey.ContainsKey(key))
-                {
-                    continue;
-                }
-
-                buffer.Clear();
-                w.Reset(buffer);
-                w.WriteStartObject();
-                TChild.WriteSelected(w, reader, layout.Ordinals);
-                for (var i = 0; i < nested.Length; i++)
-                {
-                    nested[i].WriteFor(w, reader, layout.NestedKeyOrdinals[i]);
-                }
-
-                w.WriteEndObject();
-                w.Flush();
-                budget.ChildBytes(buffer.WrittenCount);
-                _byKey[key] = buffer.WrittenSpan.ToArray();
+                continue;
             }
+
+            slab.BeginSlice();
+            w.Reset(slab);
+            w.WriteStartObject();
+            TChild.WriteSelected(w, reader, layout.Ordinals);
+            for (var i = 0; i < nested.Length; i++)
+            {
+                nested[i].WriteFor(w, reader, layout.NestedKeyOrdinals[i]);
+            }
+
+            w.WriteEndObject();
+            w.Flush();
+            var slice = slab.EndSlice();
+            budget.ChildBytes(slice.Length);
+            _byKey[key] = slice;
         }
     }
 
     public override void WriteFor(Utf8JsonWriter writer, DbDataReader parent, int parentKeyOrdinal)
     {
         var nav = node.Spec.Navigation;
-        if (RowKey.TryRead(parent, parentKeyOrdinal, node.Navigation.ParentKey.Kind, out var key) && _byKey.TryGetValue(key, out var json))
+        if (RowKey.TryRead(parent, parentKeyOrdinal, node.Navigation.ParentKey.Kind, out var key) && _byKey.TryGetValue(key, out var slice))
         {
             writer.WritePropertyName(nav.JsonName);
-            writer.WriteRawValue(json, skipInputValidation: true);
+            writer.WriteRawValue(slice.Buffer.AsSpan(slice.Offset, slice.Length), skipInputValidation: true);
         }
         else
         {
             writer.WriteNull(nav.JsonName);
         }
+    }
+
+    public override void Dispose()
+    {
+        _slab?.Dispose();
+        _slab = null;
     }
 }

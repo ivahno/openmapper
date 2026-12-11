@@ -27,19 +27,28 @@ internal static class ODataParser
     /// </summary>
     public static string? Canonical(string name, bool nested = false)
     {
-        var bare = name.StartsWith('$') ? name[1..] : name;
-        var lower = System.Text.Ascii.IsValid(bare) ? bare.ToLowerInvariant() : null;
-        if (lower is not null && Array.IndexOf(_supported, lower) >= 0)
+        var hasDollar = name.Length > 0 && name[0] == '$';
+        var bare = hasDollar ? name.AsSpan(1) : name.AsSpan();
+        if (System.Text.Ascii.IsValid(bare))
         {
-            return lower;
+            foreach (var s in _supported)
+            {
+                if (System.Text.Ascii.EqualsIgnoreCase(bare, s))
+                {
+                    return s;
+                }
+            }
+
+            foreach (var u in _unsupported)
+            {
+                if (System.Text.Ascii.EqualsIgnoreCase(bare, u))
+                {
+                    throw ODataException.NotSupported($"Query option '{name}'", name);
+                }
+            }
         }
 
-        if (lower is not null && Array.IndexOf(_unsupported, lower) >= 0)
-        {
-            throw ODataException.NotSupported($"Query option '{name}'", name);
-        }
-
-        if (name.StartsWith('$') || nested)
+        if (hasDollar || nested)
         {
             throw ODataException.BadRequest("UnknownQueryOption", $"Query option '{name}' is not a system query option.", name);
         }
@@ -183,7 +192,7 @@ internal static class ODataParser
             Filter = filter,
             OrderBy = orderBy,
             Top = get("top") is { } t ? ParseInt(t, prefix + "$top", limits.MaxTop) : defaultTop,
-            Skip = get("skip") is { } sk ? ParseInt(sk, prefix + "$skip", int.MaxValue) : 0,
+            Skip = get("skip") is { } sk ? ParseInt(sk, prefix + "$skip", limits.MaxSkip) : 0,
             Count = get("count") is { } c && ParseBool(c, prefix + "$count"),
             Expand = expand,
         };
@@ -262,7 +271,9 @@ internal static class ODataParser
     private static (ODataMember[], bool) ParseSelect(string text, Scope scope, ExpandSpec[] expand, string target)
     {
         var lx = new Lexer(text, target);
-        var list = new List<ODataMember>();
+        var members = scope.Members;
+        Span<bool> selected = members.Length <= 64 ? stackalloc bool[members.Length] : new bool[members.Length];
+        var count = 0;
         var star = false;
         while (true)
         {
@@ -276,9 +287,10 @@ internal static class ODataParser
                 var name = lx.TakeIdentifier("a property name");
                 if (scope.Find(name) is { } m)
                 {
-                    if (!list.Contains(m))
+                    if (!selected[m.Index])
                     {
-                        list.Add(m);
+                        selected[m.Index] = true;
+                        count++;
                     }
                 }
                 else if (scope.Entity?.FindNavigation(name) is { } nav)
@@ -310,11 +322,21 @@ internal static class ODataParser
         lx.ExpectEnd();
         if (star)
         {
-            return (scope.Members, true);
+            return (members, true);
         }
 
         // Members keep declaration order in the payload whatever order $select lists them in.
-        return (scope.Members.Where(list.Contains).ToArray(), true);
+        var result = new ODataMember[count];
+        var pos = 0;
+        for (var i = 0; i < members.Length; i++)
+        {
+            if (selected[i])
+            {
+                result[pos++] = members[i];
+            }
+        }
+
+        return (result, true);
     }
 
     // ---------------- $orderby ----------------
@@ -406,6 +428,8 @@ internal static class ODataParser
             {
                 throw ODataException.BadRequest("DuplicateExpand", $"'{name}' is expanded twice.", "$expand");
             }
+
+            budget.Expand();
 
             var options = new Dictionary<string, string>(StringComparer.Ordinal);
             if (open >= 0)

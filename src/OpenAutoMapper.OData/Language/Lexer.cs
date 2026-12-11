@@ -37,6 +37,7 @@ internal sealed class Lexer
     private static readonly string[] _dateTimeFormats =
     [
         "yyyy-MM-dd'T'HH:mmzzz", "yyyy-MM-dd'T'HH:mm:sszzz", "yyyy-MM-dd'T'HH:mm:ss.FFFFFFFzzz",
+        "yyyy-MM-dd'T'HH:mm'Z'", "yyyy-MM-dd'T'HH:mm:ss'Z'", "yyyy-MM-dd'T'HH:mm:ss.FFFFFFF'Z'",
     ];
 
     private static readonly string[] _timeFormats = ["HH:mm", "HH:mm:ss", "HH:mm:ss.FFFFFFF"];
@@ -199,21 +200,29 @@ internal sealed class Lexer
 
     private void LexString()
     {
-        var sb = new StringBuilder();
+        var t = _text;
         _pos++;
+        var contentStart = _pos;
+        StringBuilder? sb = null;
         while (true)
         {
-            if (_pos >= _text.Length)
+            if (_pos >= t.Length)
             {
                 Length = _pos - Start;
                 throw Error("SyntaxError", "Unterminated string literal");
             }
 
-            var c = _text[_pos++];
+            var c = t[_pos++];
             if (c == '\'')
             {
-                if (_pos < _text.Length && _text[_pos] == '\'')
+                if (_pos < t.Length && t[_pos] == '\'')
                 {
+                    if (sb is null)
+                    {
+                        sb = new StringBuilder(Math.Max(16, _pos - contentStart));
+                        sb.Append(t, contentStart, _pos - 1 - contentStart);
+                    }
+
                     sb.Append('\'');
                     _pos++;
                     continue;
@@ -228,10 +237,10 @@ internal sealed class Lexer
                 throw Error("InvalidLiteral", $"Control character U+{((int)c).ToString("X4", CultureInfo.InvariantCulture)} is not allowed in a string literal");
             }
 
-            sb.Append(c);
+            sb?.Append(c);
         }
 
-        Str = sb.ToString();
+        Str = sb is null ? t.Substring(contentStart, _pos - 1 - contentStart) : sb.ToString();
         Length = _pos - Start;
     }
 
@@ -425,8 +434,8 @@ internal sealed class Lexer
             return;
         }
 
-        var normalized = s.EndsWith("Z", StringComparison.Ordinal) ? string.Concat(s[..^1], "+00:00") : s.ToString();
-        if (!DateTimeOffset.TryParseExact(normalized, _dateTimeFormats, CultureInfo.InvariantCulture, DateTimeStyles.None, out var value))
+        var styles = s.EndsWith("Z", StringComparison.Ordinal) ? DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal : DateTimeStyles.None;
+        if (!DateTimeOffset.TryParseExact(s, _dateTimeFormats, CultureInfo.InvariantCulture, styles, out var value))
         {
             throw Error("InvalidLiteral", $"Invalid Edm.DateTimeOffset literal '{s}' (expected e.g. 2026-01-02T03:04:05Z; encode '+' as %2B)");
         }

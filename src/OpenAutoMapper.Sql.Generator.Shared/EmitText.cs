@@ -284,36 +284,26 @@ internal static class EmitText
     }
 
     /// <summary>
-    /// Cuts <c>sql[start, end)</c> at the parameter references inside it (start, length, the method parameter's name), and
-    /// writes <paramref name="replacements"/> (start, length, text) in place of the text they span. A parameter's slot is
-    /// its index in <paramref name="order"/>, which it joins on first appearance; templates cut with the same list (a
-    /// hoisted WITH, then its SELECT) share the numbering.
+    /// Cuts <c>sql[start, end)</c> at the parameter references inside it (start, length, the method parameter's name).
+    /// A parameter's slot is its index in <paramref name="order"/>, which it joins on first appearance.
     /// </summary>
-    public static SourceTemplate Cut(string sql, int start, int end, IEnumerable<(int Start, int Length, string Name)> references, List<string> order,
-        IEnumerable<(int Start, int Length, string Text)>? replacements = null)
+    public static SourceTemplate Cut(string sql, int start, int end, IEnumerable<(int Start, int Length, string Name)> references, List<string> order)
     {
         var template = new SourceTemplate();
         var segment = new StringBuilder();
         var copied = start;
-        var edits = references.Select(r => (r.Start, r.Length, Name: (string?)r.Name, Text: (string?)null))
-            .Concat((replacements ?? Enumerable.Empty<(int, int, string)>()).Select(r => (r.Item1, r.Item2, Name: (string?)null, Text: (string?)r.Item3)))
-            .Where(e => e.Item1 >= start && e.Item1 + e.Item2 <= end)
-            .OrderBy(e => e.Item1);
-        foreach (var (editStart, length, name, text) in edits)
+        var edits = references
+            .Where(r => r.Start >= start && r.Start + r.Length <= end)
+            .OrderBy(r => r.Start);
+        foreach (var (editStart, length, name) in edits)
         {
             segment.Append(sql, copied, editStart - copied);
             copied = editStart + length;
-            if (text is not null)
-            {
-                segment.Append(text);
-                continue;
-            }
-
-            var slot = order.IndexOf(name!);
+            var slot = order.IndexOf(name);
             if (slot < 0)
             {
                 slot = order.Count;
-                order.Add(name!);
+                order.Add(name);
             }
 
             template.Segments.Add(segment.ToString());
@@ -333,7 +323,7 @@ internal static class EmitText
     /// base query, and a body that binds it to the session, the provider's dialect and the base parameters (each created
     /// as the provider's [Sql] methods create it). Without <paramref name="select"/> the body throws <paramref name="notReady"/>.
     /// </summary>
-    public static string RenderSource(MethodModel method, ProviderEmit provider, string sql, IReadOnlyList<RegistryParameter> registryParameters, IReadOnlyList<RegistryColumn> registryColumns, string dialect, SourceTemplate? select, SourceTemplate? with, IReadOnlyList<SourceColumn> columns, IReadOnlyList<(string Name, string Create)> parameters, string notReady = "")
+    public static string RenderSource(MethodModel method, ProviderEmit provider, string sql, IReadOnlyList<RegistryParameter> registryParameters, IReadOnlyList<RegistryColumn> registryColumns, string dialect, SourceTemplate? select, IReadOnlyList<SourceColumn> columns, IReadOnlyList<(string Name, string Create)> parameters, string notReady = "")
     {
         var sb = new StringBuilder();
         Header(sb, method);
@@ -353,12 +343,7 @@ internal static class EmitText
                 Line(sb, $"{indent}        new {Composition}.SqlSourceColumn({Literal(column.Member)}, {Literal(column.Name)}, {Literal(column.StoreType)}, {(column.Nullable ? "true" : "false")}),");
             }
 
-            Line(sb, with is null ? $"{indent}    }});" : $"{indent}    }},");
-            if (with is not null)
-            {
-                Line(sb, $"{indent}    {Template(with)});");
-            }
-
+            Line(sb, $"{indent}    }});");
             sb.Append('\n');
         }
 

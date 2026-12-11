@@ -135,6 +135,9 @@ public sealed class SourceTests
     [InlineData("select o.id from shop.orders o limit 10 offset 5", "LIMIT, OFFSET")]
     [InlineData("select o.id from shop.orders o offset 5 rows fetch first 10 rows only", "OFFSET, FETCH")]
     [InlineData("select o.id into temp t from shop.orders o", "INTO")]
+    [InlineData("select o.id from shop.orders o for update", "FOR")]
+    [InlineData("select o.id from shop.orders o for share", "FOR")]
+    [InlineData("select o.id from shop.orders o for no key update", "FOR")]
     public void OMSQL024_the_base_neither_sorts_nor_pages_at_its_top_level(string sql, string clauses)
     {
         var run = Run(Source(IdSource(sql)));

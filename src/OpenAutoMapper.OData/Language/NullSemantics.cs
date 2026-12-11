@@ -142,44 +142,39 @@ internal static class NullSemantics
 {
     private static readonly PConst _true = new(true);
     private static readonly PConst _false = new(false);
+    private static readonly VLiteral _litTrue = new(new LiteralExpr(SqlValue.Of(true)));
+    private static readonly VLiteral _litFalse = new(new LiteralExpr(SqlValue.Of(false)));
 
     /// <summary>The predicate for $filter: rows where the expression is true (false and null are omitted).</summary>
-    public static Pred WhenTrue(Expr e, Nullability nullability) => Lower(e, nullability).T;
+    public static Pred WhenTrue(Expr e, Nullability nullability) => Lower(e, nullability, negated: false);
 
-    private static (Pred T, Pred F) Lower(Expr e, Nullability n)
+    private static Pred Lower(Expr e, Nullability n, bool negated)
     {
         switch (e)
         {
             case BoolLiteral b:
-                return b.Value ? (_true, _false) : (_false, _true);
+                return (b.Value ^ negated) ? _true : _false;
             case NullBoolLiteral:
-                return (_false, _false);
+                return _false;
             case LogicalExpr l:
-                {
-                    var (lt, lf) = Lower(l.Left, n);
-                    var (rt, rf) = Lower(l.Right, n);
-                    return l.IsOr ? (Or(lt, rt), And(lf, rf)) : (And(lt, rt), Or(lf, rf));
-                }
+                return (l.IsOr ^ negated)
+                    ? Or(Lower(l.Left, n, negated), Lower(l.Right, n, negated))
+                    : And(Lower(l.Left, n, negated), Lower(l.Right, n, negated));
 
             case NotExpr not:
-                {
-                    var (t, f) = Lower(not.Inner, n);
-                    return (f, t);
-                }
+                return Lower(not.Inner, n, !negated);
 
             case CompareExpr c:
-                return Compare(c, n);
+                return Compare(c, n, negated);
             case LikeExpr like:
                 {
                     if (like.Pattern.IsNull)
                     {
-                        return (_false, _false);   // contains(x, null) is null
+                        return _false;   // contains(x, null) is null
                     }
 
                     var target = Value(like.Target, n);
-                    var guard = NotNull(target);
-                    var s = like.Pattern.Value!.Value.Str!;
-                    return (And(guard, new PLike(target, like.Kind, s, false)), And(guard, new PLike(target, like.Kind, s, true)));
+                    return And(NotNull(target), new PLike(target, like.Kind, like.Pattern.Value!.Value.Str!, negated));
                 }
 
             case HasExpr has:
@@ -187,30 +182,27 @@ internal static class NullSemantics
                     var target = Value(has.Target, n);
                     var flags = new VLiteral(has.Flags);
                     var masked = new VArith(ArithOp.BitAnd, target, flags, target.Kind, target.Nullable);
-                    var guard = NotNull(target);
-                    return (And(guard, new PCompare(masked, CmpOp.Eq, flags)), And(guard, new PCompare(masked, CmpOp.Ne, flags)));
+                    return And(NotNull(target), new PCompare(masked, negated ? CmpOp.Ne : CmpOp.Eq, flags));
                 }
 
             case IsTrueExpr isTrue:
                 {
                     var value = Value(isTrue.Value, n);
-                    var guard = NotNull(value);
-                    return (And(guard, new PCompare(value, CmpOp.Eq, new VLiteral(new LiteralExpr(SqlValue.Of(true))))),
-                            And(guard, new PCompare(value, CmpOp.Eq, new VLiteral(new LiteralExpr(SqlValue.Of(false))))));
+                    return And(NotNull(value), new PCompare(value, CmpOp.Eq, negated ? _litFalse : _litTrue));
                 }
 
             case InExpr i:
-                return In(i, n);
+                return In(i, n, negated);
             case AnyAllExpr a:
                 {
                     if (!a.IsAll)
                     {
-                        var where = a.Predicate is null ? _true : Lower(a.Predicate, n).T;
-                        return (new PExists(a, where, false), new PExists(a, where, true));
+                        var where = a.Predicate is null ? _true : Lower(a.Predicate, n, negated: false);
+                        return new PExists(a, where, negated);
                     }
 
-                    var violates = Not(Lower(a.Predicate!, n).T);   // a child for which the predicate isn't true
-                    return (new PExists(a, violates, true), new PExists(a, violates, false));
+                    var violates = Not(Lower(a.Predicate!, n, negated: false));   // a child for which the predicate isn't true
+                    return new PExists(a, violates, !negated);
                 }
 
             default:
@@ -218,41 +210,33 @@ internal static class NullSemantics
         }
     }
 
-    private static (Pred T, Pred F) Compare(CompareExpr c, Nullability n)
+    private static Pred Compare(CompareExpr c, Nullability n, bool negated)
     {
         bool nullL = c.Left is LiteralExpr { IsNull: true }, nullR = c.Right is LiteralExpr { IsNull: true };
         if (c.Op is CmpOp.Eq or CmpOp.Ne)
         {
-            Pred t, f;
+            var isNe = (c.Op == CmpOp.Ne) ^ negated;
             if (nullL && nullR)
             {
-                t = _true;
-                f = _false;
-            }
-            else if (nullL || nullR)
-            {
-                var v = Value(nullL ? c.Right : c.Left, n);
-                t = IsNull(v);
-                f = NotNull(v);
-            }
-            else
-            {
-                VExpr l = Value(c.Left, n), r = Value(c.Right, n);
-                var eq = new PCompare(l, CmpOp.Eq, r);
-                var ne = new PCompare(l, CmpOp.Ne, r);
-                if (l.Nullable && r.Nullable)
-                {
-                    t = Or(And(NotNull(l), NotNull(r), eq), And(IsNull(l), IsNull(r)));
-                    f = Not(t);
-                }
-                else
-                {
-                    t = And(NotNull(l), NotNull(r), eq);
-                    f = Or(IsNull(l), IsNull(r), ne);
-                }
+                return isNe ? _false : _true;
             }
 
-            return c.Op == CmpOp.Eq ? (t, f) : (f, t);
+            if (nullL || nullR)
+            {
+                var v = Value(nullL ? c.Right : c.Left, n);
+                return isNe ? NotNull(v) : IsNull(v);
+            }
+
+            VExpr l = Value(c.Left, n), r = Value(c.Right, n);
+            if (l.Nullable && r.Nullable)
+            {
+                var t = Or(And(NotNull(l), NotNull(r), new PCompare(l, CmpOp.Eq, r)), And(IsNull(l), IsNull(r)));
+                return isNe ? Not(t) : t;
+            }
+
+            return isNe
+                ? Or(IsNull(l), IsNull(r), new PCompare(l, CmpOp.Ne, r))
+                : And(NotNull(l), NotNull(r), new PCompare(l, CmpOp.Eq, r));
         }
 
         // gt/lt with a null operand are false. ge/le (OData 4.0 errata03 Part 2 §5.1.1.1.4, §5.1.1.1.6): "If only one
@@ -263,43 +247,69 @@ internal static class NullSemantics
         {
             if (!orEqual)
             {
-                return (_false, _true);
+                return negated ? _true : _false;
             }
 
             if (nullL && nullR)
             {
-                return (_true, _false);
+                return negated ? _false : _true;
             }
 
             var v = Value(nullL ? c.Right : c.Left, n);
-            return (IsNull(v), NotNull(v));
+            return negated ? NotNull(v) : IsNull(v);
         }
 
         VExpr left = Value(c.Left, n), right = Value(c.Right, n);
-        var compare = new PCompare(left, c.Op, right);
         if (orEqual && left.Nullable && right.Nullable)
         {
-            var t = Or(And(NotNull(left), NotNull(right), compare), And(IsNull(left), IsNull(right)));
-            return (t, Not(t));
+            var t = Or(And(NotNull(left), NotNull(right), new PCompare(left, c.Op, right)), And(IsNull(left), IsNull(right)));
+            return negated ? Not(t) : t;
         }
 
-        return (And(NotNull(left), NotNull(right), compare),
-                Or(IsNull(left), IsNull(right), new PCompare(left, Inverse(c.Op), right)));
+        return negated
+            ? Or(IsNull(left), IsNull(right), new PCompare(left, Inverse(c.Op), right))
+            : And(NotNull(left), NotNull(right), new PCompare(left, c.Op, right));
     }
 
-    private static (Pred T, Pred F) In(InExpr i, Nullability n)
+    private static Pred In(InExpr i, Nullability n, bool negated)
     {
         var target = Value(i.Target, n);
-        var items = i.Items.Where(x => !x.IsNull).Select(x => new VLiteral(x)).ToArray();
-        var hasNull = items.Length != i.Items.Length;
-        var inList = items.Length == 0 ? _false : And(NotNull(target), new PIn(target, items, false));
-        var notInList = items.Length == 0 ? _true : Or(IsNull(target), new PIn(target, items, true));
-        if (!hasNull)
+        var count = 0;
+        for (var k = 0; k < i.Items.Length; k++)
         {
-            return (inList, notInList);
+            if (!i.Items[k].IsNull)
+            {
+                count++;
+            }
         }
 
-        return (Or(inList, IsNull(target)), And(NotNull(target), notInList));
+        var hasNull = count != i.Items.Length;
+        VLiteral[] items;
+        if (count == 0)
+        {
+            items = [];
+        }
+        else
+        {
+            items = new VLiteral[count];
+            var pos = 0;
+            for (var k = 0; k < i.Items.Length; k++)
+            {
+                if (!i.Items[k].IsNull)
+                {
+                    items[pos++] = new VLiteral(i.Items[k]);
+                }
+            }
+        }
+
+        if (!negated)
+        {
+            var inList = items.Length == 0 ? _false : And(NotNull(target), new PIn(target, items, false));
+            return hasNull ? Or(inList, IsNull(target)) : inList;
+        }
+
+        var notInList = items.Length == 0 ? _true : Or(IsNull(target), new PIn(target, items, true));
+        return hasNull ? And(NotNull(target), notInList) : notInList;
     }
 
     internal static VExpr Value(Expr e, Nullability n)
@@ -312,8 +322,19 @@ internal static class NullSemantics
                 return new VLiteral(l);
             case FuncExpr f:
                 {
-                    var args = f.Arguments.Select(a => Value(a, n)).ToArray();
-                    return new VFunc(f.Function, args, f.Type.Kind, args.Any(a => a.Nullable));
+                    var args = f.Arguments.Length == 0 ? Array.Empty<VExpr>() : new VExpr[f.Arguments.Length];
+                    var nullable = false;
+                    for (var k = 0; k < args.Length; k++)
+                    {
+                        var arg = Value(f.Arguments[k], n);
+                        args[k] = arg;
+                        if (arg.Nullable)
+                        {
+                            nullable = true;
+                        }
+                    }
+
+                    return new VFunc(f.Function, args, f.Type.Kind, nullable);
                 }
 
             case ArithExpr a:
@@ -351,59 +372,85 @@ internal static class NullSemantics
         _ => new PNot(p),
     };
 
-    private static Pred And(params Pred[] items)
+    private static Pred And(Pred a, Pred b)
     {
-        var list = new List<Pred>();
-        foreach (var p in items)
+        if (a is PConst ca)
         {
-            if (p is PConst c)
-            {
-                if (!c.Value)
-                {
-                    return _false;
-                }
-
-                continue;
-            }
-
-            if (p is PAnd a)
-            {
-                list.AddRange(a.Items);
-            }
-            else
-            {
-                list.Add(p);
-            }
+            return ca.Value ? b : _false;
         }
 
-        return list.Count switch { 0 => _true, 1 => list[0], _ => new PAnd([.. list]) };
-    }
-
-    private static Pred Or(params Pred[] items)
-    {
-        var list = new List<Pred>();
-        foreach (var p in items)
+        if (b is PConst cb)
         {
-            if (p is PConst c)
-            {
-                if (c.Value)
-                {
-                    return _true;
-                }
-
-                continue;
-            }
-
-            if (p is POr o)
-            {
-                list.AddRange(o.Items);
-            }
-            else
-            {
-                list.Add(p);
-            }
+            return cb.Value ? a : _false;
         }
 
-        return list.Count switch { 0 => _false, 1 => list[0], _ => new POr([.. list]) };
+        if (a is PAnd aa)
+        {
+            if (b is PAnd bb)
+            {
+                var merged = new Pred[aa.Items.Length + bb.Items.Length];
+                aa.Items.CopyTo(merged, 0);
+                bb.Items.CopyTo(merged, aa.Items.Length);
+                return new PAnd(merged);
+            }
+
+            var appended = new Pred[aa.Items.Length + 1];
+            aa.Items.CopyTo(appended, 0);
+            appended[aa.Items.Length] = b;
+            return new PAnd(appended);
+        }
+
+        if (b is PAnd bAnd)
+        {
+            var prepended = new Pred[bAnd.Items.Length + 1];
+            prepended[0] = a;
+            bAnd.Items.CopyTo(prepended, 1);
+            return new PAnd(prepended);
+        }
+
+        return new PAnd([a, b]);
     }
+
+    private static Pred And(Pred a, Pred b, Pred c) => And(And(a, b), c);
+
+    private static Pred Or(Pred a, Pred b)
+    {
+        if (a is PConst ca)
+        {
+            return ca.Value ? _true : b;
+        }
+
+        if (b is PConst cb)
+        {
+            return cb.Value ? _true : a;
+        }
+
+        if (a is POr aa)
+        {
+            if (b is POr bb)
+            {
+                var merged = new Pred[aa.Items.Length + bb.Items.Length];
+                aa.Items.CopyTo(merged, 0);
+                bb.Items.CopyTo(merged, aa.Items.Length);
+                return new POr(merged);
+            }
+
+            var appended = new Pred[aa.Items.Length + 1];
+            aa.Items.CopyTo(appended, 0);
+            appended[aa.Items.Length] = b;
+            return new POr(appended);
+        }
+
+        if (b is POr bOr)
+        {
+            var prepended = new Pred[bOr.Items.Length + 1];
+            prepended[0] = a;
+            bOr.Items.CopyTo(prepended, 1);
+            return new POr(prepended);
+        }
+
+        return new POr([a, b]);
+    }
+
+    private static Pred Or(Pred a, Pred b, Pred c) => Or(Or(a, b), c);
 }

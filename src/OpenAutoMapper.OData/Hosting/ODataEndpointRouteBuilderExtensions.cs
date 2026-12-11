@@ -22,6 +22,25 @@ public static class ODataEndpointRouteBuilderExtensions
     /// </param>
     /// <exception cref="ArgumentException"><paramref name="serviceRoot"/> isn't an absolute http(s) URL without user information, a query or a fragment.</exception>
     public static ODataServiceBuilder<TSession> MapODataService<TSession>(this IEndpointRouteBuilder endpoints, string prefix, ODataLimits? limits = null, Uri? serviceRoot = null)
+        where TSession : notnull =>
+        MapCore<TSession>(endpoints, prefix, limits, serviceRoot, deferValidation: true);
+
+    /// <summary>
+    /// Maps an OData service, configures its entity sets in <paramref name="configure"/>, and validates every navigation
+    /// target synchronously before returning (so missing target entity sets fail immediately during startup, before the
+    /// host binds a port).
+    /// </summary>
+    public static ODataServiceBuilder<TSession> MapODataService<TSession>(this IEndpointRouteBuilder endpoints, string prefix, Action<ODataServiceBuilder<TSession>> configure, ODataLimits? limits = null, Uri? serviceRoot = null)
+        where TSession : notnull
+    {
+        ArgumentNullException.ThrowIfNull(configure);
+        var builder = MapCore<TSession>(endpoints, prefix, limits, serviceRoot, deferValidation: false);
+        configure(builder);
+        builder.CheckNavigations();
+        return builder;
+    }
+
+    private static ODataServiceBuilder<TSession> MapCore<TSession>(IEndpointRouteBuilder endpoints, string prefix, ODataLimits? limits, Uri? serviceRoot, bool deferValidation)
         where TSession : notnull
     {
         ArgumentNullException.ThrowIfNull(endpoints);
@@ -33,6 +52,9 @@ public static class ODataEndpointRouteBuilderExtensions
             throw new ArgumentException("The service root must be an absolute http or https URL without user information, a query or a fragment.", nameof(serviceRoot));
         }
 
+        var effectiveLimits = limits ?? ODataLimits.Default;
+        effectiveLimits.Validate();
+
         var normalized = "/" + prefix.Trim('/');
         if (normalized == "/")
         {
@@ -40,7 +62,7 @@ public static class ODataEndpointRouteBuilderExtensions
         }
 
         var group = endpoints.MapGroup(normalized);
-        var builder = new ODataServiceBuilder<TSession>(endpoints.ServiceProvider, group, normalized, limits ?? ODataLimits.Default, serviceRoot);
+        var builder = new ODataServiceBuilder<TSession>(endpoints.ServiceProvider, group, normalized, effectiveLimits, serviceRoot, deferValidation);
         group.MapGet("", new RequestDelegate(builder.WriteServiceDocumentAsync));
         group.MapGet("/$metadata", new RequestDelegate(builder.WriteMetadataAsync));
         return builder;

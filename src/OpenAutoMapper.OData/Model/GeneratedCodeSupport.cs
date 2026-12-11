@@ -48,7 +48,7 @@ public static class GeneratedCodeSupport
     /// <summary>An Edm.Date: yyyy-MM-dd.</summary>
     public static void WriteDate(Utf8JsonWriter writer, JsonEncodedText name, DateOnly value)
     {
-        Span<char> text = stackalloc char[10];
+        Span<byte> text = stackalloc byte[10];
         value.TryFormat(text, out var length, "yyyy-MM-dd", CultureInfo.InvariantCulture);
         writer.WriteString(name, text[..length]);
     }
@@ -56,17 +56,17 @@ public static class GeneratedCodeSupport
     /// <summary>An Edm.TimeOfDay: HH:mm:ss, with the fraction of a second when it isn't zero.</summary>
     public static void WriteTimeOfDay(Utf8JsonWriter writer, JsonEncodedText name, TimeOnly value)
     {
-        Span<char> text = stackalloc char[16];
+        Span<byte> text = stackalloc byte[16];
         value.TryFormat(text, out var length, "HH:mm:ss.FFFFFFF", CultureInfo.InvariantCulture);
         writer.WriteString(name, text[..length]);
     }
 
     /// <summary>
-    /// An enum value as OData JSON writes it (<see cref="ODataEnumType.Format"/>): a member's name, a flags combination
+    /// An enum value as OData JSON writes it (<see cref="ODataEnumType.WriteJson"/>): a member's name, a flags combination
     /// as names joined by commas, else the number in a string, as OData allows.
     /// </summary>
     public static void WriteEnum(Utf8JsonWriter writer, JsonEncodedText name, DbDataReader reader, int ordinal, ODataEnumType type) =>
-        writer.WriteString(name, type.Format(ReadEnum(reader, ordinal)));
+        type.WriteJson(writer, name, ReadEnum(reader, ordinal));
 
     /// <summary>The number an enum column holds, whatever integer type the database returns it as.</summary>
     private static long ReadEnum(DbDataReader reader, int ordinal) => Type.GetTypeCode(reader.GetFieldType(ordinal)) switch

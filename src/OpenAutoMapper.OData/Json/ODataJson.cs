@@ -102,57 +102,146 @@ internal static class ODataJson
     }
 }
 
-/// <summary>An <see cref="IBufferWriter{T}"/> over arrays rented from <see cref="ArrayPool{T}.Shared"/>.</summary>
+/// <summary>
+/// A chunked <see cref="IBufferWriter{T}"/> over arrays rented from <see cref="ArrayPool{T}.Shared"/>: stays below the
+/// Large Object Heap threshold (64 KiB chunks) even for multi-megabyte responses, enforces a byte budget before renting
+/// past it, and clears written bytes on return so tenant payloads never linger in the shared pool.
+/// </summary>
 internal sealed class PooledBufferWriter : IBufferWriter<byte>, IDisposable
 {
-    private byte[] _buffer;
+    private const int DefaultChunkSize = 64 * 1024;
+    private readonly Action<long>? _checkTotalBytes;
+    private List<(byte[] Buffer, int Length)>? _completed;
+    private byte[] _current;
     private int _written;
+    private long _completedBytes;
 
-    public PooledBufferWriter(int initialCapacity = 16 * 1024)
+    public PooledBufferWriter(int initialCapacity = 16 * 1024, Action<long>? checkTotalBytes = null)
     {
-        _buffer = ArrayPool<byte>.Shared.Rent(initialCapacity);
+        _current = ArrayPool<byte>.Shared.Rent(initialCapacity);
+        _checkTotalBytes = checkTotalBytes;
     }
 
-    public ReadOnlyMemory<byte> WrittenMemory => _buffer.AsMemory(0, _written);
+    public long TotalBytes => _completedBytes + _written;
 
-    public int WrittenCount => _written;
+    public int WrittenCount => (int)TotalBytes;
 
-    public void Advance(int count) => _written += count;
+    /// <summary>Zero-copy when the response fits in one chunk (the common case); joins chunks otherwise (tests).</summary>
+    public ReadOnlyMemory<byte> WrittenMemory
+    {
+        get
+        {
+            if (_completed is null || _completed.Count == 0)
+            {
+                return _current.AsMemory(0, _written);
+            }
+
+            var all = new byte[TotalBytes];
+            var offset = 0;
+            foreach (var (buf, len) in _completed)
+            {
+                buf.AsSpan(0, len).CopyTo(all.AsSpan(offset));
+                offset += len;
+            }
+
+            _current.AsSpan(0, _written).CopyTo(all.AsSpan(offset));
+            return all;
+        }
+    }
+
+    public void Advance(int count)
+    {
+        _written += count;
+        _checkTotalBytes?.Invoke(_completedBytes + _written);
+    }
 
     public Memory<byte> GetMemory(int sizeHint = 0)
     {
         Ensure(sizeHint);
-        return _buffer.AsMemory(_written);
+        return _current.AsMemory(_written);
     }
 
     public Span<byte> GetSpan(int sizeHint = 0)
     {
         Ensure(sizeHint);
-        return _buffer.AsSpan(_written);
+        return _current.AsSpan(_written);
+    }
+
+    public async Task WriteToAsync(Stream stream, CancellationToken ct)
+    {
+        if (_completed is not null)
+        {
+            for (var i = 0; i < _completed.Count; i++)
+            {
+                var (buf, len) = _completed[i];
+                if (len > 0)
+                {
+                    await stream.WriteAsync(buf.AsMemory(0, len), ct).ConfigureAwait(false);
+                }
+            }
+        }
+
+        if (_written > 0)
+        {
+            await stream.WriteAsync(_current.AsMemory(0, _written), ct).ConfigureAwait(false);
+        }
     }
 
     private void Ensure(int sizeHint)
     {
-        var needed = _written + Math.Max(sizeHint, 1);
-        if (needed <= _buffer.Length)
+        var needed = Math.Max(sizeHint, 1);
+        if (needed > 1024)
+        {
+            _checkTotalBytes?.Invoke(_completedBytes + _written + needed);
+        }
+
+        if (_written + needed <= _current.Length)
         {
             return;
         }
 
-        var bigger = ArrayPool<byte>.Shared.Rent(Math.Max(needed, _buffer.Length * 2));
-        _buffer.AsSpan(0, _written).CopyTo(bigger);
-        ArrayPool<byte>.Shared.Return(_buffer);
-        _buffer = bigger;
+        _checkTotalBytes?.Invoke(_completedBytes + _written + needed);
+        if (_written > 0)
+        {
+            (_completed ??= []).Add((_current, _written));
+            _completedBytes += _written;
+        }
+        else if (_current.Length > 0)
+        {
+            ArrayPool<byte>.Shared.Return(_current);
+        }
+
+        var nextSize = Math.Max(needed, DefaultChunkSize);
+        _current = ArrayPool<byte>.Shared.Rent(nextSize);
+        _written = 0;
     }
 
     public void Dispose()
     {
-        var buffer = _buffer;
-        _buffer = [];
-        _written = 0;
-        if (buffer.Length > 0)
+        if (_completed is { } completed)
         {
-            ArrayPool<byte>.Shared.Return(buffer);
+            _completed = null;
+            for (var i = 0; i < completed.Count; i++)
+            {
+                var (buf, len) = completed[i];
+                buf.AsSpan(0, len).Clear();
+                ArrayPool<byte>.Shared.Return(buf);
+            }
+        }
+
+        var current = _current;
+        var written = _written;
+        _current = [];
+        _written = 0;
+        _completedBytes = 0;
+        if (current.Length > 0)
+        {
+            if (written > 0)
+            {
+                current.AsSpan(0, written).Clear();
+            }
+
+            ArrayPool<byte>.Shared.Return(current);
         }
     }
 }
