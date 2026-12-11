@@ -19,7 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Not in 1.3.0: querying without HTTP (`ODataQuery.Parse`, `ToListAsync`, `MapGetWithODataErrors` and a generated reader were built, then removed before release; deferred, ADR 0004 D5).
   - Native AOT: the packages are `IsAotCompatible`, and an app on PostgreSQL publishes with no trim or AOT warning. An app on SQL Server carries only Microsoft.Data.SqlClient's own warnings.
   - Diagnostics OMODATA001–OMODATA010 (errors) for `[ODataEntity]` types: not partial, generic, no key, a member type OData can't expose, two members with one OData name, static or abstract, a name that isn't an OData identifier, a navigation without a usable foreign key, two types with one OData name. (OMODATA007, no constructor a reader could call, was retired before release.) A type with errors in its members still implements `IODataEntity<T>` with members that throw, so its error is the build's only one.
-- `[Sql]` methods may return `SqlSource<T>` (ADR 0004 D3), the base query OData composes around: synchronous, on `SqlServerSession` or `PostgresSession`. Both generators check that the SQL is a single `SELECT` (OMSQL023) without `ORDER BY`, `TOP`, `LIMIT`, `OFFSET`/`FETCH` or `INTO` at its top level (OMSQL024), bind its columns to `T`'s OData members by the existing name rules (the OData generator's member rule: public readable properties, computed ones included, without `[ODataIgnore]` or `[JsonIgnore]`; navigation members bind to no column; OMSQL011 suggests `[ODataIgnore]`, and `[SqlIgnore]` on such a member is the new error OMSQL025), and emit a description with the SQL cut at its parameters and each column's store type and nullability. SQL Server moves a `WITH` list before the composed `SELECT`, its CTEs renamed with a prefix per method, together with the references SQL Server binds to them. In such a base a table name without a schema must be spelled exactly as a CTE in scope (trailing spaces aside), or it is error OMSQL026: qualify the tables (`dbo.orders`). OMSQL027 refuses a CTE name the prefix would push past 128 characters, and OMSQL028 two CTEs whose names are equal ignoring case. An undescribed PostgreSQL source throws when called (OMSQL021 says so). `oam sql prepare` and `oam sql verify` cover these methods like any other.
+- `[Sql]` methods may return `SqlSource<T>` (ADR 0004 D3), the base query OData composes around: synchronous, on `SqlServerSession` or `PostgresSession`. Both generators check that the SQL is a single `SELECT` (OMSQL023; on SQL Server, top-level `WITH` CTEs are refused because SQL Server cannot nest a CTE in a derived table — rewrite as a derived table, view, or inline table-valued function) without `ORDER BY`, `TOP`, `LIMIT`, `OFFSET`/`FETCH`, `INTO`, `FOR` or `OPTION` at its top level (OMSQL024), bind its columns to `T`'s OData members by the existing name rules (the OData generator's member rule: public readable properties, computed ones included, without `[ODataIgnore]` or `[JsonIgnore]`; navigation members bind to no column; OMSQL011 suggests `[ODataIgnore]`, and `[SqlIgnore]` on such a member is the new error OMSQL025), and emit a description with the SQL cut at its parameters and each column's store type and nullability. PostgreSQL nests `WITH` CTEs as written; an undescribed PostgreSQL source throws when called (OMSQL021 says so). `oam sql prepare` and `oam sql verify` cover these methods like any other.
 - `OpenAutoMapper.Sql.Composition`: the composition contract the generated `SqlSource<T>` code and the OData composer share (`ISqlDialect`, `SqlSourceDescription`, `SqlSourceColumn`, `SqlValue`, ...), hidden from IntelliSense as plumbing. `PostgresDialect` and `SqlServerDialect` implement it: quoting, paging, function and aggregate templates, typed parameters, timeouts, and one round trip per request. A value compared with a column is sent at the column's width when it fits (an `int` enum over a `smallint` column is a `short` on PostgreSQL, which `NpgsqlSlimDataSourceBuilder` writes without extra conversions), else as a wider type.
 - Sample `OpenAutoMapper.Samples.OData`: a minimal API over PostgreSQL and SQL Server with nested `$expand`, a computed member and optional JWT, published with Native AOT and run in CI against both databases (`eng/odata-sample-ci.sh` with `eng/odata-harness/`: a query corpus on each provider, parity between them, hand-written SQL, fuzzing, JWT). `eng/odata-aot-probe.sh` publishes and runs the generator's code under Native AOT on every OS. The release dry run packs and checks the OData package, and the package smoke test builds and runs a consumer of `OpenAutoMapper.OData`, the mapper and the SQL Server provider (each generator an analyzer once).
 
@@ -28,23 +28,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - OData (ADR 0004 D8), from a security review of the 1.3.0 OData support: the cost of a request is bounded and client
   input yields a 400 that names the reason, never a 500. SQL Server's `indexof` no longer writes its arguments twice
   (nested calls doubled the SQL per level), and new limits cap function nesting (fixed at 8), composed SQL
-  (`MaxSqlLength`), any/all operators and parameters per round trip, and the rows and bytes of a response
-  (`MaxResponseRows`, `MaxResponseBytes`). `MaxNodeCount` covers the whole request, `in` lists, `$apply` steps and
-  aggregates (with their aliases) and `$orderby` keys included. `@odata.context` and `@odata.nextLink` no longer come from the `Host` header: they are path-absolute unless
-  `MapODataService` is given a `serviceRoot`, which may hold no user information. Timeouts are a 503, and so is a
-  connection pool with no free connection in time (with `Retry-After`, logged as one warning line, not a 500 with a
-  stack trace). Option names compare ignoring ASCII case only. LIKE escapes with `!`. PostgreSQL sends the CLR's date
-  boundaries as dates, not ±infinity. Sets and navigation targets are matched by CLR type, not by OData name, and a
-  hoisted SQL Server CTE can no longer hide a table another base query names. A reference SQL Server binds to a hoisted
-  CTE is renamed with it under every database collation: in a base query with a `WITH`, a table name without a schema
-  that isn't spelled exactly as a CTE fails the build (OMSQL026), so it can't read the table without the CTE's tenant
-  filter; spellings a collation equates (`æ`/`ae`, kana, small capitals, ignorable characters) no longer slip through,
-  and the result no longer depends on the build host's globalization data. SQL Server ignores the server, database and
-  schema in front of a name that starts with `#`, so a qualified `tempdb..#x` referred to a CTE named `#x` and, not
-  renamed, read a temporary table in the composed query (a global one perhaps another session's): in such a base a
-  CTE whose name starts with `#`, and a table name whose last part does, qualified or not, are now OMSQL026 too. A
-  trailing `FOR SYSTEM_TIME` clause of a table without an alias, which the T-SQL parser leaves outside the query and
-  the composed query lost, is now OMSQL023, as is any other text after the query but whitespace, comments and `;`.
+  (`MaxSqlLength`), total `$expand` items (`MaxExpandCount`), `$skip` (`MaxSkip`), any/all operators and parameters per
+  round trip, and the rows and bytes of a response (`MaxResponseRows`, `MaxResponseBytes`, enforced incrementally in a
+  chunked pooled writer that clears buffers on return). `MaxNodeCount` covers the whole request, `in` lists, `$apply`
+  steps and aggregates (with their aliases) and `$orderby` keys included. `@odata.context` and `@odata.nextLink` no
+  longer come from the `Host` header: they are path-absolute unless `MapODataService` is given a `serviceRoot`, which
+  may hold no user information. Timeouts (including SQL Server lock timeout 1222) are a 503, and so is a connection pool
+  with no free connection in time (with `Retry-After`, logged as one warning line, not a 500 with a stack trace). Option
+  names compare ignoring ASCII case only. LIKE escapes with `!` and never binds fixed-length `char`/`nchar`/`bpchar`
+  patterns. PostgreSQL sends the CLR's date boundaries as dates, not ±infinity. Sets and navigation targets are matched
+  by CLR type, not by OData name. On SQL Server, top-level `WITH` CTEs are forbidden on `SqlSource<T>` (OMSQL023), and a
+  trailing `FOR SYSTEM_TIME` clause of a table without an alias, which the T-SQL parser leaves outside the query and the
+  composed query lost, is OMSQL023 too, as is any other text after the query but whitespace, comments and `;`.
+- `OpenAutoMapper.Sql.SqlServer` pins `Microsoft.Bcl.Cryptography` to `10.0.16` on `net10.0`/`net11.0`, clearing
+  `GHSA-jhxf-6qff-p2jg` (`Microsoft.Bcl.Cryptography 10.0.15` pulled transitively by `Microsoft.Data.SqlClient 8.0.0`).
 
 ### Changed
 
