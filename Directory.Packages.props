@@ -79,6 +79,9 @@
 
     <!-- Benchmarks -->
     <PackageVersion Include="BenchmarkDotNet" Version="0.15.8" />
+    <!-- BenchmarkDotNet 0.15.8 (the latest) depends on Microsoft.Diagnostics.Runtime 3.1.512801, inside CVE-2026-69805
+         (before 4.1.740301); transitive pinning lifts it. Only the disassembly diagnoser loads it, which no benchmark uses. -->
+    <PackageVersion Include="Microsoft.Diagnostics.Runtime" Version="4.2.751201" />
 
     <!-- EF Core. 10.0.12 pulls SQLitePCLRaw 2.1.12, which bundles SQLite 3.53.3
          and clears GHSA-2m69-gcr7-jv3q (lib.e_sqlite3 <= 2.1.11, SQLite < 3.50.2). -->
