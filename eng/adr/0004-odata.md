@@ -1,7 +1,8 @@
 # ADR 0004 — OData over view models: one query front end, a native SQL path and an IQueryable path
 
-- **Status:** Proposed (2026-12-08; pending maintainer review). The native path is implemented on
-  `feat/1.3.0-odata` (see "Implementation results"); the IQueryable path (D4) is deferred.
+- **Status:** Accepted for 1.3.0 (2026-12-11; proposed 2026-12-08; pending maintainer review). The native path is
+  implemented on `feat/1.3.0-odata` (see "Implementation results"); the IQueryable path (D4) is deferred. The final
+  review removed SQL Server CTE hoisting: a SQL Server base query that starts with `WITH` is refused (OMSQL023, D3).
 - **Date:** 2026-12-08
 - **Scope:** a new package `OpenAutoMapper.OData`, later `OpenAutoMapper.OData.EntityFrameworkCore` (D10 as amended);
   additions to `OpenAutoMapper.Sql`, `.Sql.SqlServer`, `.Sql.Postgres` and the mapper's projection generator
@@ -212,7 +213,8 @@ The Npgsql 42601 result, OMSQL022 and the numbers come from the author's logs.
   `any`/`all`, nested too, on both providers in the sample's corpus.
 - **G2:** the native path on SQL Server (CTE hoisting, `OFFSET`/`FETCH`, typed parameters from store types,
   collation behaviour of `contains`). *Proven (P4, implementation):* including CTE hoisting, which the sample's
-  `Products` base query exercises on SQL Server, also under `$expand`. Collation decides string results (P4 lists
+  `Products` base query exercised on SQL Server, also under `$expand`. The final review removed hoisting (D3), and
+  that base is now a derived table. Collation decides string results (P4 lists
   the URLs). A SQL Server binary carries SqlClient 8.0.0's own 7 trim/AOT warnings (ADR 0001 F1), so it isn't
   warning-free.
 - **G3:** a base query with its own parameters (composed numbering after them). *Proven (P4)* on both providers.
@@ -285,8 +287,9 @@ The Npgsql 42601 result, OMSQL022 and the numbers come from the author's logs.
     `[JsonIgnore]`, computed ones included; each needs a column (OMSQL011, which suggests `[ODataIgnore]`), and
     `[SqlIgnore]` on one is an error (OMSQL025). Navigation members (D8) are exempt: they bind to no base column and are
     filled from child sources. It rejects a base with `ORDER BY`, `TOP`/`LIMIT`/`OFFSET`/`FETCH`, duplicate or unnamed
-    columns, or more than one statement, and it hoists a SQL Server CTE, renaming each base's CTEs with a prefix of
-    their own so that the WITH lists of several bases share a statement and no CTE hides a table another base names.
+    columns, or more than one statement. *Until the final review* it hoisted a SQL Server CTE, renaming each base's
+    CTEs with a prefix of their own so that the WITH lists of several bases share a statement and no CTE hides a table
+    another base names (rounds 3 to 5 below hardened it; the final review, at the end of this item, removed it).
     *Security review round 3:* a reference is renamed only where SQL Server binds it to a CTE (the query, later CTEs,
     the CTE itself), because a missed reference reads the table without the CTE's filters; a CTE name the prefix would
     push past 128 characters is error OMSQL027. *Round 4:* SQL Server compares the names under the database's
@@ -309,6 +312,12 @@ The Npgsql 42601 result, OMSQL022 and the numbers come from the author's logs.
     the base is cut at that extent, so the composed query silently lost the clause. Any token the cut leaves out other
     than whitespace, a comment, ';' or the WITH keyword is now error OMSQL023. PostgreSQL is not affected: its base is
     cut at its own lexer's statement boundary.
+    *Final review (2026-12-10), as built for 1.3.0:* hoisting and the renaming are removed, and OMSQL026, OMSQL027 and
+    OMSQL028 with them. The CTE findings of rounds 3 to 5 all came from them, and their soundness rested on finding
+    every T-SQL construct that can name a CTE, in ScriptDom versions to come. A SQL Server base that starts with
+    `WITH` is now error OMSQL023: SQL Server can't nest a CTE in a derived table, so a non-recursive CTE is written as
+    a derived table, and a recursive one as a view or an inline table-valued function. The check of the text left
+    outside the query (OMSQL023) stays. PostgreSQL nests a base's `WITH` inside the derived table as written.
   - **Composition at runtime.** OData composes `SELECT <selected> FROM (<base>) AS q WHERE … ORDER BY … <paging>`.
     Every identifier comes from generated constants, and every client value is a typed parameter numbered after the
     base's own. `$count` runs in the same batch. `$apply` becomes `GROUP BY` with server-generated aliases.
@@ -418,6 +427,8 @@ The Npgsql 42601 result, OMSQL022 and the numbers come from the author's logs.
     - At most 2,000 parameters per round trip (fixed: SQL Server refuses more than 2,100).
     - MaxResponseRows 25,000 (the page and every expanded row; each child statement returns at most one more) and
       MaxResponseBytes 32 MiB (the buffered JSON).
+    - *Final review:* MaxExpandCount 8 (the `$expand` items of every level together; each also costs a node of
+      MaxNodeCount) and MaxSkip 10,000. `MapODataService` validates the limits it is given.
     - Inside a lambda, any/all must start from a lambda variable (re-reading the root's collection is quadratic).
   - **Errors:** client input never produces a 500. A NUL character or a malformed literal is a 400; a limit exceeded
     is a 400 that names the limit. A query that runs past its command or statement timeout is a 503 (`QueryTimeout`),
@@ -456,16 +467,17 @@ The Npgsql 42601 result, OMSQL022 and the numbers come from the author's logs.
 ## Implementation results (2026-12-08, `feat/1.3.0-odata`)
 
 - **G4.** The PostgreSQL generator emits `SqlSource<T>` from `[SqlDescribed]` descriptions, and the SQL Server
-  generator from its ScriptDom binding, moving a base query's `WITH` list in front of the composed statement. Both
+  generator from its ScriptDom binding (which, since the final review, refuses a base that starts with `WITH`, D3). Both
   check the base rules (OMSQL023, OMSQL024) and bind navigation members to no column. The native sample
   (`samples/OpenAutoMapper.Samples.OData`) runs on their output with no hand-written stand-ins: `eng/odata-sample-ci.sh`
   publishes it with Native AOT and runs the corpus on both providers, parity, hand-written SQL and fuzzing.
 - **G5, CSDL part.** Microsoft.OData.Edm's `CsdlReader` reads the `$metadata` that `MapODataService` serves for the
   sample's view models, and its validation finds no error (`SampleMetadataTests`, on net8.0, net10.0 and net11.0). A
   live check of a running app's `$metadata` with the same reader also passes.
-- **G1, G2.** The sample's corpus (262 cases after review round 2, each on PostgreSQL and SQL Server) covers collection and single-valued
-  navigations, nested `$expand` in each combination, nested `any`/`all`, and a hoisted CTE under `$expand` on SQL
-  Server. A runtime test proves that every base query of a nested `$expand` and of nested `any`/`all` carries the
+- **G1, G2.** The sample's corpus (262 cases after review round 2, 289 after the final review, each on PostgreSQL and
+  SQL Server) covers collection and single-valued navigations, nested `$expand` in each combination, nested
+  `any`/`all`, and a base query read through a CTE on PostgreSQL and through a derived table on SQL Server (a hoisted
+  CTE until the final review), under `$expand` too. A runtime test proves that every base query of a nested `$expand` and of nested `any`/`all` carries the
   tenant parameter of the request's user.
 - **Navigations declared once.** The prototype's per-set declarations (`.Expand(navigation, source, parentKey,
   childKey)` on each entity set) were replaced before release by foreign keys in the view model (D2) and by reading
@@ -496,13 +508,21 @@ The Npgsql 42601 result, OMSQL022 and the numbers come from the author's logs.
   - Limits (D8): MaxInItems and MaxApplyTransformations removed, function nesting fixed at 8; the reviewer's inputs
     are still 400s through MaxNodeCount (tests and corpus).
   - SQL Server CTEs are renamed per base, so two hoisted WITH lists share a statement (no 501) and a CTE can't hide a
-    table of another base (an integration test runs it on SQL Server 2022).
+    table of another base (an integration test runs it on SQL Server 2022). *Removed by the final review (D3).*
   - No connection in time is a 503 with `Retry-After` (checked against PostgreSQL 18 and SQL Server 2022 with a pool
     of 1, and end to end on the Native AOT sample: the request that holds the only connection answers 200, the others
     503); a service root with user information is refused; an unmapped navigation target stops the host.
   - The sample CI after the round: 262 of 262 corpus cases on each provider and on the PostgreSQL-only binary (0 IL
     warnings); parity with 0 unexpected differences; hand-written SQL matches; 1,000 structural and 1,000 hostile
     fuzz requests per provider with no 5xx.
+
+- **Final review** (2026-12-10), as built:
+  - SQL Server CTE hoisting and its renaming are removed, with OMSQL026–OMSQL028; a SQL Server base that starts
+    with `WITH` is OMSQL023 (D3). The sample's SQL Server `Products` base is a derived table.
+  - Limits (D8): MaxExpandCount and MaxSkip are added, and `MapODataService` validates the limits it is given.
+  - The sample CI after the review: 289 of 289 corpus cases on each provider and on the PostgreSQL-only binary (0 IL
+    warnings); parity with 0 unexpected differences; hand-written SQL matches; structural and hostile fuzzing with
+    no 5xx.
 
 ## Consequences
 

@@ -33,8 +33,6 @@ internal sealed class ComposedBatch
 /// plus, in the same round trip, the count and the children of each <c>$expand</c> (restricted to the parent page's
 /// keys by a subquery over the same composed page; nested paging by <c>ROW_NUMBER() OVER (PARTITION BY child key)</c>).
 /// Identifiers come only from generated metadata and composer-made aliases; every client value is a typed parameter.
-/// A hoisted <c>WITH</c> of a base is written at the start of each statement that uses the base (several bases' lists
-/// one after the other).
 /// </summary>
 internal sealed class SqlComposer
 {

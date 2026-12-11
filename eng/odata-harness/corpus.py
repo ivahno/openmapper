@@ -459,8 +459,8 @@ CASES = [
 
 # =====================================================================================================================
 # Beyond the prototype (ADR 0004 D6): every value kind, enums stored as numbers (flags with `has`), arithmetic, string,
-# date and math functions, parameter aliases, single-valued and nested navigations, and a hoisted CTE (Products on SQL
-# Server). Expected results come from the seed model.
+# date and math functions, parameter aliases, single-valued and nested navigations, and a base read through a CTE
+# (Products on PostgreSQL; a derived table on SQL Server). Expected results come from the seed model.
 # =====================================================================================================================
 
 import datetime as _dt  # noqa: E402
@@ -755,7 +755,7 @@ CASES += [
     Case("err-alias-to-alias", "/odata/Orders", raw_query="%24filter=Id%20eq%20%40a&%40a=%40b&%40b=1", status=400, stage=S7),
     Case("err-alias-duplicate", "/odata/Orders", raw_query="%24filter=Id%20eq%20%40a&%40a=1&%40a=2", status=400, stage=S7),
 
-    # ---------------- stage 8: navigations (single-valued, nested $expand, a hoisted CTE) ----------------
+    # ---------------- stage 8: navigations (single-valued, nested $expand, a CTE or derived-table base) ----------------
     Case("expand-single", "/odata/Orders", {"$expand": "Customer", "$top": "8", "$select": "Id"}, stage=S8, check=single_customer),
     Case("expand-single-select", "/odata/Orders", {"$expand": "Customer($select=Name)", "$top": "5", "$select": "Id"}, stage=S8, check=customer_name_only),
     Case("err-expand-single-filter", "/odata/Orders", {"$expand": "Customer($filter=Name eq 'x')"}, status=400, stage=S8),

@@ -16,7 +16,7 @@ namespace OpenAutoMapper.Sql.IntegrationTests;
 
 /// <summary>
 /// Generated SqlSource&lt;T&gt; methods (ADR 0004 D3) against SQL Server: the base composed in the simplest way OData's
-/// composer would (a hoisted WITH, then a derived table), run with its base parameters, and its columns checked against
+/// composer would (a derived table), run with its base parameters, and its columns checked against
 /// what SQL Server describes for the composed query.
 /// </summary>
 [Collection(SqlServerGroup.Name)]

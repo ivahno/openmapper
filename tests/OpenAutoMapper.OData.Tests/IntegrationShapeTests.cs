@@ -14,7 +14,7 @@ namespace OpenAutoMapper.OData.Tests;
 
 /// <summary>
 /// Shapes the real generators produce that the sample's stand-ins don't: template slots in order of first appearance (a
-/// parameter used twice, one used only in the hoisted WITH), an entity type built anew on each access, and a column of
+/// parameter used twice, and a trailing line comment), an entity type built anew on each access, and a column of
 /// unknown nullability under a non-nullable member.
 /// </summary>
 public class IntegrationShapeTests

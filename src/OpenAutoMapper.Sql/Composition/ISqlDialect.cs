@@ -235,7 +235,7 @@ public sealed class SqlWriter
         return this;
     }
 
-    /// <summary>Writes a base query (or its hoisted WITH list), each parameter slot as this scope's placeholder.</summary>
+    /// <summary>Writes a base query, each parameter slot as this scope's placeholder.</summary>
     public SqlWriter Template(SqlTemplate template, SqlParam[] values)
     {
         for (var i = 0; i < template.Slots.Length; i++)
