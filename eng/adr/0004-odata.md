@@ -1,8 +1,9 @@
 # ADR 0004 — OData over view models: one query front end, a native SQL path and an IQueryable path
 
-- **Status:** Accepted for 1.3.0 (2026-12-11; proposed 2026-12-08; pending maintainer review). The native path is
-  implemented on `feat/1.3.0-odata` (see "Implementation results"); the IQueryable path (D4) is deferred. The final
-  review removed SQL Server CTE hoisting: a SQL Server base query that starts with `WITH` is refused (OMSQL023, D3).
+- **Status:** Accepted for 1.3.0 (2026-12-11; proposed 2026-12-08). The native path is implemented on
+  `feat/1.3.0-odata` (see "Implementation results"); the IQueryable path (D4) is deferred. The final review removed
+  SQL Server CTE hoisting, which the maintainer confirmed: a SQL Server base query that starts with `WITH` is refused
+  (OMSQL023, D3).
 - **Date:** 2026-12-08
 - **Scope:** a new package `OpenAutoMapper.OData`, later `OpenAutoMapper.OData.EntityFrameworkCore` (D10 as amended);
   additions to `OpenAutoMapper.Sql`, `.Sql.SqlServer`, `.Sql.Postgres` and the mapper's projection generator
