@@ -16,7 +16,7 @@ public sealed class SqlFactAttribute : FactAttribute
     {
         if (!IsEnabled)
         {
-            Skip = $"SQL integration tests run only with {EnvironmentVariable}=1 and Docker (the Linux CI lane).";
+            Skip = $"SQL integration tests run only with {EnvironmentVariable}=1, and Docker or {SqlServerFixture.ServerEnvironmentVariable}.";
         }
     }
 

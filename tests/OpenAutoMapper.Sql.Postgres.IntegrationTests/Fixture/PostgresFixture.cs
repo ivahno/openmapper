@@ -17,20 +17,32 @@ public sealed class PgFactAttribute : FactAttribute
     {
         if (!IsEnabled)
         {
-            Skip = $"PostgreSQL integration tests run only with {EnvironmentVariable}=1 and Docker (the Linux CI lane).";
+            Skip = $"PostgreSQL integration tests run only with {EnvironmentVariable}=1, and Docker or {PostgresFixture.ServerEnvironmentVariable}.";
         }
     }
 
     public static bool IsEnabled => string.Equals(Environment.GetEnvironmentVariable(EnvironmentVariable), "1", StringComparison.Ordinal);
 }
 
-/// <summary>One PostgreSQL container per test assembly, with the synthetic schema and rows applied.</summary>
+/// <summary>
+/// One PostgreSQL container per test assembly, with the synthetic schema and rows applied. With
+/// <see cref="ServerEnvironmentVariable"/> set, an installed server is used instead of a container (the Windows lane,
+/// where Linux containers don't run).
+/// </summary>
 public sealed class PostgresFixture : IAsyncLifetime
 {
     // Pinned so results don't change under us; bump deliberately.
     public const string Image = "postgres:18";
 
+    /// <summary>
+    /// A connection string to an installed PostgreSQL whose user may create and drop databases. Each run gets a
+    /// database of its own (the target frameworks run in parallel against the one server), dropped at the end.
+    /// </summary>
+    public const string ServerEnvironmentVariable = "OAM_POSTGRES_CONNECTION";
+
     private PostgreSqlContainer? _container;
+    private string? _server;
+    private string? _database;
 
     public string ConnectionString { get; private set; } = "";
 
@@ -43,9 +55,23 @@ public sealed class PostgresFixture : IAsyncLifetime
             return;
         }
 
-        _container = new PostgreSqlBuilder(Image).WithDatabase("oam").Build();
-        await _container.StartAsync().ConfigureAwait(false);
-        ConnectionString = _container.GetConnectionString();
+        var server = Environment.GetEnvironmentVariable(ServerEnvironmentVariable);
+        if (string.IsNullOrEmpty(server))
+        {
+            _container = new PostgreSqlBuilder(Image).WithDatabase("oam").Build();
+            await _container.StartAsync().ConfigureAwait(false);
+            ConnectionString = _container.GetConnectionString();
+        }
+        else
+        {
+            var builder = new NpgsqlConnectionStringBuilder(server) { Database = "postgres" };
+            _server = builder.ConnectionString;
+            _database = "oam_" + Guid.NewGuid().ToString("N")[..8];
+            await ExecuteAsync(_server, $"CREATE DATABASE \"{_database}\"").ConfigureAwait(false);
+            builder.Database = _database;
+            ConnectionString = builder.ConnectionString;
+        }
+
         DataSource = NpgsqlDataSource.Create(ConnectionString);
         await using var connection = await DataSource.OpenConnectionAsync().ConfigureAwait(false);
         var assembly = typeof(PostgresFixture).Assembly;
@@ -68,6 +94,19 @@ public sealed class PostgresFixture : IAsyncLifetime
         {
             await _container.DisposeAsync().ConfigureAwait(false);
         }
+        else if (_server is not null)
+        {
+            NpgsqlConnection.ClearAllPools();
+            await ExecuteAsync(_server, $"DROP DATABASE IF EXISTS \"{_database}\" WITH (FORCE)").ConfigureAwait(false);
+        }
+    }
+
+    private static async Task ExecuteAsync(string connectionString, string sql)
+    {
+        await using var connection = new NpgsqlConnection(connectionString);
+        await connection.OpenAsync().ConfigureAwait(false);
+        await using var command = new NpgsqlCommand(sql, connection);
+        await command.ExecuteNonQueryAsync().ConfigureAwait(false);
     }
 }
 

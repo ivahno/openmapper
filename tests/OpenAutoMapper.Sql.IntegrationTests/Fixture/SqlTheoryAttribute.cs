@@ -9,7 +9,7 @@ public sealed class SqlTheoryAttribute : TheoryAttribute
     {
         if (!SqlFactAttribute.IsEnabled)
         {
-            Skip = $"SQL integration tests run only with {SqlFactAttribute.EnvironmentVariable}=1 and Docker (the Linux CI lane).";
+            Skip = $"SQL integration tests run only with {SqlFactAttribute.EnvironmentVariable}=1, and Docker or {SqlServerFixture.ServerEnvironmentVariable}.";
         }
     }
 }

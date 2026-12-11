@@ -24,7 +24,8 @@ public sealed class ScenarioTests(SqlServerFixture fixture)
     {
         await using var connection = await fixture.OpenAsync();
         var session = new SqlServerSession(connection);
-        await Execute(session, "DBCC FREEPROCCACHE;");
+        // This database's plans only: another run may share the server (OAM_SQLSERVER_CONNECTION).
+        await Execute(session, "ALTER DATABASE SCOPED CONFIGURATION CLEAR PROCEDURE_CACHE;");
 
         (await session.ItemBySkuAsync("SKU-0001", _ct)).Should().NotBeNull();
         await using (var nvarcharCommand = session.CreateCommand("SELECT ItemId, Sku, Name, Price, Weight, CreatedAt, ShippedOn, SyncedAt, IsActive, ExternalId, RV FROM dbo.Item WHERE Sku = @sku;"))
@@ -90,7 +91,9 @@ public sealed class ScenarioTests(SqlServerFixture fixture)
         await using var command = session.CreateCommand(
             "SELECT st.text, CAST(qp.query_plan AS nvarchar(max)) FROM sys.dm_exec_cached_plans AS cp " +
             "CROSS APPLY sys.dm_exec_sql_text(cp.plan_handle) AS st CROSS APPLY sys.dm_exec_query_plan(cp.plan_handle) AS qp " +
-            "WHERE st.text LIKE @like AND st.text NOT LIKE '%dm_exec%';");
+            "CROSS APPLY sys.dm_exec_plan_attributes(cp.plan_handle) AS pa " +
+            "WHERE pa.attribute = 'dbid' AND CAST(pa.value AS int) = DB_ID() " +
+            "AND st.text LIKE @like AND st.text NOT LIKE '%dm_exec%';");
         command.Parameters.Add(SqlServerParameters.NVarChar("@like", like, 4000));
         return (await SqlExecution.QueryListAsync(command, r => (Text: r.GetString(0), Plan: r.IsDBNull(1) ? "" : r.GetString(1)), _ct)).ToList();
     }

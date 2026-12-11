@@ -12,7 +12,8 @@ namespace OpenAutoMapper.Sql.IntegrationTests.Fixture;
 /// <summary>
 /// One SQL Server container per test assembly with the synthetic schema applied and the database
 /// marked as a fixture (extended property <c>oam.fixture = 1</c>); tools refuse to execute user SQL
-/// against databases without that marker.
+/// against databases without that marker. With <see cref="ServerEnvironmentVariable"/> set, an installed
+/// server is used instead of a container (the Windows lane, where Linux containers don't run).
 /// </summary>
 public sealed class SqlServerFixture : IAsyncLifetime
 {
@@ -20,7 +21,15 @@ public sealed class SqlServerFixture : IAsyncLifetime
     public const string Image = "mcr.microsoft.com/mssql/server:2022-CU27-ubuntu-22.04";
     public const string DatabaseName = "OamFixture";
 
+    /// <summary>
+    /// A connection string to an installed SQL Server whose login may create and drop databases. Each run gets a
+    /// database of its own (the target frameworks run in parallel against the one server), dropped at the end.
+    /// </summary>
+    public const string ServerEnvironmentVariable = "OAM_SQLSERVER_CONNECTION";
+
     private MsSqlContainer? _container;
+    private string? _server;
+    private string _database = DatabaseName;
 
     public string ConnectionString { get; private set; } = "";
 
@@ -31,17 +40,28 @@ public sealed class SqlServerFixture : IAsyncLifetime
             return;
         }
 
-        _container = new MsSqlBuilder(Image).Build();
-        await _container.StartAsync().ConfigureAwait(false);
+        SqlConnectionStringBuilder master;
+        var server = Environment.GetEnvironmentVariable(ServerEnvironmentVariable);
+        if (string.IsNullOrEmpty(server))
+        {
+            _container = new MsSqlBuilder(Image).Build();
+            await _container.StartAsync().ConfigureAwait(false);
+            master = new SqlConnectionStringBuilder(_container.GetConnectionString()) { TrustServerCertificate = true };
+        }
+        else
+        {
+            master = new SqlConnectionStringBuilder(server) { InitialCatalog = "master" };
+            _server = master.ConnectionString;
+            _database = DatabaseName + "_" + Guid.NewGuid().ToString("N")[..8];
+        }
 
-        var master = new SqlConnectionStringBuilder(_container.GetConnectionString()) { TrustServerCertificate = true };
         await using (var connection = new SqlConnection(master.ConnectionString))
         {
             await connection.OpenAsync().ConfigureAwait(false);
-            await ExecuteAsync(connection, $"CREATE DATABASE [{DatabaseName}];").ConfigureAwait(false);
+            await ExecuteAsync(connection, $"CREATE DATABASE [{_database}];").ConfigureAwait(false);
         }
 
-        master.InitialCatalog = DatabaseName;
+        master.InitialCatalog = _database;
         ConnectionString = master.ConnectionString;
 
         await using (var connection = new SqlConnection(ConnectionString))
@@ -61,6 +81,13 @@ public sealed class SqlServerFixture : IAsyncLifetime
         if (_container is not null)
         {
             await _container.DisposeAsync().ConfigureAwait(false);
+        }
+        else if (_server is not null)
+        {
+            SqlConnection.ClearAllPools();
+            await using var connection = new SqlConnection(_server);
+            await connection.OpenAsync().ConfigureAwait(false);
+            await ExecuteAsync(connection, $"ALTER DATABASE [{_database}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE [{_database}];").ConfigureAwait(false);
         }
     }
 

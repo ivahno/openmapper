@@ -176,6 +176,70 @@ jobs:
       - name: Assert PostgreSQL integration tests ran
         run: python3 eng/assert-tests-ran.py TestResults/pg 2
 
+  db-integration-windows:
+    # The SQL Server and PostgreSQL suites on Windows (SqlClient's native SNI, Npgsql on Windows), against servers
+    # installed on the runner: GitHub's Windows runners can't run the Linux containers the two jobs above use.
+    # SQL Server 2022 Developer as in the container; PostgreSQL is the runner's own (17), next to the container's 18.
+    name: SQL Integration (Windows, SQL Server and PostgreSQL)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+            11.0.x
+
+      - name: Install SQL Server 2022
+        uses: potatoqualitee/mssqlsuite@bc850f242e5fe551e36cea6fa4bed608c58fa489 # v2
+        with:
+          install: sqlengine
+          version: 2022
+          collation: SQL_Latin1_General_CP1_CI_AS
+
+      - name: Start PostgreSQL
+        env:
+          PGPASSWORD: root
+        run: |
+          $service = Get-Service -Name postgresql*
+          Set-Service -InputObject $service -StartupType Manual
+          Start-Service -InputObject $service
+          & "$env:PGBIN\psql.exe" -U postgres -c "SELECT version();"
+
+      - name: Build the SQL Server suite
+        run: dotnet build tests/OpenAutoMapper.Sql.IntegrationTests -c Release
+
+      - name: Build the PostgreSQL suite
+        run: dotnet build tests/OpenAutoMapper.Sql.Postgres.IntegrationTests -c Release
+
+      - name: Test (SQL Server 2022, installed)
+        env:
+          OAM_SQL_INTEGRATION: '1'
+          OAM_SQLSERVER_CONNECTION: Server=localhost;User Id=sa;Password=dbatools.I0;TrustServerCertificate=True
+        run: >
+          dotnet test tests/OpenAutoMapper.Sql.IntegrationTests --no-build -c Release
+          --logger trx --results-directory TestResults/sql
+
+      - name: Assert SQL Server integration tests ran
+        run: python eng/assert-tests-ran.py TestResults/sql 2
+
+      # Runs even when the SQL Server suite failed, so both suites report.
+      - name: Test (PostgreSQL, installed)
+        if: ${{ !cancelled() }}
+        env:
+          OAM_SQL_INTEGRATION: '1'
+          OAM_POSTGRES_CONNECTION: Host=localhost;Username=postgres;Password=root
+        run: >
+          dotnet test tests/OpenAutoMapper.Sql.Postgres.IntegrationTests --no-build -c Release
+          --logger trx --results-directory TestResults/pg
+
+      - name: Assert PostgreSQL integration tests ran
+        if: ${{ !cancelled() }}
+        run: python eng/assert-tests-ran.py TestResults/pg 2
+
   release-dry-run:
     name: Release Dry Run (pack + guards, no publish)
     runs-on: ubuntu-latest
