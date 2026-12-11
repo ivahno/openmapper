@@ -2,9 +2,11 @@
 <!--
   OWASP Dependency-Check suppressions (eng/dependency-check.sh). Dependency-Check matches a NuGet package to NVD
   products by name, and some packages are matched to a different product: a database client to the database server, a
-  Docker client to the Docker daemon. Each entry below suppresses one such wrong product (CPE) for named packages only,
-  so a CVE filed against the package's own product (for example cpe:/a:npgsql:npgsql) still fails the gate.
-  Reviewed 2026-12-11 with Dependency-Check 13.0.0. Add an entry only for a wrong product, with the reason.
+  Docker client to the Docker daemon. Most entries suppress one such wrong product (CPE) for named packages only, so a
+  CVE filed against the package's own product (for example cpe:/a:npgsql:npgsql) still fails the gate. Where the product
+  is right but the version isn't (SQLitePCLRaw), the entry lists the reviewed CVEs instead, so a new one still fails.
+  Reviewed 2026-12-11 with Dependency-Check 13.0.0 and the NVD API data of that day. Add an entry only for a wrong
+  product or a reviewed CVE that doesn't apply, with the reason.
 -->
 <suppressions xmlns="https://jeremylong.github.io/DependencyCheck/dependency-suppression.1.3.xsd">
   <suppress>
@@ -59,5 +61,63 @@
     ]]></notes>
     <packageUrl regex="true">^pkg:nuget/Microsoft\.SourceLink\.GitHub@.*$</packageUrl>
     <cpe>cpe:/a:github:github</cpe>
+  </suppress>
+  <suppress>
+    <notes><![CDATA[
+    SQLitePCLRaw (EF Core Sqlite, tests only) is matched to SQLite with its own version (2.1.14) as SQLite's, so every
+    "SQLite before 3.x" CVE matches. The library it bundles is SQLite 3.54.0 (2026-10-09). Of these 39 CVEs, 38 are fixed
+    before 3.54.0, and CVE-2026-119586 is in the sqlite3 command-line shell's .recover command, which the bundled library
+    doesn't contain (checked in the linux-x64, osx-arm64 and win-x64 builds). Suppressed by CVE, not by product, so a new
+    SQLite CVE still stops a release until it is reviewed. Review again when SQLitePCLRaw changes: the bundled SQLite must
+    stay 3.54.0 or later. NuGet's audit (the CI security scan) covers SQLitePCLRaw's own advisories.
+    ]]></notes>
+    <packageUrl regex="true">^pkg:nuget/SQLitePCLRaw\..*@.*$</packageUrl>
+    <cve>CVE-2015-3414</cve>
+    <cve>CVE-2015-3415</cve>
+    <cve>CVE-2015-3416</cve>
+    <cve>CVE-2015-3717</cve>
+    <cve>CVE-2015-5895</cve>
+    <cve>CVE-2015-6607</cve>
+    <cve>CVE-2016-6153</cve>
+    <cve>CVE-2017-10989</cve>
+    <cve>CVE-2018-20346</cve>
+    <cve>CVE-2018-20505</cve>
+    <cve>CVE-2018-20506</cve>
+    <cve>CVE-2018-8740</cve>
+    <cve>CVE-2019-19645</cve>
+    <cve>CVE-2019-19646</cve>
+    <cve>CVE-2020-11655</cve>
+    <cve>CVE-2020-11656</cve>
+    <cve>CVE-2020-13434</cve>
+    <cve>CVE-2020-13435</cve>
+    <cve>CVE-2020-13630</cve>
+    <cve>CVE-2020-13631</cve>
+    <cve>CVE-2020-13632</cve>
+    <cve>CVE-2020-15358</cve>
+    <cve>CVE-2022-35737</cve>
+    <cve>CVE-2023-7104</cve>
+    <cve>CVE-2025-6965</cve>
+    <cve>CVE-2025-70873</cve>
+    <cve>CVE-2026-11822</cve>
+    <cve>CVE-2026-11824</cve>
+    <cve>CVE-2026-119371</cve>
+    <cve>CVE-2026-119372</cve>
+    <cve>CVE-2026-119373</cve>
+    <cve>CVE-2026-119374</cve>
+    <cve>CVE-2026-119375</cve>
+    <cve>CVE-2026-119376</cve>
+    <cve>CVE-2026-119377</cve>
+    <cve>CVE-2026-119378</cve>
+    <cve>CVE-2026-119379</cve>
+    <cve>CVE-2026-119586</cve>
+    <cve>CVE-2026-119591</cve>
+  </suppress>
+  <suppress>
+    <notes><![CDATA[
+    Packages with "Tasks" in their name (Microsoft.Build.Tasks.Git, Microsoft.NET.ILLink.Tasks) and CommandLineParser are
+    matched to Tasks.org, an Android to-do app (CVE-2020-22475, CVE-2022-39349). No NuGet package is that app.
+    ]]></notes>
+    <packageUrl regex="true">^pkg:nuget/.*$</packageUrl>
+    <cpe>cpe:/a:tasks:tasks</cpe>
   </suppress>
 </suppressions>
