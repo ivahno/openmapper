@@ -20,13 +20,13 @@
     <PackageVersion Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="8.0.2" Condition="'$(TargetFramework)' == 'net8.0'" />
     <PackageVersion Include="Microsoft.Extensions.DependencyInjection" Version="8.0.1" Condition="'$(TargetFramework)' == 'net8.0'" />
     <PackageVersion Include="Microsoft.Extensions.Logging.Abstractions" Version="8.0.3" Condition="'$(TargetFramework)' == 'net8.0'" />
-    <PackageVersion Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="10.0.15" Condition="'$(TargetFramework)' != 'net8.0'" />
-    <PackageVersion Include="Microsoft.Extensions.DependencyInjection" Version="10.0.15" Condition="'$(TargetFramework)' != 'net8.0'" />
-    <PackageVersion Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.15" Condition="'$(TargetFramework)' != 'net8.0'" />
+    <PackageVersion Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="10.0.16" Condition="'$(TargetFramework)' != 'net8.0'" />
+    <PackageVersion Include="Microsoft.Extensions.DependencyInjection" Version="10.0.16" Condition="'$(TargetFramework)' != 'net8.0'" />
+    <PackageVersion Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.16" Condition="'$(TargetFramework)' != 'net8.0'" />
 
-    <!-- SourceLink. 10.0.401 pulls Microsoft.Build.Tasks.Git 10.0.401,
+    <!-- SourceLink. 10.0.405 pulls Microsoft.Build.Tasks.Git 10.0.405,
          which is outside GHSA-23fw-v26w-5fgq (10.0.300–10.0.301). -->
-    <PackageVersion Include="Microsoft.SourceLink.GitHub" Version="10.0.401" />
+    <PackageVersion Include="Microsoft.SourceLink.GitHub" Version="10.0.405" />
 
     <!-- SQL Server access (ADR 0001 D1): SqlClient 8.x has no net8.0 build (its netstandard2.0
          build throws PlatformNotSupportedException at runtime), so net8.0 stays on 7.1.x. -->
@@ -55,18 +55,18 @@
          scheme ASP.NET Core supports under Native AOT. TestHost: OData hosting tests. -->
     <PackageVersion Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="11.0.1" />
     <PackageVersion Include="Microsoft.AspNetCore.TestHost" Version="8.0.34" Condition="'$(TargetFramework)' == 'net8.0'" />
-    <PackageVersion Include="Microsoft.AspNetCore.TestHost" Version="10.0.15" Condition="'$(TargetFramework)' == 'net10.0'" />
+    <PackageVersion Include="Microsoft.AspNetCore.TestHost" Version="10.0.16" Condition="'$(TargetFramework)' == 'net10.0'" />
     <PackageVersion Include="Microsoft.AspNetCore.TestHost" Version="11.0.1" Condition="'$(TargetFramework)' == 'net11.0'" />
 
     <!-- Testing. xunit 2.9.3 is the latest v2; v3 is a separate package (xunit.v3). -->
     <PackageVersion Include="xunit" Version="2.9.3" />
     <PackageVersion Include="xunit.runner.visualstudio" Version="4.0.2" />
-    <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.12.0" />
+    <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
     <PackageVersion Include="coverlet.collector" Version="10.1.1" />
     <PackageVersion Include="FluentAssertions" Version="8.11.0" />
 
     <!-- oam CLI argument parsing -->
-    <PackageVersion Include="System.CommandLine" Version="2.0.9" />
+    <PackageVersion Include="System.CommandLine" Version="2.0.16" />
     <!-- Verify (snapshot testing) -->
     <PackageVersion Include="Verify.Xunit" Version="31.12.5" />
     <PackageVersion Include="Verify.SourceGenerators" Version="2.5.0" />
@@ -82,9 +82,9 @@
 
     <!-- EF Core. 10.0.12 pulls SQLitePCLRaw 2.1.12, which bundles SQLite 3.53.3
          and clears GHSA-2m69-gcr7-jv3q (lib.e_sqlite3 <= 2.1.11, SQLite < 3.50.2). -->
-    <PackageVersion Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.15" />
+    <PackageVersion Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.16" />
     <PackageVersion Include="Microsoft.EntityFrameworkCore.InMemory" Version="10.0.12" />
-    <PackageVersion Include="Microsoft.EntityFrameworkCore" Version="10.0.15" />
+    <PackageVersion Include="Microsoft.EntityFrameworkCore" Version="10.0.16" />
 
     <!-- Competitive benchmarks -->
     <PackageVersion Include="AutoMapper" Version="16.3.0" />

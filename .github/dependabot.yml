@@ -35,14 +35,17 @@ updates:
       - dependency-name: "System.CommandLine"
         update-types: ["version-update:semver-major"]
       # - Microsoft.SourceLink.GitHub 11.x: brings System.IO.Hashing 11 into every net8.0 build, which warns that it
-      #   doesn't support net8.0; not a security fix (10.0.401 already clears GHSA-23fw-v26w-5fgq).
+      #   doesn't support net8.0; not a security fix (10.0.401 and later clear GHSA-23fw-v26w-5fgq).
       - dependency-name: "Microsoft.SourceLink.GitHub"
         update-types: ["version-update:semver-major"]
       # - Npgsql: its major sets the PostgreSQL package's dependency floor (ADR 0003 D6: 9.0.x on net8.0, 10.0.x on
       #   net10.0/net11.0; Npgsql 11 needs Microsoft.Extensions 11 and has no net8.0 build). The EF Core provider is
       #   benchmarks only and follows Npgsql.
+      #   Declined patches (2026-12-11, release 1.3.1; #64): the floors themselves, 9.0.4 and 10.0.3, are what the
+      #   package declares and eng/pack-and-verify.sh checks, and the tests run at them. 9.0.5 and 10.0.4 carry no
+      #   security fix. Raise a floor deliberately; the CI security scan fails if a floor becomes vulnerable.
       - dependency-name: "Npgsql"
-        update-types: ["version-update:semver-major"]
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
       - dependency-name: "Npgsql.EntityFrameworkCore.PostgreSQL"
         update-types: ["version-update:semver-major"]
       # - AutoMapper 17.x: only the comparison tests and benchmarks use AutoMapper; not a security fix.

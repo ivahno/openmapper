@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.1] - Unreleased
+
+### Changed
+
+- Dependency updates from Dependabot, applied by hand where its pull request was wrong (#66 moved the net8.0 `Microsoft.Extensions.DependencyInjection.Abstractions` floor to 10.0.16 and added a direct `Microsoft.Extensions.Logging.Abstractions` reference to both SQL providers; neither is taken):
+  - Build and test: Microsoft.SourceLink.GitHub 10.0.405, Microsoft.NET.Test.Sdk 18.13.0, and the .NET 10.0.16 servicing release of Microsoft.Extensions.DependencyInjection, Microsoft.Extensions.DependencyInjection.Abstractions, Microsoft.Extensions.Logging.Abstractions, Microsoft.AspNetCore.TestHost, Microsoft.EntityFrameworkCore and Microsoft.EntityFrameworkCore.Sqlite (tests).
+  - The `oam` tool: System.CommandLine 2.0.16, which ships inside the tool.
+- The packages' code and dependency floors are the same as in 1.3.0. Npgsql stays at 9.0.4 (net8.0) and 10.0.3 (net10.0, net11.0) (ADR 0003 D6): 9.0.5 and 10.0.4 carry no security fix, and Dependabot no longer proposes Npgsql minor or patch updates (the reason is in `.github/dependabot.yml`).
+
+### Security
+
+- `dotnet package list --vulnerable --include-transitive` reports no vulnerable package in the repository. `Microsoft.Bcl.Cryptography` 10.0.16 (GHSA-jhxf-6qff-p2jg, CVE-2026-128145) is in 1.3.0.
+
 ## [1.3.0] - 2026-12-11
 
 ### Added
