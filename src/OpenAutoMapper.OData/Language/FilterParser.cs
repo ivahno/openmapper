@@ -14,6 +14,9 @@ internal sealed class ExpressionBudget(ODataLimits limits)
 {
     public ODataLimits Limits { get; } = limits;
 
+    /// <summary>The zone of DateTime members (null: UTC, as 1.3.1), for literals and now() compared with them.</summary>
+    public ODataTimeZone? DateTimeZone { get; init; }
+
     public int Nodes { get; set; }
 
     public int AnyAll { get; set; }
@@ -111,6 +114,7 @@ internal sealed class FilterParser
     private readonly Scope _scope;
     private readonly ExpressionBudget _budget;
     private readonly ODataLimits _limits;
+    private readonly ODataTimeZone? _zone;
     private readonly IReadOnlyDictionary<string, string> _aliases;
     private List<Scope>? _lambdas;
     private Lexer _lx;
@@ -124,6 +128,7 @@ internal sealed class FilterParser
         _scope = scope;
         _budget = budget;
         _limits = budget.Limits;
+        _zone = budget.DateTimeZone;
         _aliases = aliases;
     }
 
@@ -912,8 +917,37 @@ internal sealed class FilterParser
             throw _lx.Error("TypeError", $"Cannot compare {lt.Describe()} with {rt.Describe()}");
         }
 
+        if (_zone is not null && IsWallClock(lt) != IsWallClock(rt) && IsInstant(lt) != IsInstant(rt))
+        {
+            // A DateTime member holds wall-clock time in the service's zone: now() becomes the database's current time in
+            // that zone; another DateTimeOffset value would have to be converted on every row (Microsoft.AspNetCore.OData
+            // refuses this comparison too).
+            if (left is FuncExpr { Function: ScalarFunction.Now })
+            {
+                left = LocalNow(left.Type.Nullable);
+            }
+            else if (right is FuncExpr { Function: ScalarFunction.Now })
+            {
+                right = LocalNow(right.Type.Nullable);
+            }
+            else
+            {
+                throw ODataException.NotSupported($"Comparing a DateTime member (local time in {_zone.Zone.Id}) with an Edm.DateTimeOffset value other than a literal or now()", _lx.Target);
+            }
+        }
+
         return new CompareExpr(left, op, right);
     }
+
+    private static bool IsWallClock(ExprType t) => t.IsValue && t.Enum is null && t.Kind == ValueKind.DateTime;
+
+    private static bool IsInstant(ExprType t) => t.IsValue && t.Enum is null && t.Kind == ValueKind.DateTimeOffset;
+
+    /// <summary>
+    /// now() as the service zone's wall-clock time: the database server's clock in the zone (the composer adds the zone's
+    /// current offset to it, or keeps now() for a column that holds instants).
+    /// </summary>
+    private static FuncExpr LocalNow(bool nullable) => new(ScalarFunction.LocalNow, [], new ExprType(false, ValueKind.DateTime, null, false, nullable));
 
     private static bool Compatible(ExprType a, ExprType b)
     {
@@ -981,6 +1015,8 @@ internal sealed class FilterParser
 
             // A double beyond Edm.Single's range stays a double: as a float it would be infinite.
             (ValueKind.Single, ValueKind.Double) => float.IsFinite((float)v.Dbl) ? SqlValue.Of((float)v.Dbl) : v,
+            // With a zone the instant is kept too: a column that holds instants (timestamptz) is compared with it.
+            (ValueKind.DateTime, ValueKind.DateTimeOffset) when _zone is { } zone => SqlValue.Of(zone.ToWallClock(v.Time)),
             (ValueKind.DateTime, ValueKind.DateTimeOffset) => SqlValue.Of(v.Time.UtcDateTime),
             (ValueKind.DateTimeOffset, ValueKind.DateOnly) or (ValueKind.DateTime, ValueKind.DateOnly) =>
                 throw _lx.Error("TypeError", $"Cannot compare {target.Describe()} with an Edm.Date literal; use a DateTimeOffset such as {v.DateOnly.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}T00:00:00Z"),
@@ -988,7 +1024,9 @@ internal sealed class FilterParser
             var (t, k) when t == k => v,
             _ => throw _lx.Error("TypeError", $"Cannot compare {target.Describe()} with an {EdmTypes.Of(v.Kind)} literal"),
         };
-        return new LiteralExpr(result);
+        return target.Kind == ValueKind.DateTime && v.Kind == ValueKind.DateTimeOffset && _zone is not null
+            ? new LiteralExpr(result) { Instant = v.Time }
+            : new LiteralExpr(result);
     }
 
     /// <summary>The integer in <paramref name="kind"/> when it fits, else null (the literal then keeps Edm.Int64).</summary>

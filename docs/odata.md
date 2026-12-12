@@ -504,12 +504,56 @@ Server) in it match themselves.
   both providers. An order created at `2026-01-02T23:30:00-05:00` has `day(CreatedAt) eq 3`.
 - PostgreSQL returns `timestamptz` values in UTC (`"2026-01-03T04:30:00+00:00"`). SQL Server returns a `datetimeoffset`
   with the offset it was stored with.
-- A `DateTime` member is an `Edm.DateTimeOffset` at offset zero: it is written with `+00:00`, and a `DateTimeOffset`
-  literal compared with it is converted to UTC.
+- A `DateTime` member is an `Edm.DateTimeOffset`. By default it holds UTC: it is written with `+00:00`, and a
+  `DateTimeOffset` literal compared with it is converted to UTC. For columns that hold local wall-clock time, set the
+  service's time zone (below).
 - A `Date` literal can't be compared with a date-time member: write `CreatedAt ge 2026-01-01T00:00:00Z`.
 - `DateOnly` is written as `2026-01-02`, and `TimeOnly` as `13:20:00`, with the fraction of a second when there is one.
 - `now()` is the database server's clock: `now()` on PostgreSQL (the start of the transaction) and
   `SYSDATETIMEOFFSET()` on SQL Server.
+
+#### `DateTime` members in a time zone
+
+When `DateTime` columns hold wall-clock time in a time zone (an application that stored `DateTime.Now`, or a legacy
+schema), give the service that zone:
+
+```csharp
+var odata = app.MapODataService<SqlServerSession>("/odata", new ODataServiceOptions
+{
+    DateTimeZone = TimeZoneInfo.FindSystemTimeZoneById("America/Los_Angeles"),
+});
+```
+
+For the service's `DateTime` and `DateTime?` members:
+
+- A value is written at the zone's offset for that time: `2026-12-11T08:00:00` is `"2026-12-11T08:00:00-08:00"`, and
+  `2026-07-01T08:00:00` is `"2026-07-01T08:00:00-07:00"`. A time that a DST change skips or repeats takes the standard
+  offset, as `TimeZoneInfo.GetUtcOffset` gives it: `2026-11-01T01:30:00`, which occurs twice in Los Angeles, is written
+  `-08:00`. A value within hours of `0001-01-01` or `9999-12-31` that the offset would move outside `DateTimeOffset`'s
+  range is written at offset zero.
+- A `DateTimeOffset` literal compared with the member (`eq`, `ne`, `gt`, `ge`, `lt`, `le`, `in`, in `$filter`,
+  `$apply`'s `filter`, `$expand` options and `any`/`all`) is converted to the zone's wall-clock time and sent as the
+  member's type: the grid's day `Stamp ge 2026-12-11T00:00:00-08:00 and Stamp lt 2026-12-12T00:00:00-08:00` selects the
+  rows stored on 2026-12-11 between midnight and midnight. The column is compared as stored, so its indexes are used.
+- `now()` compared with the member is the database server's clock in the zone: its UTC time plus the zone's current
+  offset, which the service takes when it composes the request (`DATEADD(second, @p, SYSUTCDATETIME())` on SQL Server,
+  `((now() AT TIME ZONE 'UTC') + make_interval(secs => $1))` on PostgreSQL). No zone id is sent to the database, so any
+  zone works, a custom one too.
+- `year`, `month`, `day`, `hour`, `minute`, `second`, `date` and `time` of the member are those of the stored value.
+  Those of `now()` stay UTC's (as on Microsoft's stack): `date(Stamp) eq date(now())` compares the zone's date with
+  UTC's; compare with literals for the zone's day.
+- Comparing the member with a `DateTimeOffset` member (`Stamp gt CreatedAt`) is a 400: one side would have to be
+  converted on every row. Compare each with a literal instead. (Microsoft.AspNetCore.OData refuses it too.)
+- A `DateTime` member whose column holds instants (PostgreSQL's `timestamp with time zone`, which Npgsql reads as a
+  `DateTime` with `Kind` `Utc`) is written as its instant shown in the zone, as Microsoft.AspNetCore.OData writes such
+  values, and literals and `now()` are compared with it as instants, as without a zone; so are `$apply`'s `min` and
+  `max` of it. The column's store type decides (from the base query's description): one without a store type is taken
+  for wall-clock time.
+- `$metadata` and `$orderby` don't change. `DateTimeOffset`, `Date` and `TimeOfDay` members aren't affected.
+
+A zone with UTC's rules behaves exactly as no zone. These rules are Microsoft.AspNetCore.OData's with
+`ODataOptions.TimeZone` set to the same zone; a parity suite (`tests/OpenAutoMapper.OData.Parity.Tests`) runs the same
+requests against both stacks, on both databases, in four zones, over rows at the DST changes.
 
 ### Enums
 

@@ -44,10 +44,10 @@ internal sealed class ODataSqlQuery<T>
     /// Parses a request's options against <typeparamref name="T"/>'s member table. Every client mistake is an
     /// <see cref="ODataException"/>.
     /// </summary>
-    internal static ODataQueryPlan Parse(IReadOnlyList<KeyValuePair<string, string>> raw, ODataRequestKind kind, string? key, ODataLimits limits)
+    internal static ODataQueryPlan Parse(IReadOnlyList<KeyValuePair<string, string>> raw, ODataRequestKind kind, string? key, ODataLimits limits, ODataTimeZone? zone = null)
     {
         var (options, aliases) = ODataParser.Collect(raw);
-        return ODataParser.Parse(T.EntityType, options, aliases, kind, key, limits);
+        return ODataParser.Parse(T.EntityType, options, aliases, kind, key, limits, zone);
     }
 
     /// <summary>The statements of one round trip (tests and logs).</summary>
@@ -318,13 +318,13 @@ internal sealed class ODataSqlQuery<T>
         {
             foreach (var (m, ordinal) in batch.Page.ApplyColumns)
             {
-                ODataJson.WriteMember(w, r, ordinal, m);
+                ODataJson.WriteMember(w, r, ordinal, m, Plan.DateTimeZone);
             }
 
             return;
         }
 
-        T.WriteSelected(w, r, batch.Page.Ordinals);
+        ODataJson.WriteSelected<T>(w, r, batch.Page.Ordinals, Plan.DateTimeZone);
         for (var i = 0; i < roots.Length; i++)
         {
             roots[i].WriteFor(w, r, batch.Page.ParentKeyOrdinals[i]);

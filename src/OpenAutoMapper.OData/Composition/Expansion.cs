@@ -1,6 +1,7 @@
 using System.Buffers;
 using System.Data.Common;
 using System.Text.Json;
+using OpenAutoMapper.OData.Json;
 using OpenAutoMapper.OData.Language;
 using OpenAutoMapper.Sql;
 using OpenAutoMapper.Sql.Composition;
@@ -130,6 +131,9 @@ internal sealed class ChildLayout(int[] ordinals, int keyOrdinal, int rowNumberO
 
     /// <summary>Aligned with the node's nested expansions: this row's parent key for each.</summary>
     public int[] NestedKeyOrdinals { get; } = nestedKeyOrdinals;
+
+    /// <summary>The service's zone for DateTime members (null: UTC).</summary>
+    public ODataTimeZone? DateTimeZone { get; init; }
 }
 
 /// <summary>
@@ -406,7 +410,7 @@ internal sealed class CollectionBuffer<TChild>(ExpandNode node, ChildLayout layo
             }
 
             w.WriteStartObject();
-            TChild.WriteSelected(w, reader, layout.Ordinals);
+            ODataJson.WriteSelected<TChild>(w, reader, layout.Ordinals, layout.DateTimeZone);
             for (var i = 0; i < nested.Length; i++)
             {
                 nested[i].WriteFor(w, reader, layout.NestedKeyOrdinals[i]);
@@ -461,7 +465,7 @@ internal sealed class CollectionBuffer<TChild>(ExpandNode node, ChildLayout layo
         var before = extra.WrittenCount;
         using var w = new Utf8JsonWriter(extra);
         w.WriteStartObject();
-        TChild.WriteSelected(w, reader, layout.Ordinals);
+        ODataJson.WriteSelected<TChild>(w, reader, layout.Ordinals, layout.DateTimeZone);
         for (var i = 0; i < nested.Length; i++)
         {
             nested[i].WriteFor(w, reader, layout.NestedKeyOrdinals[i]);
@@ -536,7 +540,7 @@ internal sealed class SingleBuffer<TChild>(ExpandNode node, ChildLayout layout, 
             slab.BeginSlice();
             w.Reset(slab);
             w.WriteStartObject();
-            TChild.WriteSelected(w, reader, layout.Ordinals);
+            ODataJson.WriteSelected<TChild>(w, reader, layout.Ordinals, layout.DateTimeZone);
             for (var i = 0; i < nested.Length; i++)
             {
                 nested[i].WriteFor(w, reader, layout.NestedKeyOrdinals[i]);

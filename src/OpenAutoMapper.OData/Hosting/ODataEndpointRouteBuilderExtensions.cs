@@ -44,7 +44,7 @@ public static class ODataEndpointRouteBuilderExtensions
     /// every base query of the request uses it. A service mapped with <c>new ODataServiceOptions()</c> behaves as one
     /// mapped without options.
     /// </summary>
-    /// <param name="options">The service's limits and public URL.</param>
+    /// <param name="options">The service's limits, public URL and the time zone of its DateTime members.</param>
     /// <param name="configure">
     /// When given, maps the entity sets; every navigation target is then validated before this returns (missing target
     /// entity sets fail during startup, before the host binds a port), as with the configure overload without options.
@@ -105,6 +105,7 @@ public static class ODataEndpointRouteBuilderExtensions
 
         var effectiveLimits = options.Limits ?? throw new ArgumentException("The options' Limits are null.", optionsParameter);
         effectiveLimits.Validate();
+        var zone = ODataTimeZone.From(options.DateTimeZone ?? throw new ArgumentException("The options' DateTimeZone is null.", optionsParameter), optionsParameter);
 
         var normalized = "/" + prefix.Trim('/');
         if (normalized == "/")
@@ -113,7 +114,7 @@ public static class ODataEndpointRouteBuilderExtensions
         }
 
         var group = endpoints.MapGroup(normalized);
-        var builder = new ODataServiceBuilder<TSession>(endpoints.ServiceProvider, group, normalized, effectiveLimits, serviceRoot, deferValidation);
+        var builder = new ODataServiceBuilder<TSession>(endpoints.ServiceProvider, group, normalized, effectiveLimits, serviceRoot, zone, deferValidation);
         group.MapGet("", new RequestDelegate(builder.WriteServiceDocumentAsync));
         group.MapGet("/$metadata", new RequestDelegate(builder.WriteMetadataAsync));
         return builder;

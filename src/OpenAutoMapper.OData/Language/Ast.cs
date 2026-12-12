@@ -153,6 +153,12 @@ internal sealed class LiteralExpr(SqlValue? value, ODataEnumType? enumType = nul
 
     public ODataEnumType? EnumType { get; } = enumType;
 
+    /// <summary>
+    /// For a DateTimeOffset literal converted to a time zone's wall-clock time (compared with a DateTime member): the
+    /// instant it was, for a column that holds instants rather than wall-clock time.
+    /// </summary>
+    public DateTimeOffset? Instant { get; init; }
+
     public bool IsNull => Value is null;
 
     public override ExprType Type => Value is { } v ? new(false, v.Kind, EnumType, false, false) : ExprType.Null;
@@ -342,4 +348,7 @@ internal sealed class ODataQueryPlan : QueryOptions
 
     /// <summary>The limits the request was parsed under; composition and execution apply the rest of them.</summary>
     public required ODataLimits Limits { get; init; }
+
+    /// <summary>The zone of DateTime members (null: UTC, as 1.3.1): literals were converted with it, rows are written with it.</summary>
+    public ODataTimeZone? DateTimeZone { get; init; }
 }
