@@ -50,13 +50,26 @@ internal sealed record ElementModel(
     bool UseConstructor,
     EquatableArray<MemberModel> Members,
     ClrKind ScalarKind,
-    bool ScalarNullable);
+    bool ScalarNullable,
+    int? Navigations = null);
 
 /// <summary>A member of a result row. <see cref="IsComputed"/>: a SqlSource&lt;T&gt; member with no setter (<c>Display => …</c>).</summary>
-internal sealed record MemberModel(string Name, ClrKind Kind, string TypeName, bool IsNullable, bool NullableKnown, bool IsIgnored = false, bool HasDefaultValue = false, ClrKind ElementKind = ClrKind.Unsupported, bool IsComputed = false);
+/// <see cref="IsNavigation"/>: its type is a class or interface that isn't a supported scalar, or a collection of one;
+/// <see cref="IgnoredAsNavigation"/>: left unbound for that reason (SqlNavigationHandling.Ignore, OMSQL026).
+/// <see cref="IsRequired"/>: a <c>required</c> property, which an object initializer must set.
+/// <see cref="StoreType"/>: a SqlSource&lt;T&gt; member's [SqlStoreType], for a column the generator can't type (1.4.0 S6).
+internal sealed record MemberModel(string Name, ClrKind Kind, string TypeName, bool IsNullable, bool NullableKnown, bool IsIgnored = false, bool HasDefaultValue = false, ClrKind ElementKind = ClrKind.Unsupported, bool IsComputed = false, bool IsNavigation = false, bool IgnoredAsNavigation = false, bool IsRequired = false, string? StoreType = null);
 
 /// <summary>A method parameter. <see cref="ElementKind"/> is the element kind of a collection (array) parameter.</summary>
-internal sealed record ParameterModel(string Name, ClrKind Kind, string TypeName, bool IsNullable, string? SqlParamStoreType, bool IsTableType, string? EnumUnderlying, ClrKind ElementKind = ClrKind.Unsupported);
+internal sealed record ParameterModel(string Name, ClrKind Kind, string TypeName, bool IsNullable, string? SqlParamStoreType, bool IsTableType, string? EnumUnderlying, ClrKind ElementKind = ClrKind.Unsupported, JsonListModel? Json = null);
+
+/// <summary>
+/// A collection parameter without a table type (1.4.0 S5): a list of scalars (<see cref="IsRows"/> false, of
+/// <see cref="ScalarKind"/>) or of rows (<see cref="Members"/>, the row type's public readable properties less
+/// <c>[SqlIgnore]</c>), sent as one JSON array (SQL Server; PostgreSQL: an array, or jsonb for rows).
+/// <see cref="Problem"/> says why it can't be sent, when it can't.
+/// </summary>
+internal sealed record JsonListModel(string ElementTypeName, ClrKind ScalarKind, bool ScalarNullable, bool IsRows, EquatableArray<MemberModel> Members, string? Problem);
 
 /// <summary>CLR shapes the generator can read and write.</summary>
 internal enum ClrKind
@@ -113,12 +126,15 @@ internal readonly struct EquatableArray<T> : IEquatable<EquatableArray<T>>, IEnu
 {
     public static readonly EquatableArray<T> Empty = new(ImmutableArray<T>.Empty);
 
+    private readonly ImmutableArray<T> _items;
+
     public EquatableArray(ImmutableArray<T> items)
     {
-        Items = items.IsDefault ? ImmutableArray<T>.Empty : items;
+        _items = items;
     }
 
-    public ImmutableArray<T> Items { get; }
+    /// <summary>The items; none for <c>default</c>, so a record field left at its default compares and enumerates.</summary>
+    public ImmutableArray<T> Items => _items.IsDefault ? ImmutableArray<T>.Empty : _items;
 
     public int Count => Items.Length;
 

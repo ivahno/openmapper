@@ -114,7 +114,8 @@ transaction and an optional timeout in seconds. You own the connection: open it,
 ## What the build checks
 
 For each `[Sql]` method the generator parses the SQL and checks it against the metadata. A mistake is a build error
-(OMSQL001–OMSQL025, all errors but the warning OMSQL021; see [Diagnostics](diagnostics.md#sql-diagnostics-omsql)),
+(OMSQL001–OMSQL028, all errors except warnings OMSQL021 and OMSQL028 and info OMSQL026, off by default; see
+[Diagnostics](diagnostics.md#sql-diagnostics-omsql)),
 reported on the attribute:
 
 - **Tables and columns exist**, and an unqualified column isn't ambiguous across the joined tables.
@@ -171,9 +172,11 @@ error OMSQL025; use `[ODataIgnore]`. A member typed as an `[ODataEntity]`, or a 
 `CustomerDto`), is a navigation: it binds to no column, and OData fills it from the entity set mapped for its type.
 PostgreSQL nests `WITH` CTEs inside the derived table as written.
 
-A column read through a derived table has no store type at build time on SQL Server. On PostgreSQL the columns come from
-`oam sql prepare`, as for any query; until a source is described it builds with OMSQL021, and calling it throws
-`InvalidOperationException` (its entity set answers 500).
+On SQL Server, a `SqlSource<T>` column keeps its store type through derived tables (plain column references, any depth)
+and `UNION` branches that agree; computed expressions and untyped sources trigger warning OMSQL028 for string and
+`DateTime` members, which `[SqlStoreType("...")]` on the view-model member settles (see [OData](odata.md)). On
+PostgreSQL the columns come from `oam sql prepare`, as for any query; until a source is described it builds with
+OMSQL021, and calling it throws `InvalidOperationException` (its entity set answers 500).
 
 ```csharp
 [Sql("""
@@ -186,6 +189,37 @@ public static partial SqlSource<OrderDto> Orders(SqlServerSession session, int t
 
 Result types of the other methods are classes with settable properties or positional records (`[SqlIgnore]` on a member, or on a record's constructor parameter, leaves it out). For SQL written in code, readers check the result's column names once per result set and then read by position; a procedure's result is matched to members by name. The generated code follows your
 project's nullable context, with or without nullable reference types.
+
+**Entities with navigations.** To read into the entity classes EF Core scaffolds (`virtual Customer Customer`,
+`virtual ICollection<OrderLine> Lines = new List<OrderLine>()`) instead of writing row types beside them, opt in for the
+assembly or for one type:
+
+```csharp
+[assembly: SqlNavigations(SqlNavigationHandling.Ignore)]   // in the project with the [Sql] methods
+
+[SqlResult(Navigations = SqlNavigationHandling.Ignore)]   // or per type; the type's setting wins over the assembly's
+public partial class Order { … }
+```
+
+The assembly attribute covers the results of that assembly's `[Sql]` and `[SqlReader]` methods, wherever the result
+types are declared, so it goes in the project with the queries even when the entities live in another one.
+`[SqlResult]` goes on the type itself and isn't inherited by derived types.
+
+A navigation-shaped member then binds to no column and keeps its initializer (`default` as a record's constructor
+argument, `default!` for a `required` property). Such a member's type is a class or an interface that isn't a type the
+provider reads (`string`, `byte[]`, PostgreSQL arrays and lists, …), or an array or `IEnumerable<T>` of one: `object`
+and a non-generic `IEnumerable` count, while collections of scalars or value types (`List<int>`, `string[]`),
+dictionaries and collections of collections stay strict, and so do value types and `dynamic`. Scalar members stay
+strict: a missing column is still OMSQL011. A class the provider doesn't read (`Uri`, `IPAddress`, `JsonDocument`) is
+navigation-shaped too, so under the opt-in it isn't reported when the SQL leaves it out; a column selected into it is
+still OMSQL012. Without the opt-in a navigation is an error as before: OMSQL011, whose message names the opt-in, or
+OMSQL012 where the result is matched when it runs (a `[SqlReader]`, a procedure, a PostgreSQL query not yet
+described). The info diagnostic OMSQL026, off by default, lists each member left out this way. Turn it on with a
+`.globalconfig` beside the project (`is_global = true` and `dotnet_diagnostic.OMSQL026.severity = suggestion` to see
+it in the IDE, `warning` to see it in the build output too): a `[*.cs]` section of an `.editorconfig` doesn't reach the
+SQL generators' diagnostics. The query registry holds the columns only, so `oam sql verify` and `SchemaVerifier`
+check such a query as they check any other.
+A `SqlSource<T>` view model doesn't take the setting: its members follow the OData navigation rule.
 
 ## Parameters
 
@@ -205,6 +239,49 @@ project's nullable context, with or without nullable reference types.
 public static partial Task<IReadOnlyList<IdSku>> ItemsInAsync(this ISqlSession session,
     [SqlParam("dbo.IntList", IsTableType = true)] IEnumerable<int> ids, CancellationToken cancellationToken);
 ```
+
+- **Lists without a table type** (1.4.0): a parameter of type `IEnumerable<T>`, `IReadOnlyList<T>`,
+  `IReadOnlyCollection<T>`, `List<T>` or `T[]`
+  without `IsTableType` is sent as one `nvarchar(max)` JSON array, which the SQL reads with `OPENJSON(@p) WITH (…)`.
+  `T` is `string`, `int`, `long`, `decimal`, `Guid`, `DateTime` or `DateOnly` (nullable ones too), or a class or record
+  of such members, a list of rows: one JSON object per row, one property per member under its C# name, nulls as
+  `null` (`[SqlIgnore]` on a property or a record's parameter leaves a member out). An empty list is `[]`; a null
+  list is an `ArgumentNullException`. The JSON is built in memory as one string. OPENJSON needs database
+  compatibility level 130 (SQL Server 2016) or later.
+
+  ```csharp
+  [Sql("SELECT i.ItemId, i.Sku FROM dbo.Item AS i WHERE i.Sku IN (SELECT value FROM OPENJSON(@skus) WITH (value varchar(8000) '$'));")]
+  public static partial Task<IReadOnlyList<IdSku>> ItemsBySkusAsync(this SqlServerSession session, IReadOnlyList<string> skus, CancellationToken cancellationToken);
+
+  public sealed record NewShipment(string ShipmentNo, int ItemId, int Quantity);
+
+  [Sql("""
+      INSERT INTO dbo.Shipment (ShipmentNo, ItemId, Quantity)
+      SELECT j.ShipmentNo, j.ItemId, j.Quantity
+      FROM OPENJSON(@rows) WITH (ShipmentNo varchar(8000) '$.ShipmentNo', ItemId int '$.ItemId', Quantity int '$.Quantity') AS j;
+      """)]
+  public static partial Task<int> AddShipmentsAsync(this SqlServerSession session, IReadOnlyList<NewShipment> rows, CancellationToken cancellationToken);
+  ```
+
+  The rows go in one statement, inside the session's transaction. The build checks the SQL against the list (OMSQL027
+  otherwise): the parameter is read only by `OPENJSON(@p) WITH (…)`, without a row pattern other than `'$'` and
+  without `[SqlParam]`; a list of values with one column whose path is `'$'`; a list of rows with paths `'$.<Member>'`
+  that name its members exactly (JSON paths are case-sensitive, and a path that names nothing reads NULL), every
+  member read or `[SqlIgnore]`; and each `WITH` type holding the values. A `WITH` column compared with or assigned to
+  a table column (in a `WHERE`, `ON` or `IN`, an `INSERT … SELECT` with a column list, an `UPDATE … SET`, a `MERGE`)
+  must suit it (OMSQL017): a string column the same kind of string (`varchar` for `char` and `varchar`, `nvarchar`
+  for `nchar` and `nvarchar`: with `nvarchar` against `varchar` SQL Server converts the column and can't seek its
+  index), any other column its own type, precision and scale (a narrower `decimal` rounds). And every string `WITH`
+  column is `varchar(8000)`, `nvarchar(4000)` or `max` (OMSQL027 otherwise), wherever it goes (a comparison, a CTE, an
+  expression, the result): OPENJSON cuts a value to its `WITH` length without an error, so with `varchar(20)` a longer
+  value would match, or be inserted, cut to 20 characters; with `varchar(8000)` it fails to insert (error 2628) or
+  matches nothing, and the `varchar(20)` column's index is still sought. A member type the column can't hold is
+  OMSQL027: change the member's type. A `varchar` `WITH` column takes the database's default collation, so for a
+  `varchar` column in another code page or a UTF-8 collation add it (`value varchar(8000) COLLATE
+  Latin1_General_100_CI_AS_SC_UTF8 '$'`), or characters the default code page lacks become `?`. A `DateTime` is written as its stored value (its `Kind` isn't applied, as for a `DateTime` parameter), with
+  seven fractional digits, or three when its `WITH` type is `datetime` or `smalldatetime`, which refuse more; a
+  `DateOnly` as `yyyy-MM-dd`. A `string` parameter with `[SqlParam("nvarchar(max)")]` read through OPENJSON is
+  unchanged: its `WITH` clause isn't checked.
 
 ## Writes and optimistic concurrency
 

@@ -21,9 +21,29 @@ internal enum ResultShape
 /// build time (a table column, a table variable column, a CAST), whether it can be null when known, and
 /// the SQL text of an unaliased expression (a scalar result may have one; a row may not).
 /// </summary>
-internal sealed record ResultColumn(string Name, string? StoreType, bool? Nullable, string? UnnamedExpression = null);
+/// <param name="DerivedStoreType">
+/// The type learned through derived tables and UNION branches that agree (1.4.0 S6), when <paramref name="StoreType"/> is
+/// unknown; only SqlSource&lt;T&gt; methods use it, so a row method's code doesn't change.
+/// </param>
+/// <param name="FromCast">The type is a CAST's or CONVERT's, where a string or binary type without a length has 30.</param>
+internal sealed record ResultColumn(string Name, string? StoreType, bool? Nullable, string? UnnamedExpression = null, string? DerivedStoreType = null, bool? DerivedNullable = null, bool FromCast = false);
 
 internal sealed record BoundError(string Id, EquatableArray<string> Arguments);
+
+/// <summary>
+/// A column of an <c>OPENJSON(@variable) WITH (…)</c> clause (1.4.0 S5): its declared type, its path as written (null when
+/// the WITH column gives none, which reads <c>$.&lt;name&gt;</c>), and whether it is <c>AS JSON</c>.
+/// </summary>
+internal sealed record JsonColumn(string Name, string? Type, string? Path, bool AsJson);
+
+/// <summary>
+/// One <c>OPENJSON(@variable)</c> table source, the <paramref name="Index"/>th in the SQL: <paramref name="HasWith"/> false
+/// when it has no WITH clause; <paramref name="RowPattern"/> its second argument ("?" when it isn't a literal).
+/// </summary>
+internal sealed record JsonUse(string Variable, bool HasWith, EquatableArray<JsonColumn> Columns, string? RowPattern = null, int Index = 0);
+
+/// <summary>A column of the <paramref name="Use"/>th <c>OPENJSON(@variable) WITH</c> compared with or assigned to a table column of <paramref name="StoreType"/>.</summary>
+internal sealed record JsonMeet(string Variable, string Column, string StoreType, int Use = 0);
 
 internal sealed record NamedText(string Name, string Text);
 
@@ -56,8 +76,28 @@ internal sealed record BoundSql(
     bool HasDataModification,
     bool RowCountApplies,
     string? RewrittenSql,
-    BaseQuery? Base = null)
+    BaseQuery? Base = null,
+    EquatableArray<JsonUse> JsonUses = default,
+    EquatableArray<JsonMeet> JsonMeets = default,
+    EquatableArray<string> OtherVariableUses = default,
+    EquatableArray<NamedText> DerivedBindingList = default,
+    EquatableArray<NamedText> DerivedConflictList = default)
 {
+    /// <summary>The types a parameter meets through derived tables, when they differ (SqlSource&lt;T&gt; base queries).</summary>
+    public bool TryGetDerivedConflict(string name, out string types) => TryGet(DerivedConflictList, name, out types);
+
+    /// <summary>The type a parameter meets only through a derived table's column (1.4.0 S6; SqlSource&lt;T&gt; base queries).</summary>
+    public bool TryGetDerivedBinding(string name, out string type) => TryGet(DerivedBindingList, name, out type);
+
+    /// <summary>The OPENJSON sources reading <paramref name="variable"/>.</summary>
+    public IEnumerable<JsonUse> JsonUsesOf(string variable) => JsonUses.Where(u => string.Equals(u.Variable, variable, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>The table column types each WITH column of OPENJSON(@variable) meets.</summary>
+    public IEnumerable<JsonMeet> JsonMeetsOf(string variable) => JsonMeets.Where(m => string.Equals(m.Variable, variable, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>Whether <paramref name="variable"/> appears anywhere but as OPENJSON's first argument.</summary>
+    public bool UsedOutsideOpenJson(string variable) => OtherVariableUses.Contains(variable, StringComparer.OrdinalIgnoreCase);
+
     /// <summary>A [SqlReader]: no SQL; the columns are the members of T, resolved by name at runtime.</summary>
     public static BoundSql Reader { get; } = Failed("", null) with { Shape = ResultShape.Unknown };
 
@@ -77,7 +117,12 @@ internal sealed record BoundSql(
             r.HasDataModification,
             r.RowCountApplies,
             r.RewrittenSql,
-            r.Base);
+            r.Base,
+            EquatableArray<JsonUse>.From(r.JsonUses),
+            EquatableArray<JsonMeet>.From(r.JsonMeets.Distinct()),
+            EquatableArray<string>.From(r.OtherVariableUses.OrderBy(v => v, StringComparer.OrdinalIgnoreCase)),
+            EquatableArray<NamedText>.From(r.DerivedBindings.OrderBy(b => b.Key, StringComparer.OrdinalIgnoreCase).Select(b => new NamedText(b.Key, b.Value))),
+            EquatableArray<NamedText>.From(r.DerivedConflicts.OrderBy(c => c.Key, StringComparer.OrdinalIgnoreCase).Select(c => new NamedText(c.Key, string.Join(", ", c.Value)))));
 
     public static BoundSql Failed(string sql, string? failure) =>
         new(sql, null, failure, EquatableArray<BoundError>.Empty, EquatableArray<string>.Empty, EquatableArray<NamedText>.Empty,
@@ -160,6 +205,21 @@ internal sealed class BindResult
 
     /// <summary>The batch as the base query of a SqlSource&lt;T&gt;.</summary>
     public BaseQuery? Base { get; set; }
+
+    /// <summary>Every OPENJSON(@variable) table source (1.4.0 S5), in order.</summary>
+    public List<JsonUse> JsonUses { get; } = new();
+
+    /// <summary>The table column types each OPENJSON WITH column meets.</summary>
+    public List<JsonMeet> JsonMeets { get; } = new();
+
+    /// <summary>Variables used anywhere but as OPENJSON's first argument.</summary>
+    public HashSet<string> OtherVariableUses { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Parameters that meet a typed column only through a derived table (1.4.0 S6).</summary>
+    public Dictionary<string, string> DerivedBindings { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Parameters that meet derived columns of different types (1.4.0 S6).</summary>
+    public Dictionary<string, List<string>> DerivedConflicts { get; } = new(StringComparer.OrdinalIgnoreCase);
 }
 
 /// <summary>
@@ -529,17 +589,27 @@ internal static class SqlBinder
 
     private sealed class Entry
     {
-        public Entry(Source source, bool nullable)
+        public Entry(Source source, bool nullable, JsonUse? json = null, List<DerivedColumn>? derived = null)
         {
             Source = source;
             Nullable = nullable;
+            Json = json;
+            Derived = derived;
         }
 
+        /// <summary>A derived table's columns as far as known (1.4.0 S6): unknown to binding as before, used for SqlSource only.</summary>
+        public List<DerivedColumn>? Derived { get; }
+
         public Source Source { get; }
+
+        /// <summary>An OPENJSON(@variable) source: unknown to binding as before, known to the JSON checks only.</summary>
+        public JsonUse? Json { get; }
 
         /// <summary>The outer side of an outer join (or OUTER APPLY): its columns can be null.</summary>
         public bool Nullable { get; }
     }
+
+    private sealed record DerivedColumn(string Name, string? Type, bool? Nullable);
 
     private sealed class Scope
     {
@@ -713,9 +783,14 @@ internal static class SqlBinder
         private readonly QuerySpecification? _resultQuery;
         private readonly OutputClause? _resultOutput;
         private readonly bool _resultIsUnion;
+        private readonly QueryExpression? _resultExpression;
         private readonly HashSet<string> _ctes = new(StringComparer.OrdinalIgnoreCase);
         private readonly List<Scope> _scopes = new();
         private Entry? _target;
+        private readonly HashSet<VariableReference> _jsonArguments = new();
+        private int _quiet;
+        private readonly Dictionary<QuerySpecification, (JsonUse Use, string Column)?[]> _jsonSelects = new();
+        private readonly Dictionary<QueryExpression, List<DerivedColumn>?> _derivedCache = new();
         private bool _insertedNullable;
         private bool _deletedNullable;
 
@@ -735,6 +810,7 @@ internal static class SqlBinder
             {
                 _resultQuery = FirstQuery(select.QueryExpression);
                 _resultIsUnion = select.QueryExpression is not QuerySpecification;
+                _resultExpression = select.QueryExpression;
             }
             else if (isResult && unit is TSqlStatement statement)
             {
@@ -748,9 +824,25 @@ internal static class SqlBinder
         {
             var scope = Push();
             RegisterFrom(scope, node.FromClause);
+            if (_context.Result.JsonUses.Count > 0)
+            {
+                _jsonSelects[node] = node.SelectElements
+                    .Select(e => e is SelectScalarExpression scalar ? JsonColumnOf(scalar.Expression) : null)
+                    .ToArray();
+            }
+
             if (_isResult && ReferenceEquals(node, _resultQuery))
             {
                 CollectResult(node.SelectElements, _resultIsUnion);
+                if (_resultIsUnion && DerivedColumnsOf(_resultExpression) is { } branches)
+                {
+                    // UNION [ALL] at the top: the branches' types where they agree, for SqlSource only (1.4.0 S6).
+                    var columns = _context.Result.Columns;
+                    for (var i = 0; i < columns.Count && i < branches.Count; i++)
+                    {
+                        columns[i] = columns[i] with { DerivedStoreType = branches[i].Type, DerivedNullable = branches[i].Nullable };
+                    }
+                }
             }
 
             base.ExplicitVisit(node);
@@ -784,8 +876,24 @@ internal static class SqlBinder
         {
             var scope = Push();
             _target = ResolveTarget(scope, node.Target, null);
+            var target = _target;
             BindInsert(node.Columns, node.InsertSource);
             base.ExplicitVisit(node);
+
+            // INSERT … SELECT j.a, … FROM OPENJSON(@p) WITH (…) AS j: each WITH column meets its target column.
+            if (target is { Source.IsKnown: true } && node.InsertSource is SelectInsertSource select
+                && FirstQuery(select.Select) is { } query && _jsonSelects.TryGetValue(query, out var selected))
+            {
+                for (var i = 0; i < selected.Length && i < node.Columns.Count; i++)
+                {
+                    if (selected[i] is { } json && LastIdentifier(node.Columns[i]) is { } name
+                        && _context.TryGetColumn(target.Source, name, out var type, out _) && type is not null)
+                    {
+                        _context.Result.JsonMeets.Add(new JsonMeet(json.Use.Variable, json.Column, type, json.Use.Index));
+                    }
+                }
+            }
+
             Pop();
         }
 
@@ -833,6 +941,11 @@ internal static class SqlBinder
         public override void ExplicitVisit(VariableReference node)
         {
             _context.NoteVariable(node.Name);
+            if (!_jsonArguments.Contains(node))
+            {
+                _context.Result.OtherVariableUses.Add(node.Name);
+            }
+
             base.ExplicitVisit(node);
         }
 
@@ -846,6 +959,8 @@ internal static class SqlBinder
         {
             Bind(node.FirstExpression, node.SecondExpression);
             Bind(node.SecondExpression, node.FirstExpression);
+            Meet(node.FirstExpression, node.SecondExpression);
+            Meet(node.SecondExpression, node.FirstExpression);
             base.ExplicitVisit(node);
         }
 
@@ -872,6 +987,14 @@ internal static class SqlBinder
             }
 
             base.ExplicitVisit(node);
+
+            // x IN (SELECT value FROM OPENJSON(@p) WITH (value … '$')): the subquery's column meets x.
+            if (FirstQuery(node.Subquery?.QueryExpression) is { } query && _jsonSelects.TryGetValue(query, out var selected)
+                && selected.Length == 1 && selected[0] is { } json
+                && Unwrap(node.Expression) is ColumnReferenceExpression column && ResolveColumn(column, out var type, out _) && type is not null)
+            {
+                _context.Result.JsonMeets.Add(new JsonMeet(json.Use.Variable, json.Column, type, json.Use.Index));
+            }
         }
 
         public override void ExplicitVisit(TopRowFilter node)
@@ -900,12 +1023,192 @@ internal static class SqlBinder
         private void Bind(ScalarExpression? columnSide, ScalarExpression? valueSide, bool variableLength = false)
         {
             if (Unwrap(columnSide) is ColumnReferenceExpression column
-                && Unwrap(valueSide) is VariableReference variable
-                && ResolveColumn(column, out var type, out _)
-                && type is not null)
+                && Unwrap(valueSide) is VariableReference variable)
             {
-                _context.AddBinding(variable.Name, variableLength ? VariableLength(type) : type);
+                if (ResolveColumn(column, out var type, out _) && type is not null)
+                {
+                    _context.AddBinding(variable.Name, variableLength ? VariableLength(type) : type);
+                }
+                else if (DerivedOf(column) is { Type: { } derived })
+                {
+                    AddDerivedBinding(variable.Name, variableLength ? VariableLength(derived) : derived);
+                }
             }
+        }
+
+        /// <summary>A derived binding, merged as <see cref="BindContext.AddBinding"/> merges: types that differ are a conflict.</summary>
+        private void AddDerivedBinding(string variable, string type)
+        {
+            var result = _context.Result;
+            if (!result.DerivedBindings.TryGetValue(variable, out var existing))
+            {
+                result.DerivedBindings[variable] = type;
+                return;
+            }
+
+            if (string.Equals(existing.Replace(" ", ""), type.Replace(" ", ""), StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            if (StoreType.TryParse(existing, out var a) && StoreType.TryParse(type, out var b)
+                && a.Name == b.Name && a.Precision == b.Precision && a.Scale == b.Scale && (a.Size != 0 || b.Size != 0))
+            {
+                if (a.Size != -1 && (b.Size == -1 || b.Size > a.Size))
+                {
+                    result.DerivedBindings[variable] = type;
+                }
+
+                return;
+            }
+
+            if (!result.DerivedConflicts.TryGetValue(variable, out var list))
+            {
+                result.DerivedConflicts[variable] = list = new List<string> { existing };
+            }
+
+            if (!list.Contains(type, StringComparer.OrdinalIgnoreCase))
+            {
+                list.Add(type);
+            }
+        }
+
+        private void Report(string key, DiagnosticDescriptor descriptor, params string[] arguments)
+        {
+            if (_quiet == 0)
+            {
+                _context.Report(key, descriptor, arguments);
+            }
+        }
+
+        /// <summary>
+        /// The columns a derived table (or a UNION of queries) returns, with the type of each that is a plain column
+        /// reference (through further derived tables at any depth) or a CAST/CONVERT, and the type of a UNION's column
+        /// where its branches agree (1.4.0 S6). Worked out quietly: no diagnostic, no OPENJSON source recorded. Null when
+        /// a branch selects '*'.
+        /// </summary>
+        private List<DerivedColumn>? DerivedColumnsOf(QueryExpression? query)
+        {
+            if (query is null)
+            {
+                return null;
+            }
+
+            if (_derivedCache.TryGetValue(query, out var cached))
+            {
+                return cached;
+            }
+
+            List<DerivedColumn>? computed;
+            switch (query)
+            {
+                case QueryParenthesisExpression parenthesis:
+                    computed = DerivedColumnsOf(parenthesis.QueryExpression);
+                    break;
+                case BinaryQueryExpression binary:
+                    var first = DerivedColumnsOf(binary.FirstQueryExpression);
+                    var second = DerivedColumnsOf(binary.SecondQueryExpression);
+                    if (first is null || second is null || first.Count != second.Count)
+                    {
+                        computed = first?.Select(c => c with { Type = null, Nullable = null }).ToList();
+                    }
+                    else
+                    {
+                        computed = first.Select((c, i) => c with
+                        {
+                            Type = c.Type is not null && second[i].Type is not null && string.Equals(c.Type.Replace(" ", ""), second[i].Type!.Replace(" ", ""), StringComparison.OrdinalIgnoreCase) ? c.Type : null,
+                            Nullable = c.Nullable is null || second[i].Nullable is null ? null : c.Nullable.Value || second[i].Nullable!.Value,
+                        }).ToList();
+                    }
+
+                    break;
+                case QuerySpecification specification:
+                    // ROLLUP, CUBE and GROUPING SETS add rows whose grouped columns are NULL: nullability unknown.
+                    var regrouped = specification.GroupByClause is { } groupBy
+                        && (groupBy.GroupByOption != GroupByOption.None
+                            || groupBy.GroupingSpecifications.Any(g => g is RollupGroupingSpecification or CubeGroupingSpecification or GroupingSetsGroupingSpecification));
+                    _quiet++;
+                    var scope = Push();
+                    try
+                    {
+                        RegisterFrom(scope, specification.FromClause);
+                        var columns = new List<DerivedColumn>();
+                        var hasStar = false;
+                        foreach (var element in specification.SelectElements)
+                        {
+                            if (element is not SelectScalarExpression scalar)
+                            {
+                                hasStar = true;
+                                break;
+                            }
+
+                            var expression = Unwrap(scalar.Expression);
+                            var name = scalar.ColumnName?.Value ?? (expression is ColumnReferenceExpression c ? LastIdentifier(c) : null) ?? "";
+                            columns.Add(expression switch
+                            {
+                                ColumnReferenceExpression column when ResolveColumn(column, out var type, out var nullable) => new DerivedColumn(name, type, nullable),
+                                ColumnReferenceExpression column => DerivedOf(column) is { } inner ? inner with { Name = name } : new DerivedColumn(name, null, null),
+                                CastCall cast => new DerivedColumn(name, WithCastLength(TypeText(cast.DataType)), null),
+                                ConvertCall convert => new DerivedColumn(name, WithCastLength(TypeText(convert.DataType)), null),
+                                _ => new DerivedColumn(name, null, null),
+                            });
+                        }
+
+                        computed = hasStar ? null : (regrouped ? columns.Select(c => c with { Nullable = null }).ToList() : columns);
+                    }
+                    finally
+                    {
+                        Pop();
+                        _quiet--;
+                    }
+
+                    break;
+                default:
+                    computed = null;
+                    break;
+            }
+
+            _derivedCache[query] = computed;
+            return computed;
+        }
+
+        /// <summary>
+        /// The derived-table column an expression reads: qualified by the derived table's alias, or unqualified in a scope
+        /// whose only source that may hold the name is a derived table (innermost scope first).
+        /// </summary>
+        private DerivedColumn? DerivedOf(ColumnReferenceExpression column)
+        {
+            if (column.ColumnType != ColumnType.Regular || column.MultiPartIdentifier is not { } parts)
+            {
+                return null;
+            }
+
+            var name = parts.Identifiers[parts.Identifiers.Count - 1].Value;
+            if (parts.Identifiers.Count >= 2)
+            {
+                var entry = Lookup(parts.Identifiers[parts.Identifiers.Count - 2].Value);
+                return entry?.Derived?.FirstOrDefault(c => Same(c.Name, name)) is { } found
+                    ? found with { Nullable = found.Nullable is { } n ? n || entry.Nullable : null }
+                    : null;
+            }
+
+            for (var i = _scopes.Count - 1; i >= 0; i--)
+            {
+                var holders = _scopes[i].Entries
+                    .Where(e => e.Derived is { } derived ? derived.Any(c => Same(c.Name, name)) : !e.Source.IsKnown || _context.TryGetColumn(e.Source, name, out _, out _))
+                    .ToList();
+                if (holders.Count == 1 && holders[0].Derived?.FirstOrDefault(c => Same(c.Name, name)) is { } only)
+                {
+                    return only with { Nullable = only.Nullable is { } n ? n || holders[0].Nullable : null };
+                }
+
+                if (holders.Count > 0)
+                {
+                    return null;
+                }
+            }
+
+            return null;
         }
 
         private static string VariableLength(string type) =>
@@ -922,12 +1225,65 @@ internal static class SqlBinder
 
             if (!_context.TryGetColumn(_target.Source, name, out var type, out _))
             {
-                _context.Report("column:" + name, SqlDiagnostics.UnknownObject, $"{_target.Source.Table ?? _target.Source.LocalTable}.{name}", "column");
+                Report("column:" + name, SqlDiagnostics.UnknownObject, $"{_target.Source.Table ?? _target.Source.LocalTable}.{name}", "column");
             }
             else if (type is not null && Unwrap(value) is VariableReference variable)
             {
                 _context.AddBinding(variable.Name, type);
             }
+            else if (type is not null && JsonColumnOf(value) is { } json)
+            {
+                _context.Result.JsonMeets.Add(new JsonMeet(json.Use.Variable, json.Column, type, json.Use.Index));
+            }
+        }
+
+        /// <summary>A WITH column of an OPENJSON source compared with a typed table column.</summary>
+        private void Meet(ScalarExpression? jsonSide, ScalarExpression? otherSide)
+        {
+            if (JsonColumnOf(jsonSide) is { } json && Unwrap(otherSide) is ColumnReferenceExpression other
+                && ResolveColumn(other, out var type, out _) && type is not null)
+            {
+                _context.Result.JsonMeets.Add(new JsonMeet(json.Use.Variable, json.Column, type, json.Use.Index));
+            }
+        }
+
+        /// <summary>
+        /// The OPENJSON WITH column an expression reads: qualified by the source's alias, or unqualified in a scope whose
+        /// only source that may hold the name is an OPENJSON one (innermost scope first).
+        /// </summary>
+        private (JsonUse Use, string Column)? JsonColumnOf(ScalarExpression? expression)
+        {
+            if (_context.Result.JsonUses.Count == 0
+                || Unwrap(expression) is not ColumnReferenceExpression { ColumnType: ColumnType.Regular, MultiPartIdentifier: { } parts })
+            {
+                return null;
+            }
+
+            var name = parts.Identifiers[parts.Identifiers.Count - 1].Value;
+            if (parts.Identifiers.Count >= 2)
+            {
+                var entry = Lookup(parts.Identifiers[parts.Identifiers.Count - 2].Value);
+                var column = entry?.Json?.Columns.FirstOrDefault(c => Same(c.Name, name));
+                return column is null ? null : (entry!.Json!, column.Name);
+            }
+
+            for (var i = _scopes.Count - 1; i >= 0; i--)
+            {
+                var holders = _scopes[i].Entries
+                    .Where(e => e.Json is { } use ? use.Columns.Any(c => Same(c.Name, name)) : !e.Source.IsKnown || _context.TryGetColumn(e.Source, name, out _, out _))
+                    .ToList();
+                if (holders.Count == 1 && holders[0].Json is { } only)
+                {
+                    return (only, only.Columns.First(c => Same(c.Name, name)).Name);
+                }
+
+                if (holders.Count > 0)
+                {
+                    return null;
+                }
+            }
+
+            return null;
         }
 
         private void BindInsert(IList<ColumnReferenceExpression> columns, InsertSource? source)
@@ -983,6 +1339,8 @@ internal static class SqlBinder
                         var name = scalar.ColumnName?.Value ?? (expression is ColumnReferenceExpression c ? LastIdentifier(c) : null);
                         string? type = null;
                         bool? nullable = null;
+                        DerivedColumn? derivedColumn = null;
+                        var fromCast = false;
                         if (!isUnion)
                         {
                             switch (expression)
@@ -995,16 +1353,21 @@ internal static class SqlBinder
                                     type = t;
                                     nullable = n;
                                     break;
+                                case ColumnReferenceExpression column:
+                                    derivedColumn = DerivedOf(column);
+                                    break;
                                 case CastCall cast:
                                     type = TypeText(cast.DataType);
+                                    fromCast = true;
                                     break;
                                 case ConvertCall convert:
                                     type = TypeText(convert.DataType);
+                                    fromCast = true;
                                     break;
                             }
                         }
 
-                        result.Columns.Add(new ResultColumn(name ?? "", type, nullable, name is null ? _context.Text(scalar.Expression) : null));
+                        result.Columns.Add(new ResultColumn(name ?? "", type, nullable, name is null ? _context.Text(scalar.Expression) : null, derivedColumn?.Type, derivedColumn?.Nullable, fromCast));
                         break;
                 }
             }
@@ -1072,6 +1435,34 @@ internal static class SqlBinder
 
                     Add(scope, variable.Alias?.Value ?? variableName, new Entry(source, nullable));
                     break;
+                case OpenJsonTableReference openJson when Unwrap(openJson.Variable) is VariableReference jsonVariable:
+                    var use = new JsonUse(jsonVariable.Name, openJson.SchemaDeclarationItems.Count > 0, EquatableArray<JsonColumn>.From(
+                        openJson.SchemaDeclarationItems.Select(i => new JsonColumn(
+                            i.ColumnDefinition.ColumnIdentifier.Value,
+                            TypeText(i.ColumnDefinition.DataType),
+                            (i.Mapping as StringLiteral)?.Value,
+                            i is SchemaDeclarationItemOpenjson { AsJson: true }))),
+                        openJson.RowPattern is null ? null : (openJson.RowPattern as StringLiteral)?.Value ?? "?",
+                        _context.Result.JsonUses.Count);
+                    if (_quiet == 0)
+                    {
+                        _context.Result.JsonUses.Add(use);
+                        _jsonArguments.Add((VariableReference)Unwrap(openJson.Variable)!);
+                    }
+
+                    Add(scope, openJson.Alias?.Value ?? "", new Entry(Source.Unknown, nullable, use));
+                    break;
+                case QueryDerivedTable derived:
+                    var columns = DerivedColumnsOf(derived.QueryExpression);
+                    if (columns is not null && derived.Columns.Count > 0)
+                    {
+                        columns = derived.Columns.Count == columns.Count
+                            ? columns.Select((c, i) => c with { Name = derived.Columns[i].Value }).ToList()
+                            : null;
+                    }
+
+                    Add(scope, derived.Alias?.Value ?? "", new Entry(Source.Unknown, nullable, derived: columns));
+                    break;
                 case TableReferenceWithAlias aliased:
                     Add(scope, aliased.Alias?.Value ?? "", new Entry(Source.Unknown, nullable));
                     break;
@@ -1105,7 +1496,7 @@ internal static class SqlBinder
                 return new Source(schema, baseName, null);
             }
 
-            _context.Report($"{schema}.{baseName}", SqlDiagnostics.UnknownObject, $"{schema}.{baseName}", "table or view");
+            Report($"{schema}.{baseName}", SqlDiagnostics.UnknownObject, $"{schema}.{baseName}", "table or view");
             return Source.Unknown;
         }
 
@@ -1184,7 +1575,7 @@ internal static class SqlBinder
                     : Lookup(qualifier);
                 if (entry is null)
                 {
-                    _context.Report("alias:" + qualifier, SqlDiagnostics.UnknownObject, qualifier, "alias or table");
+                    Report("alias:" + qualifier, SqlDiagnostics.UnknownObject, qualifier, "alias or table");
                     return false;
                 }
             }
@@ -1200,7 +1591,7 @@ internal static class SqlBinder
 
             if (!_context.TryGetColumn(entry.Source, name, out type, out var columnNullable))
             {
-                _context.Report("column:" + name, SqlDiagnostics.UnknownObject, $"{entry.Source.Table ?? entry.Source.LocalTable}.{name}", "column");
+                Report("column:" + name, SqlDiagnostics.UnknownObject, $"{entry.Source.Table ?? entry.Source.LocalTable}.{name}", "column");
                 return false;
             }
 
@@ -1218,7 +1609,7 @@ internal static class SqlBinder
                 var matches = scope.Entries.Where(e => e.Source.IsKnown && _context.TryGetColumn(e.Source, name, out _, out _)).ToList();
                 if (matches.Select(m => m.Source).Distinct().Count() > 1)
                 {
-                    _context.Report("ambiguous:" + name, SqlDiagnostics.AmbiguousColumn, name);
+                    Report("ambiguous:" + name, SqlDiagnostics.AmbiguousColumn, name);
                     return false;
                 }
 
@@ -1236,7 +1627,7 @@ internal static class SqlBinder
 
             if (_scopes.Any(s => s.Entries.Count > 0))
             {
-                _context.Report("column:" + name, SqlDiagnostics.UnknownObject, name, "column");
+                Report("column:" + name, SqlDiagnostics.UnknownObject, name, "column");
             }
 
             return false;
@@ -1258,6 +1649,15 @@ internal static class SqlBinder
         var identifiers = column.MultiPartIdentifier?.Identifiers;
         return identifiers is { Count: > 0 } ? identifiers[identifiers.Count - 1].Value : null;
     }
+
+    /// <summary>
+    /// A CAST's or CONVERT's string or binary type written without a length (<c>CAST(x AS varchar)</c>) with SQL Server's
+    /// length for it there, 30 (in a column definition or DECLARE the same text is length 1).
+    /// </summary>
+    internal static string? WithCastLength(string? type) =>
+        type is not null && type.IndexOf('(') < 0 && type.Trim().ToLowerInvariant() is "char" or "varchar" or "nchar" or "nvarchar" or "binary" or "varbinary"
+            ? type.Trim() + "(30)"
+            : type;
 
     internal static string? TypeText(DataTypeReference? type)
     {

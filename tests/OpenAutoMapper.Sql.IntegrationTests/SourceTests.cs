@@ -129,4 +129,22 @@ public sealed class SourceTests(SqlServerFixture fixture)
         (await RunAsync(session, session.Stock(QuantityLevel.Many, "WH-NORTH"))).Should().BeEmpty();
         await ColumnsMatchTheDatabase(session, source);
     }
+
+    [SqlFact]
+    public async Task A_derived_tables_columns_keep_their_store_types_and_type_the_base_parameter()
+    {
+        await using var connection = await fixture.OpenAsync();
+        var session = new SqlServerSession(connection);
+
+        var source = session.DerivedSkus("SKU-0002");
+
+        // What OData's filters on these members send: varchar(20) and nvarchar(200), not nvarchar(4000).
+        source.Description.Columns.Select(c => (c.Member, c.StoreType, c.Nullable)).Should().Equal(
+            ("ItemId", "int", false), ("Sku", "varchar(20)", false), ("Name", "nvarchar(200)", true));
+        var parameter = (Microsoft.Data.SqlClient.SqlParameter)source.Parameters.Single().CreateBaseParameter();
+        (parameter.SqlDbType, parameter.Size).Should().Be((System.Data.SqlDbType.VarChar, 20));
+
+        (await RunAsync(session, source)).Select(r => r[1]).Should().Equal("SKU-0001");
+        await ColumnsMatchTheDatabase(session, source);
+    }
 }

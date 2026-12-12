@@ -38,7 +38,7 @@ public enum Status
 
 public static class Program
 {
-    public static void Main()
+    public static async Task Main()
     {
         // Every member; then $select=Id,Status with the enum read as a smallint.
         Console.WriteLine(Write<OrderDto>(new FakeDataReader(1, "A-1", 10.50m, 1, null), 0, 1, 2, 3, 4));
@@ -48,6 +48,8 @@ public static class Program
 
         Console.WriteLine(Describe<OrderDto>());
         Console.WriteLine(Describe<LineDto>());
+
+        await QueryProbe.RunAsync();
     }
 
     private static string Write<T>(FakeDataReader row, params int[] ordinals)

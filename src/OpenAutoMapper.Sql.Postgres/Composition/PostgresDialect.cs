@@ -147,6 +147,12 @@ public sealed class PostgresDialect : ISqlDialect
             case ScalarFunction.Now:
                 w.Append("now()");
                 break;
+            case ScalarFunction.LocalNow:
+                // The transaction's UTC time as a timestamp, plus the zone's offset (seconds).
+                w.Append("((now() AT TIME ZONE 'UTC') + make_interval(secs => ");
+                arguments[0](w);
+                w.Append("))");
+                break;
             case ScalarFunction.Round when argumentKind is ValueKind.Double or ValueKind.Single:
                 // round(double precision) breaks ties to even; numeric rounds them away from zero, as SQL Server does.
                 w.Append("CAST(round(CAST(");

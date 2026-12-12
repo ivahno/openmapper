@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
@@ -152,8 +153,114 @@ internal static class EmitText
         new[]
         {
             method.QueryName, member.Name, element.TypeName.Replace("global::", ""), IgnoreAttributeFor(method),
-            member.IsComputed ? "; a computed member needs the query to compute the column" : "",
+            member.IsComputed ? "; a computed member needs the query to compute the column"
+                : member.IsNavigation && method.ReturnKind != ReturnKind.Source ? "; a navigation-shaped member binds to no column under [SqlResult(Navigations = SqlNavigationHandling.Ignore)] on the type or [assembly: SqlNavigations(SqlNavigationHandling.Ignore)] in this project"
+                : "",
         };
+
+    /// <summary>
+    /// The lambda writing one item of a list sent as JSON (1.4.0 S5): a value, or a row's members as an object under
+    /// <paramref name="keyOf"/>'s keys. <paramref name="milliseconds"/>: the DateTime values (or members) a datetime column
+    /// reads, written with three fractional digits.
+    /// </summary>
+    public static string JsonItemWriter(JsonListModel json, string parameterName, Func<MemberModel, string> keyOf, Func<MemberModel?, bool> milliseconds, Func<MemberModel, bool>? utc = null)
+    {
+        if (!json.IsRows)
+        {
+            return $"static (__w, __v) => {{ {JsonValue("__v", json.ScalarKind, json.ScalarNullable, milliseconds(null))} }}";
+        }
+
+        var body = new StringBuilder();
+        body.Append($"if (__r is null) {{ throw global::OpenAutoMapper.Sql.SqlJson.NullRow({Literal(parameterName)}); }} __w.WriteStartObject(); ");
+        foreach (var m in json.Members)
+        {
+            var prop = Utf8Literal(keyOf(m));
+            body.Append(JsonProperty(prop, "__r." + Identifier(m.Name), m.Kind, m.IsNullable || !m.NullableKnown && m.Kind == ClrKind.String, milliseconds(m), utc?.Invoke(m) ?? false)).Append(' ');
+        }
+
+        body.Append("__w.WriteEndObject();");
+        return $"static (__w, __r) => {{ {body} }}";
+    }
+
+    /// <summary>A UTF-8 string literal (<c>"..."u8</c>) so JSON property names need no per-row UTF-16 transcoding.</summary>
+    private static string Utf8Literal(string value)
+    {
+        var sb = new StringBuilder(value.Length + 4);
+        sb.Append('"');
+        foreach (var ch in value)
+        {
+            switch (ch)
+            {
+                case '\\':
+                    sb.Append(@"\\");
+                    break;
+                case '"':
+                    sb.Append("\\\"");
+                    break;
+                case '\r':
+                    sb.Append(@"\r");
+                    break;
+                case '\n':
+                    sb.Append(@"\n");
+                    break;
+                case '\t':
+                    sb.Append(@"\t");
+                    break;
+                case '\0':
+                    sb.Append(@"\0");
+                    break;
+                case < ' ':
+                    sb.Append("\\u").Append(((int)ch).ToString("x4", System.Globalization.CultureInfo.InvariantCulture));
+                    break;
+                default:
+                    sb.Append(ch);
+                    break;
+            }
+        }
+
+        sb.Append("\"u8");
+        return sb.ToString();
+    }
+
+    private static string JsonProperty(string utf8Prop, string value, ClrKind kind, bool nullable, bool milliseconds, bool utc = false)
+    {
+        string Write(string v) => kind switch
+        {
+            ClrKind.String => $"__w.WriteString({utf8Prop}, {v});",
+            ClrKind.Guid => $"__w.WriteString({utf8Prop}, {v});",
+            ClrKind.DateTime when utc => $"__w.WritePropertyName({utf8Prop}); global::OpenAutoMapper.Sql.SqlJson.WriteDateTimeUtc(__w, {v});",
+            ClrKind.DateTime => $"__w.WritePropertyName({utf8Prop}); global::OpenAutoMapper.Sql.SqlJson.WriteDateTime(__w, {v}, {(milliseconds ? "true" : "false")});",
+            ClrKind.DateOnly => $"__w.WritePropertyName({utf8Prop}); global::OpenAutoMapper.Sql.SqlJson.WriteDateOnly(__w, {v});",
+            _ => $"__w.WriteNumber({utf8Prop}, {v});",
+        };
+
+        if (kind == ClrKind.String)
+        {
+            return Write(value);   // WriteString(ReadOnlySpan<byte>, string?) writes null for null
+        }
+
+        return nullable ? $"{{ if ({value} is {{ }} __x) {{ {Write("__x")} }} else {{ __w.WriteNull({utf8Prop}); }} }}" : Write(value);
+    }
+
+    private static string JsonValue(string value, ClrKind kind, bool nullable, bool milliseconds, bool utc = false)
+    {
+        string Write(string v) => kind switch
+        {
+            ClrKind.String => $"__w.WriteStringValue({v});",
+            ClrKind.Guid => $"__w.WriteStringValue({v});",
+            ClrKind.DateTime when utc => $"global::OpenAutoMapper.Sql.SqlJson.WriteDateTimeUtc(__w, {v});",
+            ClrKind.DateTime => $"global::OpenAutoMapper.Sql.SqlJson.WriteDateTime(__w, {v}, {(milliseconds ? "true" : "false")});",
+            ClrKind.DateOnly => $"global::OpenAutoMapper.Sql.SqlJson.WriteDateOnly(__w, {v});",
+            _ => $"__w.WriteNumberValue({v});",
+        };
+
+        if (kind == ClrKind.String)
+        {
+            return Write(value);   // WriteStringValue(string?) writes null for null
+        }
+
+        return nullable ? $"{{ if ({value} is {{ }} __x) {{ {Write("__x")} }} else {{ __w.WriteNullValue(); }} }}" : Write(value);
+    }
 
     /// <summary>A text line ending in '\n' on every OS, so generated code (and its snapshots) is the same everywhere.</summary>
     public static void Line(StringBuilder sb, string text) => sb.Append(text).Append('\n');
@@ -384,8 +491,9 @@ internal static class EmitText
 
     /// <summary>
     /// The reader lambda that builds a row: a constructor call (members in declaration order, an unbound one default!,
-    /// ignored ones left to their defaults when they have them) or an object initializer, from each bound member's read
-    /// expression. <paramref name="byName"/>: the lambda also takes the ordinals resolved by name (__o).
+    /// ignored ones left to their defaults when they have them, named arguments then) or an object initializer, from each
+    /// bound member's read expression and default! for an ignored required member. <paramref name="byName"/>: the lambda
+    /// also takes the ordinals resolved by name (__o).
     /// </summary>
     public static string Construct(ElementModel element, IReadOnlyList<MemberModel> members, bool byName, IReadOnlyList<(MemberModel Member, string Read)> bound)
     {
@@ -402,6 +510,10 @@ internal static class EmitText
                     {
                         arguments.Add("default!");
                     }
+                    else if (!m.HasDefaultValue)
+                    {
+                        arguments.Add($"{Identifier(m.Name)}: default!");
+                    }
 
                     continue;
                 }
@@ -414,7 +526,8 @@ internal static class EmitText
             return $"static {lambdaParams} => new {element.TypeName}({string.Join(", ", arguments)})";
         }
 
-        var initializers = bound.Select(b => $"{b.Member.Name} = {b.Read}");
+        var initializers = bound.Select(b => $"{Identifier(b.Member.Name)} = {b.Read}")
+            .Concat(members.Where(m => m.IsIgnored && m.IsRequired).Select(m => $"{Identifier(m.Name)} = default!"));
         return $"static {lambdaParams} => new {element.TypeName} {{ {string.Join(", ", initializers)} }}";
     }
 }

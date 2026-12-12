@@ -153,6 +153,15 @@ internal sealed class LiteralExpr(SqlValue? value, ODataEnumType? enumType = nul
 
     public ODataEnumType? EnumType { get; } = enumType;
 
+    /// <summary>For <c>cast(null, T)</c>: the null's type, which a comparison checks.</summary>
+    public ValueKind? NullOf { get; init; }
+
+    /// <summary>
+    /// For a DateTimeOffset literal converted to a time zone's wall-clock time (compared with a DateTime member): the
+    /// instant it was, for a column that holds instants rather than wall-clock time.
+    /// </summary>
+    public DateTimeOffset? Instant { get; init; }
+
     public bool IsNull => Value is null;
 
     public override ExprType Type => Value is { } v ? new(false, v.Kind, EnumType, false, false) : ExprType.Null;
@@ -286,9 +295,12 @@ internal sealed record AggregateSpec(AggregateKind Kind, ODataMember? Source, OD
 internal sealed record ApplySpec(Expr? PreFilter, ODataMember[] GroupBy, AggregateSpec[] Aggregates, Scope Output);
 
 /// <summary>The options a request and each of its <c>$expand</c> items take: <c>$select $filter $orderby $top $skip $count $expand</c>.</summary>
-internal class QueryOptions
+internal record QueryOptions
 {
     public required ODataMember[] Select { get; init; }
+
+    /// <summary>Selected members in the order <c>$select</c> listed them (populated only when requested, e.g. <see cref="ODataQuery{T}"/>).</summary>
+    public ODataMember[]? SelectOrder { get; init; }
 
     public bool SelectExplicit { get; init; }
 
@@ -306,7 +318,7 @@ internal class QueryOptions
     public required ExpandSpec[] Expand { get; init; }
 }
 
-internal sealed class ExpandSpec : QueryOptions
+internal sealed record ExpandSpec : QueryOptions
 {
     public required ODataNavigation Navigation { get; init; }
 
@@ -324,7 +336,7 @@ internal enum ODataRequestKind
 }
 
 /// <summary>The query plan of one request.</summary>
-internal sealed class ODataQueryPlan : QueryOptions
+internal sealed record ODataQueryPlan : QueryOptions
 {
     public required ODataEntityType EntityType { get; init; }
 
@@ -342,4 +354,14 @@ internal sealed class ODataQueryPlan : QueryOptions
 
     /// <summary>The limits the request was parsed under; composition and execution apply the rest of them.</summary>
     public required ODataLimits Limits { get; init; }
+
+    /// <summary>The zone of DateTime members (null: UTC, as 1.3.1): literals were converted with it, rows are written with it.</summary>
+    public ODataTimeZone? DateTimeZone { get; init; }
+
+    /// <summary>Whether a filter has any/all, which reads the entity set the service maps for the navigation's target.</summary>
+    public bool UsesNavigations { get; init; }
+
+    /// <summary>The same request with other paging: <c>$top</c>, <c>$skip</c> and <c>$count</c> as given.</summary>
+    public ODataQueryPlan WithPaging(int? top, int skip, bool count) =>
+        this with { Top = top, Skip = skip, Count = count };
 }

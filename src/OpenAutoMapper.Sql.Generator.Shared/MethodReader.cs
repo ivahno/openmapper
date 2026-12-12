@@ -45,6 +45,9 @@ internal static class SqlNames
     public const string SqlReaderAttribute = "OpenAutoMapper.Sql.SqlReaderAttribute";
     public const string SqlParamAttribute = "OpenAutoMapper.Sql.SqlParamAttribute";
     public const string SqlIgnoreAttribute = "OpenAutoMapper.Sql.SqlIgnoreAttribute";
+    public const string SqlNavigationsAttribute = "OpenAutoMapper.Sql.SqlNavigationsAttribute";
+    public const string SqlResultAttribute = "OpenAutoMapper.Sql.SqlResultAttribute";
+    public const string SqlStoreTypeAttribute = "OpenAutoMapper.Sql.SqlStoreTypeAttribute";
 
     public static readonly SymbolDisplayFormat TypeFormat = SymbolDisplayFormat.FullyQualifiedFormat
         .AddMiscellaneousOptions(SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier);
@@ -270,7 +273,71 @@ internal static class MethodReader
             (kind, elementKind) = collection;
         }
 
-        return new ParameterModel(parameter.Name, kind, typeName, nullable, storeType, isTable, underlying, elementKind);
+        var json = !isTable && CollectionElement(parameter.Type) is { } element ? JsonList(element, rules) : null;
+        return new ParameterModel(parameter.Name, kind, typeName, nullable, storeType, isTable, underlying, elementKind, json);
+    }
+
+    /// <summary>The kinds a list sent as JSON holds, as values or as a row's members (1.4.0 S5).</summary>
+    internal static bool IsJsonKind(ClrKind kind) =>
+        kind is ClrKind.String or ClrKind.Int32 or ClrKind.Int64 or ClrKind.Decimal or ClrKind.Guid or ClrKind.DateTime or ClrKind.DateOnly;
+
+    /// <summary>A list's element as JSON: a scalar of <see cref="IsJsonKind"/>, or a class or record of such members.</summary>
+    private static JsonListModel? JsonList(ITypeSymbol element, IProviderRules rules)
+    {
+        var (kind, typeName, nullable, _, _) = Classify(element, rules.UnsignedIntegers);
+        if (IsJsonKind(kind))
+        {
+            return new JsonListModel(typeName, kind, nullable, false, EquatableArray<MemberModel>.Empty, null);
+        }
+
+        if (element is not INamedTypeSymbol { TypeKind: TypeKind.Class } row || kind != ClrKind.Unsupported)
+        {
+            return null;
+        }
+
+        var members = new List<MemberModel>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        string? problem = null;
+
+        // [SqlIgnore] on a positional record's parameter (the property it declares doesn't carry the attribute).
+        foreach (var constructor in row.InstanceConstructors)
+        {
+            foreach (var p in constructor.Parameters.Where(p => p.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == SqlNames.SqlIgnoreAttribute)))
+            {
+                seen.Add(p.Name);
+            }
+        }
+
+        for (var type = row; type is not null && type.SpecialType != SpecialType.System_Object; type = type.BaseType)
+        {
+            foreach (var property in type.GetMembers().OfType<IPropertySymbol>())
+            {
+                if (property.IsStatic || property.IsIndexer || property.GetMethod is null
+                    || property.DeclaredAccessibility != Microsoft.CodeAnalysis.Accessibility.Public
+                    || property.GetMethod.DeclaredAccessibility != Microsoft.CodeAnalysis.Accessibility.Public
+                    || !seen.Add(property.Name)
+                    || property.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == SqlNames.SqlIgnoreAttribute))
+                {
+                    continue;
+                }
+
+                var member = Member(property.Name, property.Type, rules);
+                if (!IsJsonKind(member.Kind))
+                {
+                    problem ??= $"member '{property.Name}' of '{row.Name}' is {property.Type.ToDisplayString()}; a row sent as JSON holds string, int, long, decimal, Guid, DateTime and DateOnly members (mark others [SqlIgnore])";
+                    continue;
+                }
+
+                members.Add(member);
+            }
+        }
+
+        if (members.Count == 0)
+        {
+            problem ??= $"'{row.Name}' has no public readable member to send";
+        }
+
+        return new JsonListModel(row.WithNullableAnnotation(NullableAnnotation.NotAnnotated).ToDisplayString(SqlNames.TypeFormat), ClrKind.Unsupported, false, true, EquatableArray<MemberModel>.From(members), problem);
     }
 
     /// <summary>The element type of an array or of a generic list or sequence, or null.</summary>
@@ -358,7 +425,8 @@ internal static class MethodReader
                 sqlIgnored.Add(property.Name);
             }
 
-            members.Add(Member(property.Name, property.Type, rules) with { IsComputed = property.SetMethod is null });
+            var storeType = property.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == SqlNames.SqlStoreTypeAttribute)?.ConstructorArguments.FirstOrDefault().Value as string;
+            members.Add(Member(property.Name, property.Type, rules) with { IsComputed = property.SetMethod is null, StoreType = storeType });
         }
 
         return new ElementModel(row.WithNullableAnnotation(NullableAnnotation.NotAnnotated).ToDisplayString(SqlNames.TypeFormat), true, false, EquatableArray<MemberModel>.From(members), ClrKind.Unsupported, false);
@@ -380,27 +448,62 @@ internal static class MethodReader
         }
 
         var members = new List<MemberModel>();
-        var parameterless = row.InstanceConstructors.Any(c => c.Parameters.Length == 0 && c.DeclaredAccessibility == Microsoft.CodeAnalysis.Accessibility.Public);
-        if (parameterless)
+        int? navigations = row.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == SqlNames.SqlResultAttribute)?
+            .NamedArguments.FirstOrDefault(a => a.Key == "Navigations").Value.Value is int handling ? handling : null;
+        var parameterlessConstructor = row.InstanceConstructors.FirstOrDefault(c => c.Parameters.Length == 0 && c.DeclaredAccessibility == Microsoft.CodeAnalysis.Accessibility.Public);
+        if (parameterlessConstructor is not null)
         {
+            // [SetsRequiredMembers] on it: the object initializer needn't (and mustn't, it would overwrite them) set required members.
+            var setsRequired = parameterlessConstructor.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == "System.Diagnostics.CodeAnalysis.SetsRequiredMembersAttribute");
             var seen = new HashSet<string>(StringComparer.Ordinal);
+            var requiredIgnored = new List<IPropertySymbol>();
             for (var current = row; current is not null && current.SpecialType != SpecialType.System_Object; current = current.BaseType)
             {
                 foreach (var property in current.GetMembers().OfType<IPropertySymbol>())
                 {
                     if (property.IsStatic || property.IsIndexer || property.SetMethod is null
-                        || property.SetMethod.DeclaredAccessibility != Microsoft.CodeAnalysis.Accessibility.Public
-                        || property.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == SqlNames.SqlIgnoreAttribute)
-                        || !seen.Add(property.Name))
+                        || property.SetMethod.DeclaredAccessibility != Microsoft.CodeAnalysis.Accessibility.Public)
                     {
                         continue;
                     }
 
-                    members.Add(Member(property.Name, property.Type, rules));
+                    // [SqlIgnore] is checked before the name is taken, as in 1.3.1: an ignored property that hides a base one
+                    // leaves the name to it.
+                    if (property.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == SqlNames.SqlIgnoreAttribute))
+                    {
+                        if (property.IsRequired && !setsRequired)
+                        {
+                            requiredIgnored.Add(property);
+                        }
+
+                        continue;
+                    }
+
+                    if (!seen.Add(property.Name))
+                    {
+                        continue;
+                    }
+
+                    members.Add(Member(property.Name, property.Type, rules) with { IsRequired = property.IsRequired && !setsRequired });
                 }
             }
 
-            return new ElementModel(row.WithNullableAnnotation(NullableAnnotation.NotAnnotated).ToDisplayString(SqlNames.TypeFormat), true, false, EquatableArray<MemberModel>.From(members), ClrKind.Unsupported, false);
+            // A required ignored property still needs a value in the object initializer (default!): as its own member, or,
+            // when a base member of that name is bound, through that member should the navigation opt-in leave it unbound
+            // (IsRequired is read only for ignored members).
+            foreach (var property in requiredIgnored)
+            {
+                if (seen.Add(property.Name))
+                {
+                    members.Add(Member(property.Name, property.Type, rules, isIgnored: true) with { IsRequired = true });
+                }
+                else if (members.FindIndex(m => m.Name == property.Name) is var i and >= 0)
+                {
+                    members[i] = members[i] with { IsRequired = true };
+                }
+            }
+
+            return new ElementModel(row.WithNullableAnnotation(NullableAnnotation.NotAnnotated).ToDisplayString(SqlNames.TypeFormat), true, false, EquatableArray<MemberModel>.From(members), ClrKind.Unsupported, false, navigations);
         }
 
         var constructor = row.InstanceConstructors
@@ -419,7 +522,7 @@ internal static class MethodReader
             members.Add(Member(parameter.Name, parameter.Type, rules, ignored, parameter.HasExplicitDefaultValue));
         }
 
-        return new ElementModel(row.WithNullableAnnotation(NullableAnnotation.NotAnnotated).ToDisplayString(SqlNames.TypeFormat), true, true, EquatableArray<MemberModel>.From(members), ClrKind.Unsupported, false);
+        return new ElementModel(row.WithNullableAnnotation(NullableAnnotation.NotAnnotated).ToDisplayString(SqlNames.TypeFormat), true, true, EquatableArray<MemberModel>.From(members), ClrKind.Unsupported, false, navigations);
     }
 
     private static MemberModel Member(string name, ITypeSymbol type, IProviderRules rules, bool isIgnored = false, bool hasDefaultValue = false)
@@ -431,7 +534,56 @@ internal static class MethodReader
             (kind, elementKind) = collection;
         }
 
-        return new MemberModel(name, kind, typeName, nullable, known, isIgnored, hasDefaultValue, elementKind);
+        var isNavigation = kind == ClrKind.Unsupported && IsNavigationShaped(type, rules);
+        return new MemberModel(name, kind, typeName, nullable, known, isIgnored, hasDefaultValue, elementKind, IsNavigation: isNavigation);
+    }
+
+    /// <summary>
+    /// A class or interface that isn't a supported scalar, or a collection (an array or an IEnumerable&lt;T&gt;) of one: what
+    /// EF Core scaffolds as navigations. Value types, and collections of scalars or of value types, aren't.
+    /// </summary>
+    private static bool IsNavigationShaped(ITypeSymbol type, IProviderRules rules)
+    {
+        static bool EntityLike(ITypeSymbol t, IProviderRules rules) =>
+            t.TypeKind is TypeKind.Class or TypeKind.Interface && Classify(t, rules.UnsignedIntegers).Kind == ClrKind.Unsupported
+            && rules.CollectionKind(t, result: true) is null && !IsEnumerable(t, out _);
+
+        static bool IsEnumerable(ITypeSymbol t, out ITypeSymbol? element)
+        {
+            var enumerable = (t is INamedTypeSymbol { IsGenericType: true } n && n.ConstructedFrom.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T ? n : null)
+                ?? t.AllInterfaces.FirstOrDefault(i => i.ConstructedFrom.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T);
+            element = enumerable?.TypeArguments[0];
+            return enumerable is not null;
+        }
+
+        if (type is IArrayTypeSymbol array)
+        {
+            return EntityLike(array.ElementType, rules);
+        }
+
+        if (type.TypeKind is not (TypeKind.Class or TypeKind.Interface))
+        {
+            return false;
+        }
+
+        return IsEnumerable(type, out var element) ? element is not null && EntityLike(element, rules) : true;
+    }
+
+    /// <summary>
+    /// A method's navigation-shaped members, left unbound when its result type's handling (its [SqlResult], else the
+    /// assembly's [SqlNavigations], <paramref name="assemblyHandling"/>) is Ignore. SqlSource&lt;T&gt; view models follow
+    /// the OData rule instead.
+    /// </summary>
+    public static MethodModel ResolveNavigations(MethodModel method, int assemblyHandling)
+    {
+        if (method.ReturnKind == ReturnKind.Source || method.Element is not { IsRow: true } element || (element.Navigations ?? assemblyHandling) != 1
+            || !element.Members.Any(m => m.IsNavigation && !m.IsIgnored))
+        {
+            return method;
+        }
+
+        var members = element.Members.Select(m => m.IsNavigation && !m.IsIgnored ? m with { IsIgnored = true, IgnoredAsNavigation = true } : m);
+        return method with { Element = element with { Members = EquatableArray<MemberModel>.From(members) } };
     }
 
     /// <summary>Kind, non-nullable type name, nullability, whether nullability is known, enum underlying type.</summary>

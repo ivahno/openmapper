@@ -31,6 +31,7 @@ public sealed class VerifyCliTests(SqlServerFixture fixture, ITestOutputHelper l
 
         exit.Should().Be(0, text);
         text.Should().Contain("ok: dbo.Item").And.Contain("ok: OpenAutoMapper.Sql.IntegrationTests.Data.Queries.ItemBySkuAsync").And.Contain("0 failed, 0 not checked.");
+        text.Should().Contain("ok: OpenAutoMapper.Sql.IntegrationTests.Data.Queries.ItemEntityBySkuAsync", "a query whose result has navigations left unbound checks as its columns (1.4.0 S3)");
     }
 
     [SqlFact]

@@ -33,6 +33,7 @@
     <Project Path="tests/OpenAutoMapper.Sql.IntegrationTests/OpenAutoMapper.Sql.IntegrationTests.csproj" />
     <Project Path="tests/OpenAutoMapper.Sql.Postgres.IntegrationTests/OpenAutoMapper.Sql.Postgres.IntegrationTests.csproj" />
     <Project Path="tests/OpenAutoMapper.OData.Generator.Tests/OpenAutoMapper.OData.Generator.Tests.csproj" />
+    <Project Path="tests/OpenAutoMapper.OData.Parity.Tests/OpenAutoMapper.OData.Parity.Tests.csproj" />
     <Project Path="tests/OpenAutoMapper.OData.AotProbe/OpenAutoMapper.OData.AotProbe.csproj" />
     <Project Path="tests/OpenAutoMapper.OData.Tests/OpenAutoMapper.OData.Tests.csproj" />
   </Folder>

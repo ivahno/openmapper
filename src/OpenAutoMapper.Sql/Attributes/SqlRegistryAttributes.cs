@@ -14,6 +14,54 @@ public sealed class SqlIgnoreAttribute : Attribute
 }
 
 /// <summary>
+/// The store type of a <c>SqlSource&lt;T&gt;</c> view-model member whose column the SQL Server generator can't type (a
+/// computed expression, a source it can't see through): filters on it then send parameters of this type, so an indexed
+/// <c>varchar</c> column isn't compared with <c>nvarchar(4000)</c> (1.4.0; settles warning OMSQL028). A column the
+/// generator types keeps its own type.
+/// </summary>
+[AttributeUsage(AttributeTargets.Property, AllowMultiple = false)]
+public sealed class SqlStoreTypeAttribute(string storeType) : Attribute
+{
+    /// <summary>The SQL Server type, as in metadata: <c>varchar(20)</c>, <c>datetime2(3)</c>.</summary>
+    public string StoreType { get; } = storeType;
+}
+
+/// <summary>What the SQL generators do with a navigation-shaped member of a [Sql] result type.</summary>
+public enum SqlNavigationHandling
+{
+    /// <summary>It must be bound to a column, like any member (OMSQL011 otherwise); the default.</summary>
+    Error = 0,
+
+    /// <summary>
+    /// It binds to no column and keeps its initializer (or <c>default</c> as a constructor argument): a member whose type
+    /// is a class or an interface that isn't a supported scalar (<c>string</c>, <c>byte[]</c>, …), or a collection of
+    /// such, as EF Core scaffolds navigations (<c>virtual ICollection&lt;Line&gt; Lines</c>, <c>virtual Customer? Customer</c>).
+    /// Scalar members stay strict. Info diagnostic OMSQL026 (off by default) lists the members left out this way.
+    /// </summary>
+    Ignore = 1,
+}
+
+/// <summary>
+/// The navigation handling of the result types of this assembly's [Sql] and [SqlReader] methods, wherever the types are
+/// declared (<c>[assembly: SqlNavigations(SqlNavigationHandling.Ignore)]</c> goes in the project with the queries, not the
+/// one with the entities), unless a type sets <see cref="SqlResultAttribute.Navigations"/>. Not for
+/// <c>SqlSource&lt;T&gt;</c> view models, which follow the OData navigation rule.
+/// </summary>
+[AttributeUsage(AttributeTargets.Assembly, AllowMultiple = false)]
+public sealed class SqlNavigationsAttribute(SqlNavigationHandling handling) : Attribute
+{
+    public SqlNavigationHandling Handling { get; } = handling;
+}
+
+/// <summary>Settings of one [Sql] result type (not inherited by derived types), in whichever assembly it is declared.</summary>
+[AttributeUsage(AttributeTargets.Class, AllowMultiple = false, Inherited = false)]
+public sealed class SqlResultAttribute : Attribute
+{
+    /// <summary>What the generators do with the type's navigation-shaped members; when set, it wins over the assembly's.</summary>
+    public SqlNavigationHandling Navigations { get; set; }
+}
+
+/// <summary>
 /// Registry entry the generator writes for every [Sql] method, as constant data, so tests
 /// (OpenAutoMapper.Sql.Testing) and tools (<c>oam sql verify</c>) can check each query against a
 /// database without running user code. Not meant to be written by hand. The arrays of one group

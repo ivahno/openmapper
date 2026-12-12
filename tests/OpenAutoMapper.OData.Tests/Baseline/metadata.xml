@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="utf-8"?>
+<edmx:Edmx Version="4.0" xmlns:edmx="http://docs.oasis-open.org/odata/ns/edmx">
+  <edmx:DataServices>
+    <Schema Namespace="Test" xmlns="http://docs.oasis-open.org/odata/ns/edm">
+      <EnumType Name="TStatus" UnderlyingType="Edm.Int32">
+        <Member Name="New" Value="0"/>
+        <Member Name="Paid" Value="1"/>
+        <Member Name="Shipped" Value="2"/>
+        <Member Name="Cancelled" Value="3"/>
+      </EnumType>
+      <EnumType Name="TTags" UnderlyingType="Edm.Int16" IsFlags="true">
+        <Member Name="None" Value="0"/>
+        <Member Name="Gift" Value="1"/>
+        <Member Name="Express" Value="2"/>
+        <Member Name="Fragile" Value="4"/>
+      </EnumType>
+      <EntityType Name="TOrder">
+        <Key><PropertyRef Name="Id"/></Key>
+        <Property Name="Id" Type="Edm.Int32" Nullable="false"/>
+        <Property Name="Name" Type="Edm.String" Nullable="false"/>
+        <Property Name="Total" Type="Edm.Decimal" Nullable="false" Scale="variable"/>
+        <Property Name="Status" Type="Test.TStatus" Nullable="false"/>
+        <Property Name="Flags" Type="Test.TTags" Nullable="false"/>
+        <Property Name="Note" Type="Edm.String"/>
+        <Property Name="Created" Type="Edm.DateTimeOffset" Nullable="false"/>
+        <Property Name="Day" Type="Edm.Date"/>
+        <Property Name="At" Type="Edm.TimeOfDay"/>
+        <Property Name="Ratio" Type="Edm.Double"/>
+        <Property Name="Score" Type="Edm.Single"/>
+        <Property Name="Uid" Type="Edm.Guid" Nullable="false"/>
+        <Property Name="Active" Type="Edm.Boolean"/>
+        <Property Name="Stamp" Type="Edm.DateTimeOffset"/>
+        <Property Name="Small" Type="Edm.Byte" Nullable="false"/>
+        <Property Name="Big" Type="Edm.Int64" Nullable="false"/>
+        <Property Name="CustomerId" Type="Edm.Int32"/>
+        <NavigationProperty Name="Lines" Type="Collection(Test.TLine)"/>
+        <NavigationProperty Name="Customer" Type="Test.TCustomer" Nullable="true">
+          <ReferentialConstraint Property="CustomerId" ReferencedProperty="Id"/>
+        </NavigationProperty>
+      </EntityType>
+      <EntityType Name="TLine">
+        <Key><PropertyRef Name="Id"/></Key>
+        <Property Name="Id" Type="Edm.Int32" Nullable="false"/>
+        <Property Name="OrderId" Type="Edm.Int32" Nullable="false"/>
+        <Property Name="Qty" Type="Edm.Int32" Nullable="false"/>
+        <Property Name="ProductId" Type="Edm.Int64" Nullable="false"/>
+        <NavigationProperty Name="Product" Type="Test.TProduct" Nullable="false">
+          <ReferentialConstraint Property="ProductId" ReferencedProperty="Id"/>
+        </NavigationProperty>
+      </EntityType>
+      <EntityType Name="TProduct">
+        <Key><PropertyRef Name="Id"/></Key>
+        <Property Name="Id" Type="Edm.Int64" Nullable="false"/>
+        <Property Name="Name" Type="Edm.String" Nullable="false"/>
+      </EntityType>
+      <EntityType Name="TCustomer">
+        <Key><PropertyRef Name="Id"/></Key>
+        <Property Name="Id" Type="Edm.Int32" Nullable="false"/>
+        <Property Name="Name" Type="Edm.String" Nullable="false"/>
+        <NavigationProperty Name="Orders" Type="Collection(Test.TOrder)"/>
+      </EntityType>
+      <EntityContainer Name="Container">
+        <EntitySet Name="Orders" EntityType="Test.TOrder">
+          <NavigationPropertyBinding Path="Lines" Target="Lines"/>
+          <NavigationPropertyBinding Path="Customer" Target="Customers"/>
+        </EntitySet>
+        <EntitySet Name="Lines" EntityType="Test.TLine">
+          <NavigationPropertyBinding Path="Product" Target="Products"/>
+        </EntitySet>
+        <EntitySet Name="Products" EntityType="Test.TProduct"/>
+        <EntitySet Name="Customers" EntityType="Test.TCustomer">
+          <NavigationPropertyBinding Path="Orders" Target="Orders"/>
+        </EntitySet>
+      </EntityContainer>
+    </Schema>
+  </edmx:DataServices>
+</edmx:Edmx>

@@ -31,8 +31,55 @@ public sealed class IdSku
     public string Sku { get; set; } = "";
 }
 
+/// <summary>Rows sent as jsonb for jsonb_to_recordset (1.4.0 S5).</summary>
+public sealed record NewNote(long ItemId, string Body);
+
+public sealed record NewItem(string Sku, string? Name, decimal Price, DateTime CreatedAt, DateOnly? ShippedOn, Guid? ExternalId);
+
+/// <summary>shop.item as EF Core (Npgsql) scaffolds it; its navigations bind to no column (1.4.0 S3, per type).</summary>
+[SqlResult(Navigations = SqlNavigationHandling.Ignore)]
+public partial class ItemEntity
+{
+    public long ItemId { get; set; }
+
+    public string Sku { get; set; } = null!;
+
+    public string? Name { get; set; }
+
+    public decimal Price { get; set; }
+
+    public virtual ICollection<NoteEntity> Notes { get; set; } = new List<NoteEntity>();
+}
+
+[SqlResult(Navigations = SqlNavigationHandling.Ignore)]
+public partial class NoteEntity
+{
+    public Guid NoteId { get; set; }
+
+    public long ItemId { get; set; }
+
+    public string Body { get; set; } = null!;
+
+    public virtual ItemEntity Item { get; set; } = null!;
+}
+
 public static partial class Queries
 {
+    [Sql("insert into shop.note (item_id, body) select r.item_id, r.body from jsonb_to_recordset(@rows) as r(item_id bigint, body text)")]
+    public static partial Task<int> AddNotesAsync(this ISqlSession session, IReadOnlyList<NewNote> rows, CancellationToken cancellationToken);
+
+    [Sql("insert into shop.item (sku, name, price, created_at, shipped_on, external_id) select r.sku, r.name, r.price, r.created_at, r.shipped_on, r.external_id from jsonb_to_recordset(@rows) as r(sku varchar(20), name text, price numeric(12, 2), created_at timestamptz, shipped_on date, external_id uuid)")]
+    public static partial Task<int> AddItemsAsync(this ISqlSession session, IReadOnlyList<NewItem> rows, CancellationToken cancellationToken);
+
+    [Sql("select count(*) from shop.item where sku = any(@skus) or price = any(@prices) or external_id = any(@ids) or shipped_on = any(@days) or grade = any(@grades) or created_at = any(@ats) or item_id = any(@itemIds)")]
+    public static partial Task<long> CountAnyAsync(this ISqlSession session, IReadOnlyList<string> skus, IEnumerable<decimal> prices, Guid[] ids, IReadOnlyList<DateOnly> days, List<int> grades, IReadOnlyList<DateTime> ats, IReadOnlyCollection<long> itemIds, CancellationToken cancellationToken);
+
+    [Sql("select item_id, sku, name, price from shop.item where sku = @sku")]
+    public static partial Task<ItemEntity?> ItemEntityBySkuAsync(this ISqlSession session, string sku, CancellationToken cancellationToken);
+
+    [Sql("select note_id, item_id, body from shop.note where item_id = @itemId order by body")]
+    public static partial Task<IReadOnlyList<NoteEntity>> NoteEntitiesAsync(this ISqlSession session, long itemId, CancellationToken cancellationToken);
+
     [Sql("select item_id, sku, name, price, tags, attrs::text as attrs, grade, created_at, shipped_on, external_id, photo from shop.item where sku = @sku")]
     public static partial Task<Item?> ItemBySkuAsync(this ISqlSession session, string sku, CancellationToken cancellationToken);
 

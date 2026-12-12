@@ -151,6 +151,24 @@ Parameters are written `@name` (or `:name`) as Npgsql reads them, and sent as ty
 | `DateTime` | as Npgsql decides by `Kind`: `Utc` is `timestamptz`, otherwise `timestamp` |
 | `uint`, `ulong` | `xid`, `xid8` (for `xmin` compare-and-set) |
 | `T[]`, `List<T>`, `IReadOnlyList<T>`, `IEnumerable<T>` | an array of `T` (`= any(@ids)`, `unnest(@ids)`); other sequences are copied to an array |
+| a list of rows: `IReadOnlyList<TRow>`, `IEnumerable<TRow>`, … of a class or record of `string`, `int`, `long`, `decimal`, `Guid`, `DateTime`, `DateOnly` members | `jsonb`, read by `jsonb_to_recordset(@rows) AS r(<column> <type>, …)` (1.4.0): one object per row, keyed by the definition list's column names (see below) |
+
+A list of rows inserts or updates a collection in one statement, inside the session's transaction:
+
+```csharp
+public sealed record NewNote(long ItemId, string Body);
+
+[Sql("insert into shop.note (item_id, body) select r.item_id, r.body from jsonb_to_recordset(@rows) as r(item_id bigint, body text)")]
+public static partial Task<int> AddNotesAsync(this ISqlSession session, IReadOnlyList<NewNote> rows, CancellationToken cancellationToken);
+```
+
+`jsonb_to_recordset` matches keys exactly, and reads NULL for a key it doesn't find; so the generator writes each
+member under the name of the column that reads it (as PostgreSQL folds it: `item_id`, or `"ItemId"` quoted), matching
+columns to members by name, ignoring case and underscores. The build refuses another use of the parameter, a column
+without a member and a member no column reads (`[SqlIgnore]` leaves one out), OMSQL027 (`json_to_recordset` too: the
+list is sent as `jsonb`); `oam sql prepare` checks the types. A `DateTime` read as `timestamptz` must have `Kind`
+`Utc`, as Npgsql requires (another one throws an `ArgumentException`); one read as `timestamp` is written without an
+offset.
 
 `[SqlParam("jsonb")]` sets a type C# can't say (`jsonb`, `json`, `citext`, `inet`, an enum type, ...); a cast in the
 SQL (`@attrs::jsonb`) works too. A placeholder `@name` without a method parameter is an error (OMSQL003): Npgsql would

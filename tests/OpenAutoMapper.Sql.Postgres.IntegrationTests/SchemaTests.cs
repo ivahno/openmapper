@@ -86,7 +86,7 @@ public sealed class SchemaTests(PostgresFixture fixture)
             output, output, new CliServices { Session = new PostgresSession(connection) }, _none);
 
         exit.Should().Be(0, output.ToString());
-        output.ToString().Should().Contain("is up to date (23 queries)");
+        output.ToString().Should().Contain("is up to date (28 queries)");
     }
 
     [PgFact]
@@ -121,6 +121,6 @@ public sealed class SchemaTests(PostgresFixture fixture)
         var exit = await OamCli.RunAsync(["sql", "verify", "--assembly", Assembly.Location], output, output, new CliServices { Session = new PostgresSession(connection) }, _none);
 
         exit.Should().Be(0, output.ToString());
-        output.ToString().Should().Contain("23 checked: 23 passed").And.NotContain("not checked at build time");
+        output.ToString().Should().Contain("28 checked: 28 passed").And.NotContain("not checked at build time");
     }
 }

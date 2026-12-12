@@ -24,12 +24,24 @@ public sealed class PostgresGenerator : IIncrementalGenerator
             .Select(static (options, _) => options.GlobalOptions.TryGetValue("build_property.OamSqlServerGenerator", out var value) && string.Equals(value, "true", System.StringComparison.OrdinalIgnoreCase))
             .WithTrackingName("PgSqlServerGenerator");
 
+        // [assembly: SqlNavigations(…)] (1.4.0): read where it is declared, applied to each method after it is read, so
+        // editing it reaches every method and other edits leave them cached.
+        var navigationHandling = context.SyntaxProvider.ForAttributeWithMetadataName(
+                SqlNames.SqlNavigationsAttribute,
+                static (node, _) => node is CompilationUnitSyntax,
+                static (ctx, _) => ctx.Attributes.FirstOrDefault()?.ConstructorArguments.FirstOrDefault().Value is int handling ? handling : 0)
+            .Collect()
+            .Select(static (all, _) => all.IsEmpty ? 0 : all[0])
+            .WithTrackingName("SqlNavigations");
+
         var methods = context.SyntaxProvider.ForAttributeWithMetadataName(
                 SqlNames.SqlAttribute,
                 static (node, _) => node is MethodDeclarationSyntax,
                 static (ctx, ct) => MethodReader.Read(ctx, isReader: false, PostgresRules.Instance, ct))
             .Where(static m => m is not null)
             .Select(static (m, _) => m!)
+            .Combine(navigationHandling)
+            .Select(static (pair, _) => MethodReader.ResolveNavigations(pair.Left, pair.Right))
             .Combine(sqlServerGenerator)
             .Select(static (pair, _) => new RoutedMethod(pair.Left, pair.Left.Session == SessionKind.Neutral && pair.Right))
             .WithTrackingName("PgMethods");
@@ -40,6 +52,8 @@ public sealed class PostgresGenerator : IIncrementalGenerator
                 static (ctx, ct) => MethodReader.Read(ctx, isReader: true, PostgresRules.Instance, ct))
             .Where(static m => m is not null)
             .Select(static (m, _) => m!)
+            .Combine(navigationHandling)
+            .Select(static (pair, _) => MethodReader.ResolveNavigations(pair.Left, pair.Right))
             .Combine(sqlServerGenerator)
             .Select(static (pair, _) => new RoutedMethod(pair.Left, pair.Left.Session == SessionKind.Neutral && pair.Right))
             .WithTrackingName("PgReaders");
