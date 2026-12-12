@@ -24,6 +24,7 @@ internal sealed class ODataSqlQuery<T>
     private readonly ODataRequestInfo _request;
     private readonly SqlSource<T> _source;
     private readonly Func<ODataEntityType, NavigationSource> _navigations;
+    private List<ODataKey>? _keys;
 
     /// <param name="plan">The request's options, from <see cref="Parse"/>.</param>
     /// <param name="request">What the response needs to know about the request.</param>
@@ -44,10 +45,10 @@ internal sealed class ODataSqlQuery<T>
     /// Parses a request's options against <typeparamref name="T"/>'s member table. Every client mistake is an
     /// <see cref="ODataException"/>.
     /// </summary>
-    internal static ODataQueryPlan Parse(IReadOnlyList<KeyValuePair<string, string>> raw, ODataRequestKind kind, string? key, ODataLimits limits)
+    internal static ODataQueryPlan Parse(IReadOnlyList<KeyValuePair<string, string>> raw, ODataRequestKind kind, string? key, ODataLimits limits, ODataTimeZone? zone = null)
     {
         var (options, aliases) = ODataParser.Collect(raw);
-        return ODataParser.Parse(T.EntityType, options, aliases, kind, key, limits);
+        return ODataParser.Parse(T.EntityType, options, aliases, kind, key, limits, zone);
     }
 
     /// <summary>The statements of one round trip (tests and logs).</summary>
@@ -55,46 +56,20 @@ internal sealed class ODataSqlQuery<T>
         Compose(take, fetchOneMore, describe: true, cancellationToken);
 
     private ComposedBatch Compose(int take, bool fetchOneMore, bool describe, CancellationToken cancellationToken) =>
-        new SqlComposer(Plan, _source, new NavigationSources(_navigations, T.EntityType, NavigationSource.Of(_source))).Compose(take, fetchOneMore, describe, cancellationToken);
-
-    /// <summary>
-    /// Opens the session's connection unless it is open already (true when this opened it). No connection in time (the
-    /// pool is exhausted, the server doesn't answer) is a 503 with Retry-After: the service is busy, the request is fine;
-    /// other failures (a refused connection, a configuration error) stay the server's (500).
-    /// </summary>
-    private async ValueTask<bool> OpenAsync(DbConnection connection, CancellationToken cancellationToken)
-    {
-        if (connection.State == ConnectionState.Open)
-        {
-            return false;
-        }
-
-        var started = Stopwatch.GetTimestamp();
-        try
-        {
-            await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
-            return true;
-        }
-        catch (Exception e) when (!cancellationToken.IsCancellationRequested && _source.Dialect.IsOpenTimeout(e, connection, Stopwatch.GetElapsedTime(started)))
-        {
-            throw new ODataException(503, "ServiceUnavailable", "The service is busy; try again shortly.", null, e) { RetryAfterSeconds = 1 };
-        }
-    }
-
-    private static ODataException DataError(DbException e) =>
-        new(400, "DataError", "The database could not evaluate the query over the data (for example a division by zero, an arithmetic overflow or an invalid function argument).", null, e);
-
-    /// <summary>A command that ran past its timeout: the service is busy with it, not broken, so a 503.</summary>
-    private static ODataException Timeout(DbException e) =>
-        new(503, "QueryTimeout", "The query took longer than the service allows; ask for less (a narrower $filter, a smaller $top, fewer $expand).", null, e);
+        new SqlComposer(Plan, _source, new NavigationSources(_navigations, T.EntityType, NavigationSource.Of(_source))).Compose(take, fetchOneMore, describe, cancellationToken: cancellationToken);
 
     /// <summary>
     /// Runs the request in one round trip and writes the whole response into a chunked pooled buffer, so that any error
     /// before the end still becomes a proper status. What it buffers is bounded by <see cref="ODataLimits.MaxResponseRows"/>
     /// and <see cref="ODataLimits.MaxResponseBytes"/>.
     /// </summary>
-    internal async Task<ODataResponse> ExecuteAsync(Action<IReadOnlyList<ComposedStatement>>? log, CancellationToken cancellationToken)
+    internal Task<ODataResponse> ExecuteAsync(Action<IReadOnlyList<ComposedStatement>>? log, CancellationToken cancellationToken) =>
+        ExecuteAsync(log, readKeys: false, cancellationToken);
+
+    /// <param name="readKeys">Collect the written rows' keys (<see cref="ODataResponse.Keys"/>) for a page hook.</param>
+    internal async Task<ODataResponse> ExecuteAsync(Action<IReadOnlyList<ComposedStatement>>? log, bool readKeys, CancellationToken cancellationToken)
     {
+        _keys = readKeys && Plan.Apply is null && Plan.Kind != ODataRequestKind.Count ? [] : null;
         var plan = Plan;
         int take;
         bool fetchOneMore;
@@ -110,7 +85,8 @@ internal sealed class ODataSqlQuery<T>
             fetchOneMore = limit > take;
         }
 
-        var batch = Compose(take, fetchOneMore, describe: log is not null, cancellationToken);
+        var batch = new SqlComposer(plan, _source, new NavigationSources(_navigations, T.EntityType, NavigationSource.Of(_source)))
+            .Compose(take, fetchOneMore, describe: log is not null, readKeys: _keys is not null, cancellationToken: cancellationToken);
         log?.Invoke(batch.Statements);
 
         var budget = new ResponseBudget(plan.Limits);
@@ -121,17 +97,19 @@ internal sealed class ODataSqlQuery<T>
             {
                 // $top=0 without $count: nothing to ask the database.
                 await WriteCollectionAsync(body, null, null, batch, [], budget, cancellationToken).ConfigureAwait(false);
-                return new ODataResponse(ODataJson.ContentType, body);
+                return new ODataResponse(ODataJson.ContentType, body) { Keys = _keys };
             }
 
+            // A page hook's key is read before the row is written, so its row isn't read in column order: no SequentialAccess.
+            var sequential = _keys is null ? CommandBehavior.SequentialAccess : CommandBehavior.Default;
             var behavior = batch.Statements.Count == 1 && batch.Children.Count == 0
                 ? plan.Kind is ODataRequestKind.Count or ODataRequestKind.Entity
-                    ? CommandBehavior.SingleResult | CommandBehavior.SingleRow | CommandBehavior.SequentialAccess
-                    : CommandBehavior.SingleResult | CommandBehavior.SequentialAccess
+                    ? CommandBehavior.SingleResult | CommandBehavior.SingleRow | sequential
+                    : CommandBehavior.SingleResult | sequential
                 : CommandBehavior.Default;
 
             var connection = _source.Session.Connection;
-            var opened = await OpenAsync(connection, cancellationToken).ConfigureAwait(false);
+            var opened = await ODataExecution.OpenAsync(_source.Dialect, connection, cancellationToken).ConfigureAwait(false);
             try
             {
                 var composed = await _source.Dialect.ExecuteReaderAsync(_source.Session, batch.Statements, batch.BatchScope, behavior, cancellationToken).ConfigureAwait(false);
@@ -142,11 +120,11 @@ internal sealed class ODataSqlQuery<T>
             }
             catch (DbException e) when (_source.Dialect.IsDataError(e))
             {
-                throw DataError(e);
+                throw ODataExecution.DataError(e);
             }
             catch (DbException e) when (!cancellationToken.IsCancellationRequested && _source.Dialect.IsTimeout(e))
             {
-                throw Timeout(e);
+                throw ODataExecution.Timeout(e);
             }
             finally
             {
@@ -251,11 +229,11 @@ internal sealed class ODataSqlQuery<T>
                 w.WriteEndObject();
                 w.Flush();
                 budget.Bytes(body.TotalBytes);
-                return new ODataResponse(ODataJson.ContentType, body);
+                return new ODataResponse(ODataJson.ContentType, body) { Keys = _keys };
             }
 
             await WriteCollectionAsync(body, batch.HasPage ? r : null, count, batch, roots, budget, ct).ConfigureAwait(false);
-            return new ODataResponse(ODataJson.ContentType, body);
+            return new ODataResponse(ODataJson.ContentType, body) { Keys = _keys };
         }
         finally
         {
@@ -314,17 +292,30 @@ internal sealed class ODataSqlQuery<T>
 
     private void WriteRow(Utf8JsonWriter w, DbDataReader r, ComposedBatch batch, ChildBuffer[] roots)
     {
+        if (_keys is not null)
+        {
+            var key = batch.Page.KeyOrdinals;
+            var members = T.EntityType.KeyMembers;
+            var values = new object[key.Length];
+            for (var i = 0; i < key.Length; i++)
+            {
+                values[i] = ODataRow.Read(r, key[i], members[i]);
+            }
+
+            _keys.Add(new ODataKey(values));
+        }
+
         if (Plan.Apply is not null)
         {
             foreach (var (m, ordinal) in batch.Page.ApplyColumns)
             {
-                ODataJson.WriteMember(w, r, ordinal, m);
+                ODataJson.WriteMember(w, r, ordinal, m, Plan.DateTimeZone);
             }
 
             return;
         }
 
-        T.WriteSelected(w, r, batch.Page.Ordinals);
+        ODataJson.WriteSelected<T>(w, r, batch.Page.Ordinals, Plan.DateTimeZone);
         for (var i = 0; i < roots.Length; i++)
         {
             roots[i].WriteFor(w, r, batch.Page.ParentKeyOrdinals[i]);
@@ -413,6 +404,41 @@ internal sealed class ODataSqlQuery<T>
     }
 }
 
+/// <summary>What running a composed request shares between the service and queries without HTTP.</summary>
+internal static class ODataExecution
+{
+    /// <summary>
+    /// Opens the session's connection unless it is open already (true when this opened it). No connection in time (the
+    /// pool is exhausted, the server doesn't answer) is a 503 with Retry-After: the service is busy, the request is fine;
+    /// other failures (a refused connection, a configuration error) stay the server's (500).
+    /// </summary>
+    public static async ValueTask<bool> OpenAsync(ISqlDialect dialect, DbConnection connection, CancellationToken cancellationToken)
+    {
+        if (connection.State == ConnectionState.Open)
+        {
+            return false;
+        }
+
+        var started = Stopwatch.GetTimestamp();
+        try
+        {
+            await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+            return true;
+        }
+        catch (Exception e) when (!cancellationToken.IsCancellationRequested && dialect.IsOpenTimeout(e, connection, Stopwatch.GetElapsedTime(started)))
+        {
+            throw new ODataException(503, "ServiceUnavailable", "The service is busy; try again shortly.", null, e) { RetryAfterSeconds = 1 };
+        }
+    }
+
+    public static ODataException DataError(DbException e) =>
+        new(400, "DataError", "The database could not evaluate the query over the data (for example a division by zero, an arithmetic overflow or an invalid function argument).", null, e);
+
+    /// <summary>A command that ran past its timeout: the service is busy with it, not broken, so a 503.</summary>
+    public static ODataException Timeout(DbException e) =>
+        new(503, "QueryTimeout", "The query took longer than the service allows; ask for less (a narrower $filter, a smaller $top, fewer $expand).", null, e);
+}
+
 /// <summary>A finished response (a 200): content type and the body in a pooled buffer (dispose to return it).</summary>
 internal sealed class ODataResponse(string contentType, PooledBufferWriter body) : IDisposable
 {
@@ -421,6 +447,9 @@ internal sealed class ODataResponse(string contentType, PooledBufferWriter body)
     public long ContentLength => body.TotalBytes;
 
     public ReadOnlyMemory<byte> Body => body.WrittenMemory;
+
+    /// <summary>The written top-level rows' keys, when a page hook asked for them.</summary>
+    public IReadOnlyList<ODataKey>? Keys { get; init; }
 
     public Task WriteToAsync(Stream stream, CancellationToken ct) => body.WriteToAsync(stream, ct);
 

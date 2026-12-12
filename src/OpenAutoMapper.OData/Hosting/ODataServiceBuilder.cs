@@ -34,17 +34,19 @@ public sealed class ODataServiceBuilder<TSession> : IEndpointConventionBuilder
     private readonly RouteGroupBuilder _group;
     private readonly string _prefix;
     private readonly ODataLimits _limits;
+    private readonly ODataTimeZone? _zone;
     private readonly string? _serviceRootNormalized;
     private readonly ILogger _logger;
     private readonly List<EntitySet> _sets = [];
     private byte[]? _metadataUtf8;
     private byte[]? _serviceDocUtf8;
 
-    internal ODataServiceBuilder(IServiceProvider services, RouteGroupBuilder group, string prefix, ODataLimits limits, Uri? serviceRoot, bool deferValidation = true)
+    internal ODataServiceBuilder(IServiceProvider services, RouteGroupBuilder group, string prefix, ODataLimits limits, Uri? serviceRoot, ODataTimeZone? zone, bool deferValidation = true)
     {
         _group = group;
         _prefix = prefix;
         _limits = limits;
+        _zone = zone;
         _serviceRootNormalized = serviceRoot?.AbsoluteUri.TrimEnd('/');
         _logger = services.GetService<ILoggerFactory>()?.CreateLogger("OpenAutoMapper.OData") ?? NullLogger.Instance;
 
@@ -112,7 +114,46 @@ public sealed class ODataServiceBuilder<TSession> : IEndpointConventionBuilder
         return MapEntitySetCore(name, (session, ctx) => source(session, ctx.User, ctx));
     }
 
-    private ODataServiceBuilder<TSession> MapEntitySetCore<T>(string name, Func<TSession, HttpContext, SqlSource<T>> source)
+    /// <summary>
+    /// As <see cref="MapEntitySet{T}(string, Func{TSession, SqlSource{T}})"/>, with options (a page hook,
+    /// <see cref="ODataEntitySetOptions.OnPageWritten"/>).
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The name, or the type <typeparamref name="T"/>, is mapped already.</exception>
+    public ODataServiceBuilder<TSession> MapEntitySet<T>(string name, Func<TSession, SqlSource<T>> source, ODataEntitySetOptions options)
+        where T : IODataEntity<T>
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(options);
+        return MapEntitySetCore(name, (session, _) => source(session), options);
+    }
+
+    /// <summary>
+    /// As <see cref="MapEntitySet{T}(string, Func{TSession, ClaimsPrincipal, SqlSource{T}})"/>, with options (a page hook,
+    /// <see cref="ODataEntitySetOptions.OnPageWritten"/>).
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The name, or the type <typeparamref name="T"/>, is mapped already.</exception>
+    public ODataServiceBuilder<TSession> MapEntitySet<T>(string name, Func<TSession, ClaimsPrincipal, SqlSource<T>> source, ODataEntitySetOptions options)
+        where T : IODataEntity<T>
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(options);
+        return MapEntitySetCore(name, (session, ctx) => source(session, ctx.User), options);
+    }
+
+    /// <summary>
+    /// As <see cref="MapEntitySet{T}(string, Func{TSession, ClaimsPrincipal, HttpContext, SqlSource{T}})"/>, with options
+    /// (a page hook, <see cref="ODataEntitySetOptions.OnPageWritten"/>).
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The name, or the type <typeparamref name="T"/>, is mapped already.</exception>
+    public ODataServiceBuilder<TSession> MapEntitySet<T>(string name, Func<TSession, ClaimsPrincipal, HttpContext, SqlSource<T>> source, ODataEntitySetOptions options)
+        where T : IODataEntity<T>
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(options);
+        return MapEntitySetCore(name, (session, ctx) => source(session, ctx.User, ctx), options);
+    }
+
+    private ODataServiceBuilder<TSession> MapEntitySetCore<T>(string name, Func<TSession, HttpContext, SqlSource<T>> source, ODataEntitySetOptions? options = null)
         where T : IODataEntity<T>
     {
         ArgumentException.ThrowIfNullOrEmpty(name);
@@ -137,6 +178,7 @@ public sealed class ODataServiceBuilder<TSession> : IEndpointConventionBuilder
         var defaultCollectionContext = JsonEncodedText.Encode(defaultRoot + "/$metadata#" + name);
         var defaultEntityContext = JsonEncodedText.Encode(defaultRoot + "/$metadata#" + name + "/$entity");
         var defaultRequestUrl = defaultRoot + "/" + escapedName;
+        var onPageWritten = options?.OnPageWritten;
 
         _sets.Add(new EntitySet(name, type, (session, ctx) => NavigationSource.Of(source(session, ctx))));
         _metadataUtf8 = null;
@@ -146,7 +188,7 @@ public sealed class ODataServiceBuilder<TSession> : IEndpointConventionBuilder
         _group.MapGet("/" + name + "({key})", Handle(ODataRequestKind.Entity));
         return this;
 
-        RequestDelegate Handle(ODataRequestKind kind) => ctx => ExecuteEndpointAsync(ctx, name, escapedName, defaultCollectionContext, defaultEntityContext, defaultRequestUrl, kind, source);
+        RequestDelegate Handle(ODataRequestKind kind) => ctx => ExecuteEndpointAsync(ctx, name, escapedName, defaultCollectionContext, defaultEntityContext, defaultRequestUrl, kind, source, onPageWritten);
     }
 
     private async Task ExecuteEndpointAsync<T>(
@@ -157,7 +199,8 @@ public sealed class ODataServiceBuilder<TSession> : IEndpointConventionBuilder
         JsonEncodedText defaultEntityContext,
         string defaultRequestUrl,
         ODataRequestKind kind,
-        Func<TSession, HttpContext, SqlSource<T>> source)
+        Func<TSession, HttpContext, SqlSource<T>> source,
+        Func<ODataPageContext, CancellationToken, ValueTask>? onPageWritten)
         where T : IODataEntity<T>
     {
         try
@@ -167,7 +210,12 @@ public sealed class ODataServiceBuilder<TSession> : IEndpointConventionBuilder
             var session = ctx.RequestServices.GetRequiredService<TSession>();
             var composed = new ODataSqlQuery<T>(plan, request, source(session, ctx), target => Find(target).Source(session, ctx));
             var logSql = _logger.IsEnabled(LogLevel.Debug) ? (Action<IReadOnlyList<Sql.Composition.ComposedStatement>>)(s => ODataErrors.LogSql(_logger, s)) : null;
-            using var response = await composed.ExecuteAsync(logSql, ctx.RequestAborted).ConfigureAwait(false);
+            using var response = await composed.ExecuteAsync(logSql, readKeys: onPageWritten is not null, ctx.RequestAborted).ConfigureAwait(false);
+            if (onPageWritten is not null && response.Keys is { } keys)
+            {
+                await NotifyAsync(ctx, name, keys, onPageWritten).ConfigureAwait(false);
+            }
+
             await ODataErrors.WriteResponseAsync(ctx, response, ctx.RequestAborted).ConfigureAwait(false);
         }
         catch (ODataException e)
@@ -181,6 +229,19 @@ public sealed class ODataServiceBuilder<TSession> : IEndpointConventionBuilder
         catch (Exception e) when (!ctx.Response.HasStarted)
         {
             await ODataErrors.HandleUnexpectedExceptionAsync(ctx, _logger, name, e).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>The page hook, after the body is complete and before it is sent; what it throws is logged and dropped.</summary>
+    private async Task NotifyAsync(HttpContext ctx, string name, IReadOnlyList<ODataKey> keys, Func<ODataPageContext, CancellationToken, ValueTask> onPageWritten)
+    {
+        try
+        {
+            await onPageWritten(new ODataPageContext(ctx, name, keys), ctx.RequestAborted).ConfigureAwait(false);
+        }
+        catch (Exception e) when (!ctx.RequestAborted.IsCancellationRequested)
+        {
+            ODataErrors.LogPageHookFailure(_logger, name, e);
         }
     }
 
@@ -282,7 +343,7 @@ public sealed class ODataServiceBuilder<TSession> : IEndpointConventionBuilder
 
         var hasCustomPathBase = _serviceRootNormalized is null && request.PathBase.HasValue && request.PathBase.Value != "/";
         var root = Root(ctx);
-        return (ODataSqlQuery<T>.Parse(raw, kind, key, _limits), new ODataRequestInfo
+        return (ODataSqlQuery<T>.Parse(raw, kind, key, _limits, _zone), new ODataRequestInfo
         {
             ServiceRoot = root,
             EntitySet = entitySet,
@@ -374,6 +435,11 @@ internal static class ODataErrors
     // isn't told (the driver's message, the base queries' names).
     private static readonly Action<ILogger, string, int, string, string, Exception?> _logUnserved =
         LoggerMessage.Define<string, int, string, string>(LogLevel.Warning, new EventId(3, "ODataUnserved"), "OData request for {EntitySet} answered {Status} {Code}: {Detail}");
+
+    private static readonly Action<ILogger, string, Exception?> _logPageHook =
+        LoggerMessage.Define<string>(LogLevel.Error, new EventId(4, "ODataPageHookFailure"), "The page hook of {EntitySet} failed; the response is sent as it was.");
+
+    public static void LogPageHookFailure(ILogger logger, string entitySet, Exception e) => _logPageHook(logger, entitySet, e);
 
     public static Task HandleODataExceptionAsync(HttpContext ctx, ILogger logger, string endpoint, ODataException e)
     {

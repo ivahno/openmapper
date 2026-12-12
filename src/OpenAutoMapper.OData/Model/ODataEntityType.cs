@@ -37,6 +37,8 @@ public sealed class ODataEntityType
             navigation.Declaring = this;
         }
 
+        HasDateTimeMember = Array.Exists(members, m => m.Kind == ValueKind.DateTime && m.Enum is null);
+
 #if NET9_0_OR_GREATER
         _memberExact = new Dictionary<string, ODataMember>(members.Length, StringComparer.Ordinal);
         _memberInsensitive = new Dictionary<string, ODataMember?>(members.Length, StringComparer.OrdinalIgnoreCase);
@@ -77,6 +79,9 @@ public sealed class ODataEntityType
 
     /// <summary>Precomputed key members in declaration order.</summary>
     internal ODataMember[] KeyMembers { get; }
+
+    /// <summary>Whether a scalar member is a DateTime (written in the service's time zone when it has one).</summary>
+    internal bool HasDateTimeMember { get; }
 
     public ODataNavigation[] Navigations { get; }
 
@@ -168,7 +173,7 @@ public sealed class ODataMember
 
     public int Index { get; }
 
-    /// <summary>OData and JSON name (ADR 0004 D9: [JsonPropertyName] or the C# name).</summary>
+    /// <summary>OData and JSON name (ADR 0004 D9: [JsonPropertyName], else the C# name, in lower camel case under ODataNaming).</summary>
     public string Name { get; }
 
     /// <summary>The C# member name: what a base query's column is bound to (<see cref="SqlColumn.Member"/>).</summary>

@@ -57,12 +57,13 @@ internal sealed class Sources(ISqlSession session, ISqlDialect dialect, int tena
         ? new SqlParam("tenantId", () => new NpgsqlParameter<int> { TypedValue = tenant })
         : new SqlParam("tenantId", () => SqlServerParameters.Int("@tenantId", tenant));
 
-    public SqlSource<TOrder> Orders(bool unknownTypes = false)
+    /// <param name="stampStoreType">Another store type for Stamp's column (a DateTime member over timestamptz).</param>
+    public SqlSource<TOrder> Orders(bool unknownTypes = false, string? stampStoreType = null)
     {
         var columns = _orderColumns.Select(c => new SqlSourceColumn(
             c.Member,
             c.Column,
-            unknownTypes ? "" : IsPostgres ? c.Pg : c.Ms,
+            unknownTypes ? "" : c.Member == "Stamp" && stampStoreType is not null ? stampStoreType : IsPostgres ? c.Pg : c.Ms,
             unknownTypes || c.Nullable)).ToArray();
         var select = "SELECT " + string.Join(", ", _orderColumns.Select(c => "o." + c.Column));
         var sql = new SqlTemplate([select + " FROM " + Table("orders") + " o WHERE o.tenant_id = ", ""], [0]);
@@ -87,6 +88,12 @@ internal sealed class Sources(ISqlSession session, ISqlDialect dialect, int tena
         new(Session, Dialect, new SqlSourceDescription("Test.Data.Products",
             new SqlTemplate(["SELECT p.id, p.name FROM " + Table("products") + " p"], []),
             [new("Id", "id", "bigint", false), new("Name", "name", IsPostgres ? "character varying" : "nvarchar(100)", false)]), []);
+
+    public SqlSource<TShipment> Shipments() =>
+        new(Session, Dialect, new SqlSourceDescription("Test.Data.Shipments",
+            new SqlTemplate(["SELECT s.id, s.order_id, s.at FROM " + Table("shipments") + " s"], []),
+            [new("Id", "id", IsPostgres ? "integer" : "int", false), new("OrderId", "order_id", IsPostgres ? "integer" : "int", false),
+                new("At", "at", IsPostgres ? "timestamp without time zone" : "datetime2(7)", false)]), []);
 
     public SqlSource<TCustomer> Customers() =>
         new(Session, Dialect, new SqlSourceDescription("Test.Data.Customers",
@@ -336,7 +343,7 @@ internal sealed record ParsedQuery<T>(Language.ODataQueryPlan Plan, ODataRequest
 /// <summary>Composition entry points for tests.</summary>
 internal static class Composer
 {
-    public static ParsedQuery<T> Query<T>(string query, Language.ODataRequestKind kind = Language.ODataRequestKind.Collection, string? key = null, ODataLimits? limits = null)
+    public static ParsedQuery<T> Query<T>(string query, Language.ODataRequestKind kind = Language.ODataRequestKind.Collection, string? key = null, ODataLimits? limits = null, TimeZoneInfo? zone = null)
         where T : IODataEntity<T>
     {
         limits ??= ODataLimits.Default;
@@ -347,7 +354,7 @@ internal static class Composer
             raw.Add(new(eq < 0 ? part : part[..eq], eq < 0 ? "" : part[(eq + 1)..]));
         }
 
-        return new(ODataSqlQuery<T>.Parse(raw, kind, key, limits), new ODataRequestInfo
+        return new(ODataSqlQuery<T>.Parse(raw, kind, key, limits, zone is null ? null : ODataTimeZone.From(zone, nameof(zone))), new ODataRequestInfo
         {
             ServiceRoot = "http://host/odata",
             EntitySet = "Orders",
