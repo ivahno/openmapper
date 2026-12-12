@@ -450,7 +450,17 @@ The Npgsql 42601 result, OMSQL022 and the numbers come from the author's logs.
 - **D9 — Names.** *As built.* A member's OData name is its JSON name: `[JsonPropertyName]` or the C# name, an OData
   identifier (OMODATA008). An entity or enum type's name is its C# type name, suffix included (`OrderDto`), in its C#
   namespace. Query identifiers match exactly; a case-insensitive match is accepted only when it is unambiguous.
-  *Dropped:* the assembly attribute selecting camelCase; rename members with `[JsonPropertyName]`.
+  *Dropped:* the assembly attribute selecting camelCase; rename members with `[JsonPropertyName]`. *Amended in 1.3.2:*
+  it returns, because a service replacing a Microsoft.AspNetCore.OData one with `EnableLowerCamelCase()` would otherwise
+  need a `[JsonPropertyName]` on every member (88 in the case that asked for it), each a chance to misspell a name the
+  clients depend on. `[assembly: ODataNaming(ODataNamingPolicy.CamelCase)]`, or `[ODataEntity(Naming = …)]` for one
+  type (which wins), renames members and navigations; `[JsonPropertyName]` wins over both; collisions are OMODATA005.
+  The generator implements Microsoft.OData.ModelBuilder's `LowerCamelCaser` rule (no package dependency), checked
+  against it on a test vector; System.Text.Json's `JsonNamingPolicy.CamelCase` differs when a name's second character
+  isn't upper case and two upper-case ones follow it, or one that ends the name (`MyURL`: `myurl` here, `myURL` in System.Text.Json; `B2BOrder`: `b2bOrder`,
+  `b2BOrder`), which the tests pin. The assembly's
+  policy is read once per compilation and applied in a step after each type is read, so editing it regenerates every
+  view model and editing anything else leaves them cached. Without the attribute the generated code is byte-identical.
 - **D10 — Packages** (all net8.0, net10.0, net11.0; versioned with the rest as 1.3.0). *Amended 2026-12-08:* one
   package, not four. During implementation the separate `OpenAutoMapper.OData.Sql` merged into the core; in review
   round 2, with the path without HTTP gone (D5), the core had no use without its hosting, so

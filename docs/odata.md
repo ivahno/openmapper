@@ -105,8 +105,19 @@ public enum OrderStatus { New, Paid, Shipped, Cancelled }
 
 - **Members.** Every public instance property with a public getter is an OData property, in declaration order (base
   types first), computed ones (`public string Display => …`) included. Its name is its `[JsonPropertyName]`, else the
-  C# name. `[ODataIgnore]` or `[JsonIgnore]` leaves a member out. The same rule tells the SQL generators which columns
-  the base query must return (step 2).
+  C# name, or the C# name in lower camel case under the naming policy (below). `[ODataIgnore]` or `[JsonIgnore]` leaves
+  a member out. The same rule tells the SQL generators which columns the base query must return (step 2).
+- **Lower camel case.** `[assembly: ODataNaming(ODataNamingPolicy.CamelCase)]` names every member and navigation of the
+  assembly's view models in lower camel case (`CustomerName` is `customerName`), in payloads, `$metadata`, query
+  options and the columns of a query without HTTP; `[ODataEntity(Naming = ODataNamingPolicy.CamelCase)]` (or
+  `AsDeclared`) sets it for one type and wins over the assembly's; a `[JsonPropertyName]` wins over both. Type and enum
+  names keep their C# spelling. The names are those Microsoft.OData.ModelBuilder's `EnableLowerCamelCase()` gives, so a
+  service that replaces one built with it keeps its names: `HTTPStatus` is `httpStatus`, `ID` is `id`, `OrderID` is
+  `orderID`, `MyURL` is `myurl`, `B2BOrder` is `b2bOrder`. System.Text.Json's `JsonNamingPolicy.CamelCase` agrees
+  except when the name's second character isn't upper case and two upper-case ones follow it, or one that ends the
+  name (it writes `myURL`, `b2BOrder`, `a_B`); put a
+  `[JsonPropertyName]` on such a member to choose. Two members the policy gives one name (`URL` and `Url`) are error
+  OMODATA005.
 - **Types.** `bool`, `byte`, `short`, `int`, `long`, `float`, `double`, `decimal`, `string`, `Guid`, `DateTime`,
   `DateTimeOffset`, `DateOnly`, `TimeOnly`, enums over `byte`, `short`, `int` or `long` (stored as their numbers), and
   their nullable forms. Any other type is error OMODATA004: there are no complex (nested) types.
@@ -796,7 +807,7 @@ The OData generator reports errors on `[ODataEntity]` types:
 | OMODATA002 | The type is generic, or nested in a generic type. | Use a non-generic type. |
 | OMODATA003 | No key: no `[Key]` member and no member named `Id`, or the key is nullable. | Mark a non-nullable member `[Key]`. |
 | OMODATA004 | A member's type can't be exposed (a class that isn't an `[ODataEntity]`, a dictionary, an unsupported scalar). | Change its type, or mark it `[ODataIgnore]`. |
-| OMODATA005 | Two members have the same OData name. | Rename one with `[JsonPropertyName]`, or mark it `[ODataIgnore]`. |
+| OMODATA005 | Two members have the same OData name (also when the naming policy gives two names one spelling, `URL` and `Url`). | Rename one with `[JsonPropertyName]`, or mark it `[ODataIgnore]`. |
 | OMODATA006 | The type is `static` or `abstract`. | Use a concrete type. |
 | OMODATA008 | An OData name isn't an identifier: a letter or `_`, then letters, digits or `_`, at most 128 characters. | Change the `[JsonPropertyName]`. |
 | OMODATA009 | A navigation has no usable foreign key: no OData member of the conventional name or the `[ForeignKey]` name, a foreign key and key that aren't both integers, both strings or both Guids, or a target with a composite key. | Name the member with `[ForeignKey]` on the navigation, fix its type, or mark the navigation `[ODataIgnore]`. |
@@ -831,7 +842,6 @@ PostgreSQL, OMSQL021 (not described yet). See [Diagnostics](diagnostics.md#sql-d
   and paths.
 - Two entity sets of one view model type in one service.
 - MVC controllers, and an IQueryable or EF Core path (deferred; ADR 0004 D4).
-- A camelCase naming switch: rename members with `[JsonPropertyName]`.
 
 ## Sample
 
