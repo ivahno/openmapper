@@ -430,6 +430,11 @@ internal static class PostgresEmitter
 
         var members = element.Members.Items;
         var bindable = members.Where(m => !m.IsIgnored).ToList();
+        foreach (var navigation in members.Where(m => m.IgnoredAsNavigation))
+        {
+            report(SqlDiagnostics.NavigationIgnored, new[] { method.QueryName, navigation.Name, element.TypeName.Replace("global::", "") });
+        }
+
         var bindings = new List<(MemberModel Member, int Ordinal, string? Type, bool? Nullable)>();
         var byName = described is null;
         if (described is not null)
@@ -451,6 +456,14 @@ internal static class PostgresEmitter
                 var member = bindable.FirstOrDefault(m => SqlColumnNames.Match(m.Name, column.Name));
                 if (member is null)
                 {
+                    // A column selected into a member left out as a navigation: its type doesn't fit (OMSQL012, as without
+                    // the opt-in), not "no member".
+                    if (members.FirstOrDefault(m => m.IgnoredAsNavigation && SqlColumnNames.Match(m.Name, column.Name)) is { } navigation)
+                    {
+                        CheckColumn(method, column, navigation.Kind, navigation.ElementKind, navigation.TypeName, navigation.IsNullable, navigation.NullableKnown, navigation.Name, report);
+                        continue;
+                    }
+
                     report(SqlDiagnostics.ColumnWithoutMember, new[] { method.QueryName, column.Name, element.TypeName });
                     continue;
                 }

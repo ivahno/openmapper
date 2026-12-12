@@ -39,7 +39,7 @@ public sealed class IncrementalityTests
 
         var result = first.Driver.RunGenerators(edited).GetRunResult().Results.Single();
 
-        foreach (var step in new[] { "PgMethods", "PgDescriptionLists", "PgDescriptions", "PgEmitInput" })
+        foreach (var step in new[] { "PgMethods", "PgDescriptionLists", "PgDescriptions", "PgEmitInput", "SqlNavigations" })
         {
             result.TrackedSteps[step].SelectMany(s => s.Outputs).Should().OnlyContain(
                 o => o.Reason == IncrementalStepRunReason.Cached || o.Reason == IncrementalStepRunReason.Unchanged, step);

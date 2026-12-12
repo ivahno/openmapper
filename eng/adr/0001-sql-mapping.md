@@ -140,6 +140,19 @@ bumping to 16.3.0. New dependencies (SqlClient, ScriptDom, Testcontainers) widen
     SQL that is sent and the table variable's column types (`rowversion` → `binary(8)`, `char`/`varchar` →
     `nchar`/`nvarchar` so a column in a non-default collation keeps its characters). An `OUTPUT` of an
     expression with an unknown type is sent as written.
+  - *Amended in 1.3.2 (S3):* a result type's members are strict by default: each one binds to a column or is
+    `[SqlIgnore]` (OMSQL011). An opt-in, `[assembly: SqlNavigations(SqlNavigationHandling.Ignore)]` or
+    `[SqlResult(Navigations = …)]` on a type (the type wins), leaves navigation-shaped members unbound. A member is
+    navigation-shaped when its type is a class or interface that isn't a supported scalar, or an array or
+    `IEnumerable<T>` of one. This lets EF Core's scaffolded entities serve as results. Scalars stay strict, so a
+    missing scalar column is still an error; only the class-or-collection shape is exempt. A class the provider
+    doesn't read (`Uri`, `IPAddress`) has that shape, so the opt-in accepts leaving one unselected; selecting a column
+    into it is still OMSQL012. The assembly attribute applies to the assembly's `[Sql]` and `[SqlReader]` methods,
+    wherever their result types are declared; `[SqlResult]` isn't inherited. The assembly attribute is read once (`ForAttributeWithMetadataName` on the compilation unit) and
+    combined with each method after it is read, so editing it regenerates the methods and other edits keep them
+    cached. Ignored members are listed by OMSQL026 (info, off by default) and aren't in the registry, so
+    `oam sql verify` and `SchemaVerifier` check the columns as for any query. `SqlSource<T>` view models are exempt:
+    the OData rule decides their members (ADR 0004 D8).
 - **D6 — Audit procedure.** A NuGet audit error in a non-shipping project (tests, benchmarks, samples) is fixed by
   a version bump in its own PR. In a shipping package's dependency, the bump ships in a patch release. A temporary
   `NuGetAuditSuppress` is allowed only with the advisory URL, a reason and a removal date in the PR; warnings are

@@ -152,7 +152,9 @@ internal static class EmitText
         new[]
         {
             method.QueryName, member.Name, element.TypeName.Replace("global::", ""), IgnoreAttributeFor(method),
-            member.IsComputed ? "; a computed member needs the query to compute the column" : "",
+            member.IsComputed ? "; a computed member needs the query to compute the column"
+                : member.IsNavigation && method.ReturnKind != ReturnKind.Source ? "; a navigation-shaped member binds to no column under [SqlResult(Navigations = SqlNavigationHandling.Ignore)] on the type or [assembly: SqlNavigations(SqlNavigationHandling.Ignore)] in this project"
+                : "",
         };
 
     /// <summary>A text line ending in '\n' on every OS, so generated code (and its snapshots) is the same everywhere.</summary>
@@ -384,8 +386,9 @@ internal static class EmitText
 
     /// <summary>
     /// The reader lambda that builds a row: a constructor call (members in declaration order, an unbound one default!,
-    /// ignored ones left to their defaults when they have them) or an object initializer, from each bound member's read
-    /// expression. <paramref name="byName"/>: the lambda also takes the ordinals resolved by name (__o).
+    /// ignored ones left to their defaults when they have them, named arguments then) or an object initializer, from each
+    /// bound member's read expression and default! for an ignored required member. <paramref name="byName"/>: the lambda
+    /// also takes the ordinals resolved by name (__o).
     /// </summary>
     public static string Construct(ElementModel element, IReadOnlyList<MemberModel> members, bool byName, IReadOnlyList<(MemberModel Member, string Read)> bound)
     {
@@ -402,6 +405,10 @@ internal static class EmitText
                     {
                         arguments.Add("default!");
                     }
+                    else if (!m.HasDefaultValue)
+                    {
+                        arguments.Add($"{Identifier(m.Name)}: default!");
+                    }
 
                     continue;
                 }
@@ -414,7 +421,8 @@ internal static class EmitText
             return $"static {lambdaParams} => new {element.TypeName}({string.Join(", ", arguments)})";
         }
 
-        var initializers = bound.Select(b => $"{b.Member.Name} = {b.Read}");
+        var initializers = bound.Select(b => $"{Identifier(b.Member.Name)} = {b.Read}")
+            .Concat(members.Where(m => m.IsIgnored && m.IsRequired).Select(m => $"{Identifier(m.Name)} = default!"));
         return $"static {lambdaParams} => new {element.TypeName} {{ {string.Join(", ", initializers)} }}";
     }
 }

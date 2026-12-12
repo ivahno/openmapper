@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -41,6 +42,21 @@ public sealed class GeneratedQueryTests(PostgresFixture fixture)
         item.Photo.Should().Equal(1, 2);
         item.CreatedAt.Offset.Should().Be(TimeSpan.Zero);
         (await session.ItemBySkuAsync("NOPE", _none)).Should().BeNull();
+    });
+
+    [PgFact]
+    public async Task An_entity_shaped_as_EF_Core_scaffolds_it_reads_with_its_navigations_left_as_initialized() => await InTransaction(async session =>
+    {
+        var item = await session.ItemEntityBySkuAsync("SKU-1", _none);
+        item.Should().NotBeNull();
+        item!.Sku.Should().Be("SKU-1");
+        item.Name.Should().Be("Kettle");
+        item.Price.Should().Be(25.00m);
+        item.Notes.Should().BeEmpty().And.BeOfType<List<NoteEntity>>("its initializer ran");
+
+        var notes = await session.NoteEntitiesAsync(item.ItemId, _none);
+        notes.Select(n => n.Body).Should().Equal("first note", "second note");
+        notes.Should().OnlyContain(n => n.ItemId == item.ItemId && n.NoteId != Guid.Empty && n.Item == null);
     });
 
     [PgFact]

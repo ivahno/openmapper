@@ -87,13 +87,18 @@ internal static class SqlDiagnostics
     public static readonly DiagnosticDescriptor SqlIgnoreOnSource = Error("OMSQL025", "[SqlIgnore] on a member of a SqlSource<T> view model",
         "Member '{2}.{1}' is marked [SqlIgnore], but '{0}' returns SqlSource<T>, whose members are the view model's OData members; mark it [ODataIgnore] to leave it out of OData, or select a column for it and remove [SqlIgnore]");
 
+    // 1.3.2: [assembly: SqlNavigations(SqlNavigationHandling.Ignore)] / [SqlResult(Navigations = …)]; off by default.
+    public static readonly DiagnosticDescriptor NavigationIgnored = new("OMSQL026", "Navigation-shaped member left unbound",
+        "Member '{2}.{1}' of '{0}' binds to no column: its type is a class, an interface or a collection of one, and the navigation handling is Ignore",
+        Category, DiagnosticSeverity.Info, isEnabledByDefault: false);
+
     private static readonly System.Collections.Generic.Dictionary<string, DiagnosticDescriptor> _byId = new[]
     {
         ParseError, InvalidMethod, SqlParameterNotDeclared, MethodParameterUnused, ParameterTypeUnresolved, UnknownObject,
         AmbiguousColumn, SelectStar, UnaliasedExpression, ColumnWithoutMember, MemberWithoutColumn, TypeMismatch,
         NullableResultRequired, MultipleResultSets, UnsupportedParameterType, UnknownStoreType, ConflictingParameterTypes,
         GeneratorFailure, DuplicateResultColumn, NonLiteralSql, NotDescribed, AmbiguousProvider, BaseNotSingleSelect,
-        BaseTopLevelClause, SqlIgnoreOnSource,
+        BaseTopLevelClause, SqlIgnoreOnSource, NavigationIgnored,
     }.ToDictionary(d => d.Id);
 
     /// <summary>The descriptor of an id carried through the pipeline as text (equatable models).</summary>

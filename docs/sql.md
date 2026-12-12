@@ -114,7 +114,8 @@ transaction and an optional timeout in seconds. You own the connection: open it,
 ## What the build checks
 
 For each `[Sql]` method the generator parses the SQL and checks it against the metadata. A mistake is a build error
-(OMSQL001–OMSQL025, all errors but the warning OMSQL021; see [Diagnostics](diagnostics.md#sql-diagnostics-omsql)),
+(OMSQL001–OMSQL025, all errors but the warning OMSQL021, and the info OMSQL026, off by default; see
+[Diagnostics](diagnostics.md#sql-diagnostics-omsql)),
 reported on the attribute:
 
 - **Tables and columns exist**, and an unqualified column isn't ambiguous across the joined tables.
@@ -186,6 +187,37 @@ public static partial SqlSource<OrderDto> Orders(SqlServerSession session, int t
 
 Result types of the other methods are classes with settable properties or positional records (`[SqlIgnore]` on a member, or on a record's constructor parameter, leaves it out). For SQL written in code, readers check the result's column names once per result set and then read by position; a procedure's result is matched to members by name. The generated code follows your
 project's nullable context, with or without nullable reference types.
+
+**Entities with navigations.** To read into the entity classes EF Core scaffolds (`virtual Customer Customer`,
+`virtual ICollection<OrderLine> Lines = new List<OrderLine>()`) instead of writing row types beside them, opt in for the
+assembly or for one type:
+
+```csharp
+[assembly: SqlNavigations(SqlNavigationHandling.Ignore)]   // in the project with the [Sql] methods
+
+[SqlResult(Navigations = SqlNavigationHandling.Ignore)]   // or per type; the type's setting wins over the assembly's
+public partial class Order { … }
+```
+
+The assembly attribute covers the results of that assembly's `[Sql]` and `[SqlReader]` methods, wherever the result
+types are declared, so it goes in the project with the queries even when the entities live in another one.
+`[SqlResult]` goes on the type itself and isn't inherited by derived types.
+
+A navigation-shaped member then binds to no column and keeps its initializer (`default` as a record's constructor
+argument, `default!` for a `required` property). Such a member's type is a class or an interface that isn't a type the
+provider reads (`string`, `byte[]`, PostgreSQL arrays and lists, …), or an array or `IEnumerable<T>` of one: `object`
+and a non-generic `IEnumerable` count, while collections of scalars or value types (`List<int>`, `string[]`),
+dictionaries and collections of collections stay strict, and so do value types and `dynamic`. Scalar members stay
+strict: a missing column is still OMSQL011. A class the provider doesn't read (`Uri`, `IPAddress`, `JsonDocument`) is
+navigation-shaped too, so under the opt-in it isn't reported when the SQL leaves it out; a column selected into it is
+still OMSQL012. Without the opt-in a navigation is an error as before: OMSQL011, whose message names the opt-in, or
+OMSQL012 where the result is matched when it runs (a `[SqlReader]`, a procedure, a PostgreSQL query not yet
+described). The info diagnostic OMSQL026, off by default, lists each member left out this way. Turn it on with a
+`.globalconfig` beside the project (`is_global = true` and `dotnet_diagnostic.OMSQL026.severity = suggestion` to see
+it in the IDE, `warning` to see it in the build output too): a `[*.cs]` section of an `.editorconfig` doesn't reach the
+SQL generators' diagnostics. The query registry holds the columns only, so `oam sql verify` and `SchemaVerifier`
+check such a query as they check any other.
+A `SqlSource<T>` view model doesn't take the setting: its members follow the OData navigation rule.
 
 ## Parameters
 

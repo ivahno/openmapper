@@ -64,6 +64,21 @@ public sealed class SourceTests
     private static GeneratorRun Run(string body) => GeneratorHarness.Run(GeneratorHarness.Metadata, Source(body));
 
     [Fact]
+    public void A_view_model_doesnt_take_the_SQL_navigation_setting()
+    {
+        // 1.3.2 S3: [assembly: SqlNavigations(Ignore)] is for [Sql] result types; a SqlSource<T>'s members follow OData.
+        var withNote = Source(Items).Replace("public Grade Grade { get; init; }", "public Grade Grade { get; init; }\n    public NoteDto? Note { get; init; }", StringComparison.Ordinal)
+            + "\nnamespace Shop { public sealed class NoteDto { public string Text { get; init; } = \"\"; } }\n";
+        var plain = GeneratorHarness.Run(GeneratorHarness.Metadata, withNote);
+        var optedIn = GeneratorHarness.Run(GeneratorHarness.Metadata, withNote, "[assembly: OpenAutoMapper.Sql.SqlNavigations(OpenAutoMapper.Sql.SqlNavigationHandling.Ignore)]");
+
+        plain.Ids().Should().Contain("OMSQL011");
+        optedIn.Ids().Should().Equal(plain.Ids());
+        optedIn.GeneratorDiagnostics.Select(d => d.GetMessage(System.Globalization.CultureInfo.InvariantCulture))
+            .Should().Contain(m => m.Contains("'Shop.ItemDto.Note'", StringComparison.Ordinal)).And.NotContain(m => m.Contains("SqlNavigations", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public Task Snapshot_of_a_source()
     {
         var run = Run(Items);

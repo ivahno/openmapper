@@ -4,7 +4,34 @@ using System.Threading;
 using System.Threading.Tasks;
 using OpenAutoMapper.Sql.SqlServer;
 
+// 1.3.2 S3: navigation-shaped members of [Sql] result types bind to no column (ItemEntity).
+[assembly: OpenAutoMapper.Sql.SqlNavigations(OpenAutoMapper.Sql.SqlNavigationHandling.Ignore)]
+
 namespace OpenAutoMapper.Sql.IntegrationTests.Data;
+
+/// <summary>dbo.Item as EF Core scaffolds it: virtual navigations, collections initialized.</summary>
+public partial class ItemEntity
+{
+    public int ItemId { get; set; }
+    public string Sku { get; set; } = null!;
+    public string? Name { get; set; }
+    public decimal Price { get; set; }
+    public virtual WarehouseEntity WarehouseCodeNavigation { get; set; } = null!;
+    public virtual ICollection<ShipmentEntity> Shipments { get; set; } = new List<ShipmentEntity>();
+}
+
+public partial class WarehouseEntity
+{
+    public string WarehouseCode { get; set; } = null!;
+    public virtual ICollection<ItemEntity> Items { get; set; } = new List<ItemEntity>();
+}
+
+public partial class ShipmentEntity
+{
+    public string ShipmentNo { get; set; } = null!;
+    public int ItemId { get; set; }
+    public virtual ItemEntity Item { get; set; } = null!;
+}
 
 public sealed class ItemRow
 {
@@ -125,6 +152,12 @@ public static partial class Queries
 
     [SqlReader]
     public static partial Task<IReadOnlyList<IdSku>> ReadIdSkusAsync(System.Data.Common.DbCommand command, CancellationToken cancellationToken);
+
+    [Sql("SELECT ItemId, Sku, Name, Price FROM dbo.Item WHERE Sku = @sku;")]
+    public static partial Task<ItemEntity?> ItemEntityBySkuAsync(this SqlServerSession session, string sku, CancellationToken cancellationToken);
+
+    [Sql("SELECT ShipmentNo, ItemId FROM dbo.Shipment ORDER BY ShipmentNo;")]
+    public static partial Task<IReadOnlyList<ShipmentEntity>> ShipmentEntitiesAsync(this SqlServerSession session, CancellationToken cancellationToken);
 
     [Sql("INSERT INTO dbo.Item (Sku, WarehouseCode, Price, CreatedAt, IsActive) VALUES (@sku, @warehouseCode, @price, @createdAt, @isActive);")]
     public static partial Task AddItemAsync(this SqlServerSession session, string sku, string warehouseCode, decimal price, DateTime createdAt, bool isActive, CancellationToken cancellationToken);

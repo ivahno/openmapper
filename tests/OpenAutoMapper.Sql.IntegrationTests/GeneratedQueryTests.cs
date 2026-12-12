@@ -45,6 +45,25 @@ public sealed class GeneratedQueryTests(SqlServerFixture fixture)
     }
 
     [SqlFact]
+    public async Task An_entity_shaped_as_EF_Core_scaffolds_it_reads_with_its_navigations_left_as_initialized()
+    {
+        await using var connection = await fixture.OpenAsync();
+        var session = new SqlServerSession(connection);
+
+        var kettle = await session.ItemEntityBySkuAsync("SKU-0001", _ct);
+        var shipments = await session.ShipmentEntitiesAsync(_ct);
+
+        kettle.Should().NotBeNull();
+        kettle!.ItemId.Should().BePositive();
+        kettle.Sku.Should().Be("SKU-0001");
+        kettle.Name.Should().Be("Kettle");
+        kettle.Price.Should().Be(24.50m);
+        kettle.Shipments.Should().BeEmpty().And.BeOfType<System.Collections.Generic.List<ShipmentEntity>>("its initializer ran");
+        kettle.WarehouseCodeNavigation.Should().BeNull("a reference navigation binds to no column");
+        shipments.Should().NotBeEmpty().And.OnlyContain(s => s.ShipmentNo.Length > 0 && s.ItemId > 0 && s.Item == null);
+    }
+
+    [SqlFact]
     public async Task Lists_page_through_an_outer_join_and_views_with_spaced_and_dotted_names()
     {
         await using var connection = await fixture.OpenAsync();
@@ -306,7 +325,7 @@ public sealed class GeneratedQueryTests(SqlServerFixture fixture)
         await Task.CompletedTask;
         var registry = typeof(Queries).Assembly.GetCustomAttributes(typeof(SqlQueryAttribute), false).Cast<SqlQueryAttribute>().ToList();
 
-        registry.Should().HaveCount(28, "every [Sql] method, SqlSource<T> ones included, and no [SqlReader]");
+        registry.Should().HaveCount(30, "every [Sql] method, SqlSource<T> ones included, and no [SqlReader]");
         var bySku = registry.Single(q => q.Name == "OpenAutoMapper.Sql.IntegrationTests.Data.Queries.ItemBySkuAsync");
         bySku.Returns.Should().Be("row");
         bySku.ParameterNames.Should().Equal("@sku");

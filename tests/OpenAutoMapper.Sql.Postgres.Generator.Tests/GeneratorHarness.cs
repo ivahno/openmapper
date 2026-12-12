@@ -54,13 +54,13 @@ internal static class GeneratorHarness
 
     public static GeneratorRun Run(params string[] sources) => Run(sources, withSqlServer: false);
 
-    public static GeneratorRun Run(string[] sources, bool withSqlServer, bool includeSqlServerGenerator = false, bool includePostgresGenerator = true, NullableContextOptions nullable = NullableContextOptions.Enable)
+    public static GeneratorRun Run(string[] sources, bool withSqlServer, bool includeSqlServerGenerator = false, bool includePostgresGenerator = true, NullableContextOptions nullable = NullableContextOptions.Enable, IEnumerable<KeyValuePair<string, ReportDiagnostic>>? diagnosticOptions = null)
     {
         var compilation = CSharpCompilation.Create(
             "Consumer",
             sources.Select((s, i) => CSharpSyntaxTree.ParseText(s, new CSharpParseOptions(LanguageVersion.Latest), path: $"Source{i}.cs")),
             withSqlServer ? _all.Value : _postgresOnly.Value,
-            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: nullable));
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: nullable, specificDiagnosticOptions: diagnosticOptions));
         var generators = new List<ISourceGenerator>();
         if (includePostgresGenerator)
         {

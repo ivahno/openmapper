@@ -31,8 +31,41 @@ public sealed class IdSku
     public string Sku { get; set; } = "";
 }
 
+/// <summary>shop.item as EF Core (Npgsql) scaffolds it; its navigations bind to no column (1.3.2 S3, per type).</summary>
+[SqlResult(Navigations = SqlNavigationHandling.Ignore)]
+public partial class ItemEntity
+{
+    public long ItemId { get; set; }
+
+    public string Sku { get; set; } = null!;
+
+    public string? Name { get; set; }
+
+    public decimal Price { get; set; }
+
+    public virtual ICollection<NoteEntity> Notes { get; set; } = new List<NoteEntity>();
+}
+
+[SqlResult(Navigations = SqlNavigationHandling.Ignore)]
+public partial class NoteEntity
+{
+    public Guid NoteId { get; set; }
+
+    public long ItemId { get; set; }
+
+    public string Body { get; set; } = null!;
+
+    public virtual ItemEntity Item { get; set; } = null!;
+}
+
 public static partial class Queries
 {
+    [Sql("select item_id, sku, name, price from shop.item where sku = @sku")]
+    public static partial Task<ItemEntity?> ItemEntityBySkuAsync(this ISqlSession session, string sku, CancellationToken cancellationToken);
+
+    [Sql("select note_id, item_id, body from shop.note where item_id = @itemId order by body")]
+    public static partial Task<IReadOnlyList<NoteEntity>> NoteEntitiesAsync(this ISqlSession session, long itemId, CancellationToken cancellationToken);
+
     [Sql("select item_id, sku, name, price, tags, attrs::text as attrs, grade, created_at, shipped_on, external_id, photo from shop.item where sku = @sku")]
     public static partial Task<Item?> ItemBySkuAsync(this ISqlSession session, string sku, CancellationToken cancellationToken);
 

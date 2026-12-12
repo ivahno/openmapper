@@ -117,7 +117,7 @@ internal static class SqlEmitter
 
         if (source)
         {
-            return diagnostics.Count > 0 || bind.Base is null
+            return diagnostics.Any(d => d.Severity == DiagnosticSeverity.Error) || bind.Base is null
                 ? Stub(method, GeneratedCode)
                 : RenderSource(method, bind.Base, registryParameters, registryColumns, sourceColumns, creators);
         }
@@ -127,7 +127,7 @@ internal static class SqlEmitter
             Report(SqlDiagnostics.NullableResultRequired, new[] { method.QueryName, (method.ElementType ?? "T").TrimEnd('?') });
         }
 
-        return Render(method, diagnostics.Count > 0, bind.RewrittenSql ?? method.Sql, parameterCode, registryParameters, columns, registryColumns, reader, mode);
+        return Render(method, diagnostics.Any(d => d.Severity == DiagnosticSeverity.Error), bind.RewrittenSql ?? method.Sql, parameterCode, registryParameters, columns, registryColumns, reader, mode);
     }
 
     /// <summary>
@@ -310,6 +310,11 @@ internal static class SqlEmitter
 
         var members = element.Members.Items;
         var bindableMembers = members.Where(m => !m.IsIgnored).ToList();
+        foreach (var navigation in members.Where(m => m.IgnoredAsNavigation))
+        {
+            report(SqlDiagnostics.NavigationIgnored, new[] { method.QueryName, navigation.Name, element.TypeName.Replace("global::", "") });
+        }
+
         List<(MemberModel Member, int Ordinal, string? StoreType)> bindings = new();
         if (bind.Shape == ResultShape.Known)
         {
@@ -347,6 +352,14 @@ internal static class SqlEmitter
 
                 if (member is null)
                 {
+                    // A column selected into a member left out as a navigation: its type doesn't fit (OMSQL012, as without
+                    // the opt-in), not "no member".
+                    if (members.FirstOrDefault(m => m.IgnoredAsNavigation && SqlColumnNames.Match(m.Name, column.Name)) is { } navigation)
+                    {
+                        CheckColumn(method, column, navigation.Kind, navigation.TypeName, navigation.IsNullable, navigation.NullableKnown, null, navigation.Name, report);
+                        continue;
+                    }
+
                     report(SqlDiagnostics.ColumnWithoutMember, new[] { method.QueryName, column.Name, element.TypeName });
                     continue;
                 }

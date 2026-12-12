@@ -33,6 +33,10 @@ using OpenAutoMapper.Sql;
     ColumnNames = new string[] { @"item_id", @"sku", @"name", @"price", @"tags", @"attrs", @"grade", @"created_at", @"shipped_on", @"external_id", @"photo" },
     ColumnTypes = new string[] { @"bigint", @"character varying", @"text", @"numeric", @"text[]", @"text", @"smallint", @"timestamp with time zone", @"date", @"uuid", @"bytea" },
     ColumnNullability = new string[] { @"not null", @"not null", @"null", @"not null", @"not null", @"", @"not null", @"not null", @"null", @"null", @"null" })]
+[assembly: SqlDescribed(@"OpenAutoMapper.Sql.Postgres.IntegrationTests.Data.Queries.ItemEntityBySkuAsync", @"5ccbe91434a9a2f6",
+    ColumnNames = new string[] { @"item_id", @"sku", @"name", @"price" },
+    ColumnTypes = new string[] { @"bigint", @"character varying", @"text", @"numeric" },
+    ColumnNullability = new string[] { @"not null", @"not null", @"null", @"not null" })]
 [assembly: SqlDescribed(@"OpenAutoMapper.Sql.Postgres.IntegrationTests.Data.Queries.ItemsByIdsAsync", @"11cd78e6bf142a5e",
     ColumnNames = new string[] { @"item_id", @"sku", @"name", @"price", @"tags", @"attrs", @"grade", @"created_at", @"shipped_on", @"external_id", @"photo" },
     ColumnTypes = new string[] { @"bigint", @"character varying", @"text", @"numeric", @"text[]", @"text", @"smallint", @"timestamp with time zone", @"date", @"uuid", @"bytea" },
@@ -45,6 +49,10 @@ using OpenAutoMapper.Sql;
     ColumnNames = new string[] { @"name" },
     ColumnTypes = new string[] { @"text" },
     ColumnNullability = new string[] { @"null" })]
+[assembly: SqlDescribed(@"OpenAutoMapper.Sql.Postgres.IntegrationTests.Data.Queries.NoteEntitiesAsync", @"2b6028c0b6232e61",
+    ColumnNames = new string[] { @"note_id", @"item_id", @"body" },
+    ColumnTypes = new string[] { @"uuid", @"bigint", @"text" },
+    ColumnNullability = new string[] { @"not null", @"not null", @"not null" })]
 [assembly: SqlDescribed(@"OpenAutoMapper.Sql.Postgres.IntegrationTests.Data.Queries.NotesAsync", @"6a7529a052c3b82c",
     ColumnNames = new string[] { @"sku", @"body" },
     ColumnTypes = new string[] { @"character varying", @"text" },
