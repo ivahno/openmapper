@@ -102,13 +102,23 @@ internal static class SqlDiagnostics
     public static readonly DiagnosticDescriptor JsonColumnTypeMismatch = Error("OMSQL017", "Parameter meets columns of different types",
         "Column '{2}' of OPENJSON({1}) in the SQL of '{0}' is {3} but meets a {4} column; declare it {5} in the WITH clause{6}");
 
+    // 1.3.2 S6: a SqlSource<T> string or date member whose column the SQL Server generator can't type.
+    public static readonly DiagnosticDescriptor UntypedSourceMember = new("OMSQL028", "View-model member without a store type",
+        "Member '{2}.{1}' of '{0}' reads a column whose type the generator can't tell, so filters on it send {3}; select a typed column, or give the member [SqlStoreType(\"<type>\")]",
+        Category, DiagnosticSeverity.Warning, isEnabledByDefault: true);
+
+    // OMSQL028 for a [SqlStoreType] the generator sets aside: the column's own type is known and differs.
+    public static readonly DiagnosticDescriptor StoreTypeSetAside = new("OMSQL028", "View-model member without a store type",
+        "Member '{2}.{1}' of '{0}' has [SqlStoreType(\"{3}\")], but its column is {4}, which its filters use; remove the attribute",
+        Category, DiagnosticSeverity.Warning, isEnabledByDefault: true);
+
     private static readonly System.Collections.Generic.Dictionary<string, DiagnosticDescriptor> _byId = new[]
     {
         ParseError, InvalidMethod, SqlParameterNotDeclared, MethodParameterUnused, ParameterTypeUnresolved, UnknownObject,
         AmbiguousColumn, SelectStar, UnaliasedExpression, ColumnWithoutMember, MemberWithoutColumn, TypeMismatch,
         NullableResultRequired, MultipleResultSets, UnsupportedParameterType, UnknownStoreType, ConflictingParameterTypes,
         GeneratorFailure, DuplicateResultColumn, NonLiteralSql, NotDescribed, AmbiguousProvider, BaseNotSingleSelect,
-        BaseTopLevelClause, SqlIgnoreOnSource, NavigationIgnored, CollectionNotReadAsJson,
+        BaseTopLevelClause, SqlIgnoreOnSource, NavigationIgnored, CollectionNotReadAsJson, UntypedSourceMember,
     }.ToDictionary(d => d.Id);
 
     /// <summary>The descriptor of an id carried through the pipeline as text (equatable models).</summary>

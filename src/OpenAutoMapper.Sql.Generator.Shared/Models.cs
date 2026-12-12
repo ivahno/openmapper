@@ -57,7 +57,8 @@ internal sealed record ElementModel(
 /// <see cref="IsNavigation"/>: its type is a class or interface that isn't a supported scalar, or a collection of one;
 /// <see cref="IgnoredAsNavigation"/>: left unbound for that reason (SqlNavigationHandling.Ignore, OMSQL026).
 /// <see cref="IsRequired"/>: a <c>required</c> property, which an object initializer must set.
-internal sealed record MemberModel(string Name, ClrKind Kind, string TypeName, bool IsNullable, bool NullableKnown, bool IsIgnored = false, bool HasDefaultValue = false, ClrKind ElementKind = ClrKind.Unsupported, bool IsComputed = false, bool IsNavigation = false, bool IgnoredAsNavigation = false, bool IsRequired = false);
+/// <see cref="StoreType"/>: a SqlSource&lt;T&gt; member's [SqlStoreType], for a column the generator can't type (1.3.2 S6).
+internal sealed record MemberModel(string Name, ClrKind Kind, string TypeName, bool IsNullable, bool NullableKnown, bool IsIgnored = false, bool HasDefaultValue = false, ClrKind ElementKind = ClrKind.Unsupported, bool IsComputed = false, bool IsNavigation = false, bool IgnoredAsNavigation = false, bool IsRequired = false, string? StoreType = null);
 
 /// <summary>A method parameter. <see cref="ElementKind"/> is the element kind of a collection (array) parameter.</summary>
 internal sealed record ParameterModel(string Name, ClrKind Kind, string TypeName, bool IsNullable, string? SqlParamStoreType, bool IsTableType, string? EnumUnderlying, ClrKind ElementKind = ClrKind.Unsupported, JsonListModel? Json = null);

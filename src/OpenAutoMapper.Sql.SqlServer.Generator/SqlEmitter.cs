@@ -203,7 +203,15 @@ internal static class SqlEmitter
                 continue;
             }
 
-            var storeText = parameter.SqlParamStoreType ?? (bind.TryGetBinding(sqlName, out var bound) ? bound : null);
+            if (parameter.SqlParamStoreType is null && method.ReturnKind == ReturnKind.Source && !bind.TryGetBinding(sqlName, out _)
+                && bind.TryGetDerivedConflict(sqlName, out var derivedConflict))
+            {
+                report(SqlDiagnostics.ConflictingParameterTypes, new[] { method.QueryName, parameter.Name, derivedConflict });
+                continue;
+            }
+
+            var storeText = parameter.SqlParamStoreType ?? (bind.TryGetBinding(sqlName, out var bound) ? bound : null)
+                ?? (method.ReturnKind == ReturnKind.Source && bind.TryGetDerivedBinding(sqlName, out var derived) ? derived : null);
             if (storeText is null)
             {
                 report(SqlDiagnostics.ParameterTypeUnresolved, new[] { method.QueryName, parameter.Name });
@@ -421,6 +429,13 @@ internal static class SqlEmitter
         return $"global::OpenAutoMapper.Sql.SqlServer.SqlServerParameters.Json(\"{sqlName}\", global::OpenAutoMapper.Sql.SqlJson.Array({Identifier(parameter.Name)}{(parameter.IsNullable ? "!" : "")}, {writer}, \"{parameter.Name}\"))";
     }
 
+    /// <summary>
+    /// Whether <paramref name="text"/> is the type <paramref name="type"/> is, defaults and synonyms included (numeric is
+    /// decimal, rowversion is timestamp: one SqlDbType).
+    /// </summary>
+    private static bool SameStoreType(string text, StoreType type) =>
+        StoreType.TryParse(text, out var other) && other.SqlDbType == type.SqlDbType && other.Size == type.Size && other.Precision == type.Precision && other.Scale == type.Scale;
+
     private static bool IsString(StoreType type) => type.Name is "char" or "varchar" or "nchar" or "nvarchar";
 
     /// <summary>
@@ -577,7 +592,47 @@ internal static class SqlEmitter
                 }
 
                 CheckColumn(method, column, member.Kind, member.TypeName, member.IsNullable, member.NullableKnown, null, member.Name, report);
-                sourceColumns.Add(new SourceColumn(member.Name, column.Name, column.StoreType ?? "", column.Nullable != false));
+                if (method.ReturnKind == ReturnKind.Source)
+                {
+                    // 1.3.2 S6: a SqlSource's column type also through derived tables and agreeing UNION branches, else the
+                    // member's [SqlStoreType]; a string or date member still untyped is OMSQL028 (its filters would send
+                    // nvarchar(4000) or datetime2).
+                    // A CAST's type without a length has 30 (derived types carry it already); a table column's is as written.
+                    var known = column.StoreType is { } direct ? (column.FromCast ? SqlBinder.WithCastLength(direct) : direct) : column.DerivedStoreType;
+                    var given = member.StoreType;
+                    if (given is not null)
+                    {
+                        if (!StoreType.TryParse(given, out var givenType))
+                        {
+                            report(SqlDiagnostics.UnknownStoreType, new[] { method.QueryName, given });
+                            given = null;
+                        }
+                        else if (!givenType.Fits(member.Kind))
+                        {
+                            report(SqlDiagnostics.TypeMismatch, new[] { method.QueryName, column.Name, given, member.Name, member.TypeName });
+                            given = null;
+                        }
+                        else if (known is not null && !SameStoreType(known, givenType))
+                        {
+                            report(SqlDiagnostics.StoreTypeSetAside, new[] { method.QueryName, member.Name, element.TypeName.Replace("global::", ""), given, known });
+                        }
+                    }
+
+                    var storeType = known ?? given;
+
+                    // A string member sends nvarchar(4000) and a DateTime datetime2 without a type; DateOnly (date) and
+                    // DateTimeOffset (datetimeoffset) send their own.
+                    if (storeType is null && member.Kind is ClrKind.String or ClrKind.DateTime)
+                    {
+                        report(SqlDiagnostics.UntypedSourceMember, new[] { method.QueryName, member.Name, element.TypeName.Replace("global::", ""), member.Kind == ClrKind.String ? "nvarchar(4000)" : "datetime2" });
+                    }
+
+                    sourceColumns.Add(new SourceColumn(member.Name, column.Name, storeType ?? "", (column.Nullable ?? column.DerivedNullable) != false));
+                }
+                else
+                {
+                    sourceColumns.Add(new SourceColumn(member.Name, column.Name, column.StoreType ?? "", column.Nullable != false));
+                }
                 bindings.Add((member, columns.Count, column.StoreType));
                 columns.Add(column.Name);
                 registry.Add(new RegistryColumn(column.Name, column.StoreType ?? "", Target(member.Kind, member.IsNullable), Nullability(column.Nullable)));

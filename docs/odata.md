@@ -223,6 +223,15 @@ oam sql scaffold --connection-env SHOP_SQL --metadata-only --output Data        
 oam sql scaffold --connection-env SHOP_SQL --metadata-only --force --output Data   # after a migration
 ```
 
+The column types decide the parameters a filter sends: `Sku eq 'x'` on a `varchar(20)` column sends a `varchar(20)`,
+so the column's index is sought; on a column the generator can't type it sends `nvarchar(4000)`, which SQL Server
+compares by converting the column. A column keeps its type through derived tables (`FROM (SELECT r.Sku FROM dbo.T AS
+r) AS q`, at any depth) and through `UNION` branches whose types agree; a computed column (`a + b`) has none, a `CAST`
+or `CONVERT` has its own. A base-query parameter compared with such a column is typed from it. A string or `DateTime`
+member still without a type is warning OMSQL028; give it `[SqlStoreType("varchar(20)")]` to set the type its filters
+send (`[property: SqlStoreType(…)]` on a positional record's parameter; a column the generator types keeps its own, and
+the attribute is then a warning).
+
 See [The oam Tool](cli.md).
 
 ### 4. The endpoints

@@ -163,6 +163,12 @@ bumping to 16.3.0. New dependencies (SqlClient, ScriptDom, Testcontainers) widen
     names exactly (SQL Server's paths and jsonb keys are case-sensitive and read NULL when they name nothing); on
     PostgreSQL the keys are the column definition list's names. A `DateTime` is written with three fractional digits
     for `datetime`/`smalldatetime` (which refuse seven), as UTC for `timestamptz`.
+  - *Amended in 1.3.2 (S6):* a `SqlSource<T>` column keeps its store type through derived tables (plain column
+    references, any depth) and `UNION` branches that agree; a base parameter compared with such a column is typed from
+    it. The binder records these types apart from the ones it binds with (a derived table stays an unknown source), and
+    only `SqlSource<T>` methods use them: a row method's generated reads depend on the known types and nullability, and
+    must not change. A string or date view-model member still untyped is warning OMSQL028 (its filters would send
+    `nvarchar(4000)`); `[SqlStoreType]` on the member gives the type when the generator can't.
 - **D6 — Audit procedure.** A NuGet audit error in a non-shipping project (tests, benchmarks, samples) is fixed by
   a version bump in its own PR. In a shipping package's dependency, the bump ships in a patch release. A temporary
   `NuGetAuditSuppress` is allowed only with the advisory URL, a reason and a removal date in the PR; warnings are

@@ -47,6 +47,7 @@ internal static class SqlNames
     public const string SqlIgnoreAttribute = "OpenAutoMapper.Sql.SqlIgnoreAttribute";
     public const string SqlNavigationsAttribute = "OpenAutoMapper.Sql.SqlNavigationsAttribute";
     public const string SqlResultAttribute = "OpenAutoMapper.Sql.SqlResultAttribute";
+    public const string SqlStoreTypeAttribute = "OpenAutoMapper.Sql.SqlStoreTypeAttribute";
 
     public static readonly SymbolDisplayFormat TypeFormat = SymbolDisplayFormat.FullyQualifiedFormat
         .AddMiscellaneousOptions(SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier);
@@ -424,7 +425,8 @@ internal static class MethodReader
                 sqlIgnored.Add(property.Name);
             }
 
-            members.Add(Member(property.Name, property.Type, rules) with { IsComputed = property.SetMethod is null });
+            var storeType = property.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == SqlNames.SqlStoreTypeAttribute)?.ConstructorArguments.FirstOrDefault().Value as string;
+            members.Add(Member(property.Name, property.Type, rules) with { IsComputed = property.SetMethod is null, StoreType = storeType });
         }
 
         return new ElementModel(row.WithNullableAnnotation(NullableAnnotation.NotAnnotated).ToDisplayString(SqlNames.TypeFormat), true, false, EquatableArray<MemberModel>.From(members), ClrKind.Unsupported, false);

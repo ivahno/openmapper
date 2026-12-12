@@ -258,8 +258,169 @@ public sealed class SourceTests
                 public static partial SqlSource<LabelDto> Labels(SqlServerSession session);
             """);
 
+        // 1.3.2: the computed string column has no store type, so its filters would send nvarchar(4000): OMSQL028.
+        run.GeneratorDiagnostics.Select(d => d.Id).Should().Equal("OMSQL028");
+        run.CompilationErrors.Should().BeEmpty();
+        run.GeneratedSources.Single(s => s.Contains("Labels", StringComparison.Ordinal)).Should().Contain("SqlSourceColumn(@\"Label\", @\"Label\", @\"\", true)");
+    }
+
+    [Fact]
+    public void A_column_keeps_its_store_type_through_derived_tables_at_any_depth()
+    {
+        var run = Run("""
+                public sealed record SkuDto(int ItemId, string Sku, string? Name);
+                [Sql("SELECT q.ItemId, q.Sku, q.Name FROM (SELECT r.ItemId, r.Sku, r.Name FROM (SELECT i.ItemId, i.Sku, i.Name FROM dbo.Item AS i) AS r) AS q WHERE q.Sku <> @sku")]
+                public static partial SqlSource<SkuDto> Skus(SqlServerSession session, string sku);
+            """);
         Clean(run);
-        run.GeneratedSources.Single(s => s.Contains("Labels", StringComparison.Ordinal)).Should().Contain("SqlSourceColumn(@\"Label\", @\"Label\", ");
+        run.GeneratedSources.Single(s => s.Contains("Skus", StringComparison.Ordinal)).Should()
+            .Contain("SqlSourceColumn(@\"Sku\", @\"Sku\", @\"varchar(20)\", false)")
+            .And.Contain("SqlSourceColumn(@\"Name\", @\"Name\", @\"nvarchar(200)\", true)")
+            .And.Contain("SqlSourceColumn(@\"ItemId\", @\"ItemId\", @\"int\", false)")
+            .And.Contain("SqlDbType.VarChar", "the base parameter compared with the derived column is typed from it");
+    }
+
+    [Fact]
+    public void UNION_branches_that_agree_give_the_type_and_others_are_OMSQL028()
+    {
+        var agree = Run("""
+                public sealed record SkuDto(int ItemId, string Sku);
+                [Sql("SELECT u.ItemId, u.Sku FROM (SELECT i.ItemId, i.Sku FROM dbo.Item AS i UNION ALL SELECT i.ItemId, i.Sku FROM dbo.Item AS i) AS u")]
+                public static partial SqlSource<SkuDto> Skus(SqlServerSession session);
+            """);
+        Clean(agree);
+        agree.GeneratedSources.Single(s => s.Contains("Skus", StringComparison.Ordinal)).Should().Contain("SqlSourceColumn(@\"Sku\", @\"Sku\", @\"varchar(20)\", false)");
+
+        var disagree = Run("""
+                public sealed record SkuDto(int ItemId, string Sku);
+                [Sql("SELECT u.ItemId, u.Sku FROM (SELECT i.ItemId, i.Sku FROM dbo.Item AS i UNION ALL SELECT i.ItemId, i.Name FROM dbo.Item AS i) AS u")]
+                public static partial SqlSource<SkuDto> Skus(SqlServerSession session);
+            """);
+        disagree.GeneratorDiagnostics.Select(d => d.GetMessage(CultureInfo.InvariantCulture)).Should().Equal(
+            "Member 'Shop.ItemData.SkuDto.Sku' of 'Shop.ItemData.Skus' reads a column whose type the generator can't tell, so filters on it send nvarchar(4000); select a typed column, or give the member [SqlStoreType(\"<type>\")]");
+    }
+
+    [Fact]
+    public void SqlStoreType_settles_an_untyped_member()
+    {
+        var run = Run("""
+                public sealed record LabelDto(int ItemId) { [SqlStoreType("nvarchar(300)")] public string Label { get; init; } = ""; }
+                [Sql("SELECT i.ItemId, i.Sku + N' (' + i.WarehouseCode + N')' AS Label FROM dbo.Item AS i")]
+                public static partial SqlSource<LabelDto> Labels(SqlServerSession session);
+            """);
+        Clean(run);
+        run.GeneratedSources.Single(s => s.Contains("Labels", StringComparison.Ordinal)).Should().Contain("SqlSourceColumn(@\"Label\", @\"Label\", @\"nvarchar(300)\", true)");
+    }
+
+    [Fact]
+    public void A_base_parameter_meeting_derived_columns_of_different_types_is_OMSQL017()
+    {
+        var run = Run("""
+                public sealed record SkuDto(int ItemId, string Sku, string? Name);
+                [Sql("SELECT q.ItemId, q.Sku, q.Name FROM (SELECT i.ItemId, i.Sku, i.Name FROM dbo.Item AS i) AS q WHERE q.Sku = @x OR q.Name = @x")]
+                public static partial SqlSource<SkuDto> Skus(SqlServerSession session, string x);
+            """);
+        run.GeneratorDiagnostics.Select(d => d.Id).Should().Equal("OMSQL017");
+    }
+
+    [Theory]
+    [InlineData("varchr(20)", "string", "OMSQL016")]
+    [InlineData("date", "string", "OMSQL012")]
+    [InlineData("varchar(5)", "string", "OMSQL028")]
+    [InlineData("VARCHAR (20)", "string", null)]
+    public void SqlStoreType_is_checked(string type, string memberType, string? id)
+    {
+        // varchar(5) is set aside: the Sku column is known to be varchar(20) (a warning says so).
+        var run = Run($$"""
+                public sealed record SkuDto(int ItemId) { [SqlStoreType("{{type}}")] public {{memberType}} Sku { get; init; } = default!; }
+                [Sql("SELECT i.ItemId, i.Sku FROM dbo.Item AS i")]
+                public static partial SqlSource<SkuDto> Skus(SqlServerSession session);
+            """);
+        if (id is null)
+        {
+            Clean(run);
+        }
+        else
+        {
+            run.GeneratorDiagnostics.Select(d => d.Id).Should().Contain(id);
+        }
+    }
+
+    [Theory]
+    [InlineData("datetime2", "global::System.DateTime", "CreatedAt")]
+    [InlineData("numeric(12,2)", "decimal", "Price")]
+    [InlineData("timestamp", "byte[]", "RV")]
+    public void SqlStoreType_equal_to_the_known_type_is_not_a_warning(string type, string memberType, string column)
+    {
+        var run = Run($$"""
+                public sealed record ValueDto(int ItemId) { [SqlStoreType("{{type}}")] public {{memberType}} {{column}} { get; init; } }
+                [Sql("SELECT i.ItemId, i.{{column}} FROM dbo.Item AS i")]
+                public static partial SqlSource<ValueDto> Values(SqlServerSession session);
+            """);
+        Clean(run);
+    }
+
+    [Fact]
+    public void ROLLUP_in_a_derived_table_leaves_nullability_unknown_and_only_string_and_DateTime_members_warn()
+    {
+        var rollup = Run("""
+                public sealed record SkuDto(string Sku, int N);
+                [Sql("SELECT q.Sku, q.N FROM (SELECT i.Sku, COUNT(*) AS N FROM dbo.Item AS i GROUP BY ROLLUP (i.Sku)) AS q")]
+                public static partial SqlSource<SkuDto> Skus(SqlServerSession session);
+            """);
+        Clean(rollup);
+        rollup.GeneratedSources.Single(s => s.Contains("Skus", StringComparison.Ordinal)).Should().Contain("SqlSourceColumn(@\"Sku\", @\"Sku\", @\"varchar(20)\", true)");
+
+        var dates = Run("""
+                public sealed record DayDto(int ItemId, DateOnly? Day, DateTime At);
+                [Sql("SELECT i.ItemId, CAST(NULL AS date) AS Day, SYSDATETIME() AS At FROM dbo.Item AS i")]
+                public static partial SqlSource<DayDto> Days(SqlServerSession session);
+            """);
+        dates.GeneratorDiagnostics.Select(d => d.GetMessage(CultureInfo.InvariantCulture)).Should().ContainSingle()
+            .Which.Should().Contain("'Shop.ItemData.DayDto.At'").And.Contain("datetime2");
+    }
+
+    [Fact]
+    public void A_CAST_without_a_length_has_SQL_Servers_30()
+    {
+        var run = Run("""
+                public sealed record CodeDto(int ItemId) { public string Code { get; init; } = ""; }
+                [Sql("SELECT q.ItemId, q.Code FROM (SELECT i.ItemId, CAST(i.Sku AS varchar) AS Code FROM dbo.Item AS i) AS q")]
+                public static partial SqlSource<CodeDto> Codes(SqlServerSession session);
+            """);
+        Clean(run);
+        run.GeneratedSources.Single(s => s.Contains("Codes", StringComparison.Ordinal)).Should().Contain("SqlSourceColumn(@\"Code\", @\"Code\", @\"varchar(30)\", true)");
+    }
+
+    [Fact]
+    public void A_top_level_CAST_has_30_and_a_column_written_without_a_length_keeps_it()
+    {
+        var run = GeneratorHarness.Run(
+            GeneratorHarness.Metadata + "\n[assembly: SqlColumn(\"dbo\", \"Loose\", \"Id\", \"int\", IsKey = true)]\n[assembly: SqlColumn(\"dbo\", \"Loose\", \"Code\", \"nvarchar\")]",
+            Source("""
+                public sealed record LooseDto(int Id, string Code, string Label);
+                [Sql("SELECT l.Id, l.Code, CAST(l.Code AS nvarchar) AS Label FROM dbo.Loose AS l")]
+                public static partial SqlSource<LooseDto> Loose(SqlServerSession session);
+            """));
+        Clean(run);
+        var code = run.GeneratedSources.Single(s => s.Contains("Loose", StringComparison.Ordinal));
+        code.Should().Contain("SqlSourceColumn(@\"Code\", @\"Code\", @\"nvarchar\", false)", "a column definition's nvarchar is length 1, as written")
+            .And.Contain("SqlSourceColumn(@\"Label\", @\"Label\", @\"nvarchar(30)\", true)");
+    }
+
+    [Fact]
+    public void A_row_method_over_a_derived_table_is_unchanged()
+    {
+        // Types learned through derived tables are for SqlSource<T> only: a row method reads as in 1.3.1.
+        var run = Run("""
+                public sealed record SkuRow(string Sku);
+                [Sql("SELECT q.Sku FROM (SELECT i.Sku FROM dbo.Item AS i) AS q;")]
+                public static partial Task<IReadOnlyList<SkuRow>> Rows(ISqlSession session, CancellationToken ct);
+                [Sql("SELECT q.Sku FROM (SELECT i.Sku FROM dbo.Item AS i) AS q WHERE q.Sku = @sku;")]
+                public static partial Task<IReadOnlyList<SkuRow>> Filtered(ISqlSession session, string sku, CancellationToken ct);
+            """);
+        run.GeneratorDiagnostics.Select(d => d.Id).Should().Equal(["OMSQL005"], "a row method's parameter meets the derived column untyped, as before");
+        run.GeneratedSources.Single(s => s.Contains(" Rows(", StringComparison.Ordinal)).Should().NotContain("varchar(20)", "the registry column and the read stay untyped, as before");
     }
 
     [Fact]
