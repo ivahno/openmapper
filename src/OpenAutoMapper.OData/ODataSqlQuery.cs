@@ -58,37 +58,6 @@ internal sealed class ODataSqlQuery<T>
         new SqlComposer(Plan, _source, new NavigationSources(_navigations, T.EntityType, NavigationSource.Of(_source))).Compose(take, fetchOneMore, describe, cancellationToken);
 
     /// <summary>
-    /// Opens the session's connection unless it is open already (true when this opened it). No connection in time (the
-    /// pool is exhausted, the server doesn't answer) is a 503 with Retry-After: the service is busy, the request is fine;
-    /// other failures (a refused connection, a configuration error) stay the server's (500).
-    /// </summary>
-    private async ValueTask<bool> OpenAsync(DbConnection connection, CancellationToken cancellationToken)
-    {
-        if (connection.State == ConnectionState.Open)
-        {
-            return false;
-        }
-
-        var started = Stopwatch.GetTimestamp();
-        try
-        {
-            await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
-            return true;
-        }
-        catch (Exception e) when (!cancellationToken.IsCancellationRequested && _source.Dialect.IsOpenTimeout(e, connection, Stopwatch.GetElapsedTime(started)))
-        {
-            throw new ODataException(503, "ServiceUnavailable", "The service is busy; try again shortly.", null, e) { RetryAfterSeconds = 1 };
-        }
-    }
-
-    private static ODataException DataError(DbException e) =>
-        new(400, "DataError", "The database could not evaluate the query over the data (for example a division by zero, an arithmetic overflow or an invalid function argument).", null, e);
-
-    /// <summary>A command that ran past its timeout: the service is busy with it, not broken, so a 503.</summary>
-    private static ODataException Timeout(DbException e) =>
-        new(503, "QueryTimeout", "The query took longer than the service allows; ask for less (a narrower $filter, a smaller $top, fewer $expand).", null, e);
-
-    /// <summary>
     /// Runs the request in one round trip and writes the whole response into a chunked pooled buffer, so that any error
     /// before the end still becomes a proper status. What it buffers is bounded by <see cref="ODataLimits.MaxResponseRows"/>
     /// and <see cref="ODataLimits.MaxResponseBytes"/>.
@@ -131,7 +100,7 @@ internal sealed class ODataSqlQuery<T>
                 : CommandBehavior.Default;
 
             var connection = _source.Session.Connection;
-            var opened = await OpenAsync(connection, cancellationToken).ConfigureAwait(false);
+            var opened = await ODataExecution.OpenAsync(_source.Dialect, connection, cancellationToken).ConfigureAwait(false);
             try
             {
                 var composed = await _source.Dialect.ExecuteReaderAsync(_source.Session, batch.Statements, batch.BatchScope, behavior, cancellationToken).ConfigureAwait(false);
@@ -142,11 +111,11 @@ internal sealed class ODataSqlQuery<T>
             }
             catch (DbException e) when (_source.Dialect.IsDataError(e))
             {
-                throw DataError(e);
+                throw ODataExecution.DataError(e);
             }
             catch (DbException e) when (!cancellationToken.IsCancellationRequested && _source.Dialect.IsTimeout(e))
             {
-                throw Timeout(e);
+                throw ODataExecution.Timeout(e);
             }
             finally
             {
@@ -411,6 +380,41 @@ internal sealed class ODataSqlQuery<T>
         sb.Append(n > 0 ? "&" : "").Append("%24skip=").Append(((long)plan.Skip + returned).ToString(CultureInfo.InvariantCulture));
         return sb.ToString();
     }
+}
+
+/// <summary>What running a composed request shares between the service and queries without HTTP.</summary>
+internal static class ODataExecution
+{
+    /// <summary>
+    /// Opens the session's connection unless it is open already (true when this opened it). No connection in time (the
+    /// pool is exhausted, the server doesn't answer) is a 503 with Retry-After: the service is busy, the request is fine;
+    /// other failures (a refused connection, a configuration error) stay the server's (500).
+    /// </summary>
+    public static async ValueTask<bool> OpenAsync(ISqlDialect dialect, DbConnection connection, CancellationToken cancellationToken)
+    {
+        if (connection.State == ConnectionState.Open)
+        {
+            return false;
+        }
+
+        var started = Stopwatch.GetTimestamp();
+        try
+        {
+            await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+            return true;
+        }
+        catch (Exception e) when (!cancellationToken.IsCancellationRequested && dialect.IsOpenTimeout(e, connection, Stopwatch.GetElapsedTime(started)))
+        {
+            throw new ODataException(503, "ServiceUnavailable", "The service is busy; try again shortly.", null, e) { RetryAfterSeconds = 1 };
+        }
+    }
+
+    public static ODataException DataError(DbException e) =>
+        new(400, "DataError", "The database could not evaluate the query over the data (for example a division by zero, an arithmetic overflow or an invalid function argument).", null, e);
+
+    /// <summary>A command that ran past its timeout: the service is busy with it, not broken, so a 503.</summary>
+    public static ODataException Timeout(DbException e) =>
+        new(503, "QueryTimeout", "The query took longer than the service allows; ask for less (a narrower $filter, a smaller $top, fewer $expand).", null, e);
 }
 
 /// <summary>A finished response (a 200): content type and the body in a pooled buffer (dispose to return it).</summary>

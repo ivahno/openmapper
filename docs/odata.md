@@ -581,6 +581,57 @@ isn't a member as its number in a string. In a filter, an enum compares with a m
 `$orderby` follow the numeric values. A number that is no member's value (`'9'`) and a bare number (`Status eq 2`) are a
 400: a stored value that isn't a member is written as its number but can't be filtered on by it.
 
+## Queries without HTTP
+
+An export (a grid's rows to a spreadsheet), a report or a background job can run a grid's query without calling the
+service: `ODataQuery.Parse<T>` parses and validates the query options with the service's parser, limits and errors, and
+the query then runs over any base query of `T` on the caller's session (the caller owns the connection and the
+transaction). Nothing constructs `T`: a row holds the selected members' values.
+
+```csharp
+var query = ODataQuery.Parse<OrderDto>(httpContext.Request.Query, options);   // or ODataQuery.Parse<OrderDto>("$filter=…&$orderby=…", options)
+long total = await query.CountAsync(OrderData.Orders(session, tenantId), ct);
+await foreach (ODataRow row in query.ReadRowsAsync(OrderData.Orders(session, tenantId),
+                   new ODataReadOptions { Paging = ODataPaging.None, MaxRows = 1_000_000 }, ct))
+{
+    for (var i = 0; i < row.FieldCount; i++)
+    {
+        sheet.Write(row.GetName(i), row.GetValue(i));   // or GetString(i), GetDateTime(i), GetDecimal(i), …
+    }
+}
+```
+
+- **Options:** `$filter`, `$orderby`, `$select`, `$top`, `$skip`, `$count` and parameter aliases. `$expand` and `$apply`
+  are a 400 `NotSupported`, and so is `any`/`all` (a navigation reads the entity set the service maps for its target),
+  when the query is parsed. The string overload takes a query string (with or without its `?`), a path starting with
+  `/`, or an absolute URL (what precedes its `?` and follows a `#` is ignored), percent-encoded as in a URL: a `+` is a
+  space, so send a plus as `%2B`. `MaxQueryLength` counts the query as a client sends it.
+  `options` (an `ODataServiceOptions`, optional) gives the limits and the time zone, which converts literals and `now()`
+  compared with `DateTime` members as the service does.
+- **Columns:** `query.Columns`, in the order `$select` lists them, else in member order, with their OData names.
+- **Rows** stream from one reader in `$orderby` order, then by the key: an export reads every row in one statement, with
+  no `OFFSET` paging that could skip or repeat rows between pages. An `ODataRow` is valid until the next row is read.
+  Stopping early (a `break`, an exception, the cancellation token) cancels the command, so the rows left aren't read,
+  unless the session has a transaction (or an ambient `System.Transactions` one): cancelling would abort the
+  transaction on PostgreSQL and roll it back on SQL Server with `XACT_ABORT ON`, so there the rest is read and dropped.
+  Values are as stored: a `DateTime` isn't moved to the service's time zone, an enum is its number (`GetString` gives its
+  member names, as the service writes them). The typed getters read their own type only (`GetInt32` of an `Int32`
+  member); `GetValue` reads any column, `GetFieldType` says which type it returns.
+- **Paging** (`ODataReadOptions.Paging`): `ODataPaging.Query` (the default) takes `$top` and `$skip` as given, without a
+  page size; `ODataPaging.None` reads every matching row and ignores `$top`, `$skip` and `$count` (the grid's URL as it
+  is, for an export); `ODataPaging.Server` reads what the service's first page would hold.
+- **`MaxRows`** caps a read (null, the default, is no cap): the row past it throws an `ODataException` with status 413,
+  after the rows before it were returned.
+- **`CountAsync`** is what `@odata.count` reports: the rows the filter selects, `$top` and `$skip` aside.
+  **`WriteJsonAsync`** writes the rows as the service's JSON writes a collection (`{"@odata.count":…,"value":[…]}`, with
+  `DateTime` values in the zone), streamed into the caller's stream, without `@odata.context` or `@odata.nextLink`.
+- The connection is opened when it is closed, and closed again when the read ends. A filter the database can't evaluate
+  over the data is a 400, a timeout a 503, as in the service.
+
+The parity suite runs its whole corpus both ways, on both databases and in four time zones (the same rows, values,
+order and counts), compares `Paging.Server` and `Paging.None` with the service's pages, and reads and writes 200,000
+rows with `Paging.None` while sampling the memory retained (well under a megabyte in its runs; it fails above 16 MiB).
+
 ## Paging and `@odata.nextLink`
 
 - A response holds at most the page size, 100 by default. When more rows match, it ends with `@odata.nextLink`: the
@@ -778,7 +829,6 @@ PostgreSQL, OMSQL021 (not described yet). See [Diagnostics](diagnostics.md#sql-d
   `hassubset`, `hassubsequence`, `case` and `geo.*`.
 - In `$apply`: transformations other than `filter`, `groupby` and `aggregate`, anything after `groupby` or `aggregate`,
   and paths.
-- Queries without HTTP (deferred; ADR 0004 D5).
 - Two entity sets of one view model type in one service.
 - MVC controllers, and an IQueryable or EF Core path (deferred; ADR 0004 D4).
 - A camelCase naming switch: rename members with `[JsonPropertyName]`.

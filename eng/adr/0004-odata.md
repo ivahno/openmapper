@@ -358,6 +358,12 @@ The Npgsql 42601 result, OMSQL022 and the numbers come from the author's logs.
     an endpoint of one's own, was built and then dropped in review: it needed a generated reader (constructor
     selection, required members, the defaults instance) and a second set of rules for which members a source fills,
     and without navigations it served few cases. The library is one OData service on minimal APIs.
+    *Amended in 1.3.2:* it returns without the generated reader: `ODataQuery.Parse<T>` (the service's parser, limits and
+    errors; `$expand`, `$apply` and any/all are a 400 there) runs over a `SqlSource<T>` as `CountAsync`, `ReadRowsAsync`
+    (rows, not view models: the selected members' values, read by each member's kind from the member table the JSON
+    writer uses, no reflection, streamed from one reader; paging none, as the query, or as the service; a row cap that
+    throws a 413) and `WriteJsonAsync` (the service's collection body). Nothing constructs `T`, so the constructor,
+    required-member and defaults questions that sank the first version don't arise, and generated code doesn't change.
   - **Paging:** server-driven paging writes `@odata.nextLink`.
   - **URLs:** `@odata.context`, `@odata.nextLink` and the service document's URL are path-absolute
     (`/odata/$metadata#Orders`, which OData JSON 4.01 §4.3 and §4.5.1 allow), or start with the `serviceRoot` given to

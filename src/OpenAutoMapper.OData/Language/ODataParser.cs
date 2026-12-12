@@ -172,6 +172,7 @@ internal static class ODataParser
             Key = kind == ODataRequestKind.Entity ? ParseKey(type, key ?? "") : null,
             Limits = limits,
             DateTimeZone = zone,
+            UsesNavigations = budget.AnyAll > 0,
         };
     }
 

@@ -167,10 +167,33 @@ public sealed class ComposedReader : IAsyncDisposable
 
     public DbDataReader Reader { get; }
 
+    /// <summary>
+    /// Cancels the command or batch, for a caller that stops reading before the end: disposed without it, SqlClient and
+    /// Npgsql read every remaining row first. The provider may then fail the reader's disposal with its cancellation error.
+    /// </summary>
+    public void Cancel()
+    {
+        switch (_owner)
+        {
+            case DbCommand command:
+                command.Cancel();
+                break;
+            case DbBatch batch:
+                batch.Cancel();
+                break;
+        }
+    }
+
     public async ValueTask DisposeAsync()
     {
-        await Reader.DisposeAsync().ConfigureAwait(false);
-        await _owner.DisposeAsync().ConfigureAwait(false);
+        try
+        {
+            await Reader.DisposeAsync().ConfigureAwait(false);
+        }
+        finally
+        {
+            await _owner.DisposeAsync().ConfigureAwait(false);
+        }
     }
 }
 

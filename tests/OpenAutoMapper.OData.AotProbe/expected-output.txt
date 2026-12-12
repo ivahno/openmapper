@@ -4,3 +4,10 @@
 {"Id":8,"ShipAt":null}
 OpenAutoMapper.OData.AotProbe.OrderDto key=Id Id:Edm.Int32 Number:Edm.String Total:Edm.Decimal Status:OpenAutoMapper.OData.AotProbe.Status Note:Edm.String? Lines->*OpenAutoMapper.OData.AotProbe.LineDto on OrderId
 OpenAutoMapper.OData.AotProbe.LineDto key=Id Id:Edm.Int32 OrderId:Edm.Int32 ShipOn:Edm.Date ShipAt:Edm.TimeOfDay? Status:OpenAutoMapper.OData.AotProbe.Status Order->OpenAutoMapper.OData.AotProbe.OrderDto on OrderId
+columns Note,Id,Status
+row Note=null:String Id=1:Int32 Status=1:Int64 status Paid
+row Note=two:String Id=2:Int32 Status=2:Int64 status Shipped
+count 2
+json {"value":[{"Id":1,"Status":"Paid","Note":null},{"Id":2,"Status":"Shipped","Note":"two"}]}
+event 1 2026-12-11T08:00:00.0000000
+json {"value":[{"Id":1,"At":"2026-12-11T08:00:00-08:00"}]}
