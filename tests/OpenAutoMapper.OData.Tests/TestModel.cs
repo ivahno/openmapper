@@ -205,6 +205,9 @@ internal sealed class CannedDialect(ISqlDialect inner, Func<IReadOnlyList<Compos
 
     public List<CancellationToken> Tokens { get; } = [];
 
+    /// <summary>Wraps each reader (a reader that fails partway, say).</summary>
+    public Func<DbDataReader, DbDataReader>? Wrap { get; set; }
+
     public ISqlDialect Inner => inner;
 
     public bool PagingNeedsOrderBy => inner.PagingNeedsOrderBy;
@@ -232,8 +235,8 @@ internal sealed class CannedDialect(ISqlDialect inner, Func<IReadOnlyList<Compos
         Executed.Add(statements);
         Tokens.Add(cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
-        var reader = new DataTableReader(results(statements));
-        return Task.FromResult(new ComposedReader(reader, new NoOwner()));
+        DbDataReader reader = new DataTableReader(results(statements));
+        return Task.FromResult(new ComposedReader(Wrap?.Invoke(reader) ?? reader, new NoOwner()));
     }
 
     public bool IsDataError(DbException exception) => exception is FakeDataError;

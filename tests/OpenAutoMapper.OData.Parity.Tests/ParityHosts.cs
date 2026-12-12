@@ -65,15 +65,15 @@ internal static class ParityHosts
         for (var i = 0; i < zones.Count; i++)
         {
             var options = new ODataServiceOptions { DateTimeZone = zones[i] };
-            app.MapODataService<SqlServerSession>("/ours/ms/" + i, options).MapEntitySet("Rows", s => new SqlSource<ParityRow>(s, SqlServerDialect.Instance, _sqlServer, []));
-            app.MapODataService<PostgresSession>("/ours/pg/" + i, options).MapEntitySet("Rows", s => new SqlSource<ParityRow>(s, PostgresDialect.Instance, _postgres, []));
+            app.MapODataService<SqlServerSession>("/ours/ms/" + i, options).MapEntitySet("Rows", s => new SqlSource<ParityRow>(s, SqlServerDialect.Instance, SqlServerRows, []));
+            app.MapODataService<PostgresSession>("/ours/pg/" + i, options).MapEntitySet("Rows", s => new SqlSource<ParityRow>(s, PostgresDialect.Instance, PostgresRows, []));
         }
 
         await app.StartAsync().ConfigureAwait(false);
         return app;
     }
 
-    private static readonly SqlSourceDescription _sqlServer = new(
+    internal static SqlSourceDescription SqlServerRows { get; } = new(
         "Parity.Rows",
         new SqlTemplate(["SELECT r.id, r.name, r.stamp, r.maybe, r.created, r.day, r.amount, r.qty FROM dbo.parity_rows r"], []),
         [
@@ -87,7 +87,7 @@ internal static class ParityHosts
             new("Qty", "qty", "int", true),
         ]);
 
-    private static readonly SqlSourceDescription _postgres = new(
+    internal static SqlSourceDescription PostgresRows { get; } = new(
         "Parity.Rows",
         new SqlTemplate(["SELECT r.id, r.name, r.stamp, r.maybe, r.created, r.day, r.amount, r.qty FROM parity_rows r"], []),
         [

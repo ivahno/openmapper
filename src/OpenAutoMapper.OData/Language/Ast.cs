@@ -354,4 +354,28 @@ internal sealed class ODataQueryPlan : QueryOptions
 
     /// <summary>The zone of DateTime members (null: UTC, as 1.3.1): literals were converted with it, rows are written with it.</summary>
     public ODataTimeZone? DateTimeZone { get; init; }
+
+    /// <summary>Whether a filter has any/all, which reads the entity set the service maps for the navigation's target.</summary>
+    public bool UsesNavigations { get; init; }
+
+    /// <summary>The same request with other paging: <c>$top</c>, <c>$skip</c> and <c>$count</c> as given.</summary>
+    public ODataQueryPlan WithPaging(int? top, int skip, bool count) => new()
+    {
+        EntityType = EntityType,
+        Root = Root,
+        Kind = Kind,
+        Apply = Apply,
+        Select = Select,
+        SelectExplicit = SelectExplicit,
+        Filter = Filter,
+        OrderBy = OrderBy,
+        Top = top,
+        Skip = skip,
+        Count = count,
+        Expand = Expand,
+        Key = Key,
+        Limits = Limits,
+        DateTimeZone = DateTimeZone,
+        UsesNavigations = UsesNavigations,
+    };
 }
