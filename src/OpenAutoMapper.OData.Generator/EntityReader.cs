@@ -50,10 +50,14 @@ internal static class EntityReader
             return new EntityResult(null, EquatableArray<DiagnosticInfo>.From(errors));
         }
 
+        // The naming the type asks for (null: the assembly's); the names under both are checked below.
+        int? naming = context.Attributes.FirstOrDefault()?.NamedArguments.FirstOrDefault(a => a.Key == "Naming").Value.Value is int asked ? asked : null;
+        var declaredErrors = new List<DiagnosticInfo>();
+        var camelErrors = new List<DiagnosticInfo>();
         var properties = ODataMembers.PublicProperties(type);
         var members = new List<MemberModel>();
         var memberSymbols = new List<IPropertySymbol>();
-        var navigations = new List<(IPropertySymbol Property, string Name, INamedTypeSymbol Target, bool IsCollection)>();
+        var navigations = new List<(IPropertySymbol Property, string Name, string CamelName, INamedTypeSymbol Target, bool IsCollection)>();
         var enums = new List<(string TypeName, EnumModel Model)>();
         var keyed = new List<int>();
         foreach (var property in properties)
@@ -64,16 +68,23 @@ internal static class EntityReader
                 continue;
             }
 
-            var name = property.GetAttributes().FirstOrDefault(a => Is(a, JsonPropertyNameAttribute))?.ConstructorArguments.FirstOrDefault().Value as string ?? property.Name;
+            var explicitName = property.GetAttributes().FirstOrDefault(a => Is(a, JsonPropertyNameAttribute))?.ConstructorArguments.FirstOrDefault().Value as string;
+            var name = explicitName ?? property.Name;
+            var camelName = explicitName ?? CamelCase(property.Name);
             if (!IsIdentifier(name))
             {
-                errors.Add(DiagnosticInfo.Create(ODataDiagnostics.InvalidName, location, display, name));
+                declaredErrors.Add(DiagnosticInfo.Create(ODataDiagnostics.InvalidName, location, display, name));
+            }
+
+            if (!IsIdentifier(camelName))
+            {
+                camelErrors.Add(DiagnosticInfo.Create(ODataDiagnostics.InvalidName, location, display, camelName));
             }
 
             var nullable = property.NullableAnnotation != NullableAnnotation.NotAnnotated;
             if (ODataMembers.Navigation(property.Type) is { } navigation)
             {
-                navigations.Add((property, name, navigation.Target, navigation.IsCollection));
+                navigations.Add((property, name, camelName, navigation.Target, navigation.IsCollection));
                 continue;
             }
 
@@ -113,22 +124,30 @@ internal static class EntityReader
                 keyed.Add(members.Count);
             }
 
-            members.Add(new MemberModel(property.Name, name, kind, nullable, enumIndex));
+            members.Add(new MemberModel(property.Name, name, kind, nullable, enumIndex, camelName));
             memberSymbols.Add(property);
         }
 
-        var names = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (var (clrName, name) in members.Select(m => (m.ClrName, m.Name)).Concat(navigations.Select(n => (n.Property.Name, n.Name))))
+        Duplicates(members.Select(m => (m.ClrName, m.Name)).Concat(navigations.Select(n => (n.Property.Name, n.Name))), declaredErrors);
+        Duplicates(members.Select(m => (m.ClrName, m.CamelName)).Concat(navigations.Select(n => (n.Property.Name, n.CamelName))), camelErrors);
+
+        void Duplicates(IEnumerable<(string ClrName, string Name)> all, List<DiagnosticInfo> into)
         {
-            if (names.TryGetValue(name, out var other))
+            var names = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var (clrName, name) in all)
             {
-                errors.Add(DiagnosticInfo.Create(ODataDiagnostics.DuplicateName, typeLocation, display, other, clrName, name));
-            }
-            else
-            {
-                names.Add(name, clrName);
+                if (names.TryGetValue(name, out var other))
+                {
+                    into.Add(DiagnosticInfo.Create(ODataDiagnostics.DuplicateName, typeLocation, display, other, clrName, name));
+                }
+                else
+                {
+                    names.Add(name, clrName);
+                }
             }
         }
+
+        var nameChecks = new NameChecks(naming, EquatableArray<DiagnosticInfo>.From(declaredErrors), EquatableArray<DiagnosticInfo>.From(camelErrors));
 
         // A key can't be null.
         var key = Key(keyed, members.Select(m => m.ClrName));
@@ -150,7 +169,7 @@ internal static class EntityReader
                     continue;
                 }
 
-                navigationModels.Add(new NavigationModel(n.Name, n.Target.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat), n.IsCollection, foreignKey));
+                navigationModels.Add(new NavigationModel(n.Name, n.Target.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat), n.IsCollection, foreignKey, n.CamelName));
             }
         }
 
@@ -164,10 +183,10 @@ internal static class EntityReader
 
         var typeName = type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
         var hintName = display.Replace("@", "") + ".OData.g.cs";
+        var shell = new TypeShell(ns, typeName, Declaration(type), EquatableArray<string>.From(containers), hintName);
         if (errors.Count > 0)
         {
-            var shell = new TypeShell(ns, typeName, Declaration(type), EquatableArray<string>.From(containers), hintName);
-            return new EntityResult(null, EquatableArray<DiagnosticInfo>.From(errors), shell);
+            return new EntityResult(null, EquatableArray<DiagnosticInfo>.From(errors), shell, nameChecks);
         }
 
         var entity = new EntityModel(
@@ -183,7 +202,70 @@ internal static class EntityReader
             EquatableArray<EnumModel>.From(enums.Select(e => e.Model)),
             EquatableArray<int>.From(key),
             LocationInfo.From(typeLocation));
-        return new EntityResult(entity, EquatableArray<DiagnosticInfo>.Empty);
+        return new EntityResult(entity, EquatableArray<DiagnosticInfo>.Empty, shell, nameChecks);
+    }
+
+    /// <summary>
+    /// The result under the naming that applies (the type's, else the assembly's <paramref name="assemblyPolicy"/>): its
+    /// name errors join the others, and with camel case the members and navigations take their camel-case names. With a
+    /// name error the type gets its shell (members that throw), as with any member error.
+    /// </summary>
+    public static EntityResult Resolve(EntityResult result, int assemblyPolicy)
+    {
+        if (result.Names is not { } names)
+        {
+            return result;
+        }
+
+        var camel = (names.Override ?? assemblyPolicy) == 1;
+        var nameErrors = camel ? names.CamelCase : names.AsDeclared;
+        var diagnostics = EquatableArray<DiagnosticInfo>.From(result.Diagnostics.Concat(nameErrors));
+        if (result.Entity is not { } entity || nameErrors.Count > 0)
+        {
+            return new EntityResult(null, diagnostics, result.Shell);
+        }
+
+        if (camel)
+        {
+            entity = entity with
+            {
+                Members = EquatableArray<MemberModel>.From(entity.Members.Select(m => m with { Name = m.CamelName })),
+                Navigations = EquatableArray<NavigationModel>.From(entity.Navigations.Select(n => n with { Name = n.CamelName })),
+            };
+        }
+
+        return new EntityResult(entity, diagnostics);
+    }
+
+    /// <summary>
+    /// Lower camel case, exactly as Microsoft.OData.ModelBuilder's <c>LowerCamelCaser</c> (<c>EnableLowerCamelCase()</c>)
+    /// converts a name, so a service replacing one built with it keeps its names (no package dependency): unless the first
+    /// character is upper case, the name is unchanged; otherwise characters are lowered up to the last upper-case letter
+    /// that a lower-case one follows (<c>HTTPStatus</c> is <c>httpStatus</c>, <c>ID</c> is <c>id</c>, <c>MyURL</c> is
+    /// <c>myurl</c>). System.Text.Json's <c>JsonNamingPolicy.CamelCase</c> agrees except that it stops after a second
+    /// character that isn't upper case, which differs when two upper-case ones follow it or one that ends the name
+    /// (<c>myURL</c>, <c>b2BOrder</c>, <c>a_B</c>). The tests compare it with both.
+    /// </summary>
+    internal static string CamelCase(string name)
+    {
+        if (string.IsNullOrEmpty(name) || !char.IsUpper(name[0]))
+        {
+            return name;
+        }
+
+        var chars = name.ToCharArray();
+        for (var i = 0; i < chars.Length; i++)
+        {
+            // Stop before the character a lower-case one follows: it starts the next word.
+            if (i > 0 && i + 1 < chars.Length && !char.IsUpper(chars[i + 1]))
+            {
+                break;
+            }
+
+            chars[i] = char.ToLowerInvariant(chars[i]);
+        }
+
+        return new string(chars);
     }
 
     /// <summary>

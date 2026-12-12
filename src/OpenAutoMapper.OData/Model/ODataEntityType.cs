@@ -173,7 +173,7 @@ public sealed class ODataMember
 
     public int Index { get; }
 
-    /// <summary>OData and JSON name (ADR 0004 D9: [JsonPropertyName] or the C# name).</summary>
+    /// <summary>OData and JSON name (ADR 0004 D9: [JsonPropertyName], else the C# name, in lower camel case under ODataNaming).</summary>
     public string Name { get; }
 
     /// <summary>The C# member name: what a base query's column is bound to (<see cref="SqlColumn.Member"/>).</summary>
