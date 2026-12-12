@@ -38,6 +38,12 @@ public enum ScalarFunction
     Round,
     Floor,
     Ceiling,
+
+    /// <summary>
+    /// The server's current time as wall-clock time (a timestamp without zone) in a time zone: its UTC clock plus the
+    /// zone's current offset, in seconds, the one argument (an integer). No zone id is sent, so any zone works.
+    /// </summary>
+    LocalNow,
 }
 
 [EditorBrowsable(EditorBrowsableState.Never)]
