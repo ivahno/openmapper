@@ -21,7 +21,7 @@ internal static class ODataJson
     /// Writes the member at <paramref name="ordinal"/> as a property, choosing by kind at runtime (for $apply output,
     /// whose shape is per request) what generated <c>WriteSelected</c> chooses at build time, with the same writers.
     /// </summary>
-    public static void WriteMember(Utf8JsonWriter w, DbDataReader r, int ordinal, ODataMember member)
+    public static void WriteMember(Utf8JsonWriter w, DbDataReader r, int ordinal, ODataMember member, ODataTimeZone? zone = null)
     {
         var name = member.JsonName;
         if (r.IsDBNull(ordinal))
@@ -72,7 +72,15 @@ internal static class ODataJson
                 w.WriteString(name, r.GetFieldValue<DateTimeOffset>(ordinal));
                 break;
             case ValueKind.DateTime:
-                GeneratedCodeSupport.WriteDateTime(w, name, r.GetDateTime(ordinal));
+                if (zone is null)
+                {
+                    GeneratedCodeSupport.WriteDateTime(w, name, r.GetDateTime(ordinal));
+                }
+                else
+                {
+                    zone.WriteDateTime(w, name, r.GetDateTime(ordinal));
+                }
+
                 break;
             case ValueKind.DateOnly:
                 GeneratedCodeSupport.WriteDate(w, name, r.GetFieldValue<DateOnly>(ordinal));
@@ -80,6 +88,29 @@ internal static class ODataJson
             default:
                 GeneratedCodeSupport.WriteTimeOfDay(w, name, r.GetFieldValue<TimeOnly>(ordinal));
                 break;
+        }
+    }
+
+    /// <summary>
+    /// Writes the selected members of a row: the generated <c>WriteSelected</c>, unless the service has a time zone and
+    /// the type has DateTime members; then member by member in the same order with the same writers, DateTime in the zone.
+    /// </summary>
+    public static void WriteSelected<T>(Utf8JsonWriter w, DbDataReader r, ReadOnlySpan<int> ordinals, ODataTimeZone? zone)
+        where T : IODataEntity<T>
+    {
+        if (zone is null || !T.EntityType.HasDateTimeMember)
+        {
+            T.WriteSelected(w, r, ordinals);
+            return;
+        }
+
+        var members = T.EntityType.Members;
+        for (var i = 0; i < members.Length; i++)
+        {
+            if (ordinals[i] >= 0)
+            {
+                WriteMember(w, r, ordinals[i], members[i], zone);
+            }
         }
     }
 

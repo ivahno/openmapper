@@ -69,7 +69,7 @@ public static class GeneratedCodeSupport
         type.WriteJson(writer, name, ReadEnum(reader, ordinal));
 
     /// <summary>The number an enum column holds, whatever integer type the database returns it as.</summary>
-    private static long ReadEnum(DbDataReader reader, int ordinal) => Type.GetTypeCode(reader.GetFieldType(ordinal)) switch
+    internal static long ReadEnum(DbDataReader reader, int ordinal) => Type.GetTypeCode(reader.GetFieldType(ordinal)) switch
     {
         TypeCode.Byte => reader.GetByte(ordinal),
         TypeCode.Int16 => reader.GetInt16(ordinal),

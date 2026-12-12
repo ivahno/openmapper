@@ -153,6 +153,15 @@ internal sealed class LiteralExpr(SqlValue? value, ODataEnumType? enumType = nul
 
     public ODataEnumType? EnumType { get; } = enumType;
 
+    /// <summary>For <c>cast(null, T)</c>: the null's type, which a comparison checks.</summary>
+    public ValueKind? NullOf { get; init; }
+
+    /// <summary>
+    /// For a DateTimeOffset literal converted to a time zone's wall-clock time (compared with a DateTime member): the
+    /// instant it was, for a column that holds instants rather than wall-clock time.
+    /// </summary>
+    public DateTimeOffset? Instant { get; init; }
+
     public bool IsNull => Value is null;
 
     public override ExprType Type => Value is { } v ? new(false, v.Kind, EnumType, false, false) : ExprType.Null;
@@ -342,4 +351,31 @@ internal sealed class ODataQueryPlan : QueryOptions
 
     /// <summary>The limits the request was parsed under; composition and execution apply the rest of them.</summary>
     public required ODataLimits Limits { get; init; }
+
+    /// <summary>The zone of DateTime members (null: UTC, as 1.3.1): literals were converted with it, rows are written with it.</summary>
+    public ODataTimeZone? DateTimeZone { get; init; }
+
+    /// <summary>Whether a filter has any/all, which reads the entity set the service maps for the navigation's target.</summary>
+    public bool UsesNavigations { get; init; }
+
+    /// <summary>The same request with other paging: <c>$top</c>, <c>$skip</c> and <c>$count</c> as given.</summary>
+    public ODataQueryPlan WithPaging(int? top, int skip, bool count) => new()
+    {
+        EntityType = EntityType,
+        Root = Root,
+        Kind = Kind,
+        Apply = Apply,
+        Select = Select,
+        SelectExplicit = SelectExplicit,
+        Filter = Filter,
+        OrderBy = OrderBy,
+        Top = top,
+        Skip = skip,
+        Count = count,
+        Expand = Expand,
+        Key = Key,
+        Limits = Limits,
+        DateTimeZone = DateTimeZone,
+        UsesNavigations = UsesNavigations,
+    };
 }

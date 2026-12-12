@@ -14,11 +14,21 @@ public sealed class ODataGenerator : IIncrementalGenerator
 {
     public void Initialize(IncrementalGeneratorInitializationContext context)
     {
-        var entities = context.SyntaxProvider.ForAttributeWithMetadataName(
+        var read = context.SyntaxProvider.ForAttributeWithMetadataName(
                 ODataMembers.EntityAttribute,
                 static (node, _) => node is ClassDeclarationSyntax or RecordDeclarationSyntax,
                 static (ctx, ct) => EntityReader.Read(ctx, ct))
             .WithTrackingName("ODataEntities");
+
+        // [assembly: ODataNaming(…)] may be in any file: read once per compilation (an int, so a change elsewhere leaves
+        // it equal), then applied to each type's names.
+        var assemblyNaming = context.CompilationProvider
+            .Select(static (compilation, _) => compilation.Assembly.GetAttributes()
+                .FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == ODataMembers.NamingAttribute)?.ConstructorArguments.FirstOrDefault().Value is int policy ? policy : 0)
+            .WithTrackingName("ODataNaming");
+        var entities = read.Combine(assemblyNaming)
+            .Select(static (pair, _) => EntityReader.Resolve(pair.Left, pair.Right))
+            .WithTrackingName("ODataResolved");
 
         context.RegisterSourceOutput(entities, static (spc, result) =>
         {

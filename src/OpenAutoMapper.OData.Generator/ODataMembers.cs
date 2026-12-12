@@ -15,6 +15,7 @@ internal static class ODataMembers
 {
     public const string EntityAttribute = "OpenAutoMapper.OData.ODataEntityAttribute";
     public const string IgnoreAttribute = "OpenAutoMapper.OData.ODataIgnoreAttribute";
+    public const string NamingAttribute = "OpenAutoMapper.OData.ODataNamingAttribute";
     private const string JsonIgnoreAttribute = "System.Text.Json.Serialization.JsonIgnoreAttribute";
 
     private static readonly HashSet<string> _collectionTypes = new(StringComparer.Ordinal)

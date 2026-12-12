@@ -105,8 +105,19 @@ public enum OrderStatus { New, Paid, Shipped, Cancelled }
 
 - **Members.** Every public instance property with a public getter is an OData property, in declaration order (base
   types first), computed ones (`public string Display => …`) included. Its name is its `[JsonPropertyName]`, else the
-  C# name. `[ODataIgnore]` or `[JsonIgnore]` leaves a member out. The same rule tells the SQL generators which columns
-  the base query must return (step 2).
+  C# name, or the C# name in lower camel case under the naming policy (below). `[ODataIgnore]` or `[JsonIgnore]` leaves
+  a member out. The same rule tells the SQL generators which columns the base query must return (step 2).
+- **Lower camel case.** `[assembly: ODataNaming(ODataNamingPolicy.CamelCase)]` names every member and navigation of the
+  assembly's view models in lower camel case (`CustomerName` is `customerName`), in payloads, `$metadata`, query
+  options and the columns of a query without HTTP; `[ODataEntity(Naming = ODataNamingPolicy.CamelCase)]` (or
+  `AsDeclared`) sets it for one type and wins over the assembly's; a `[JsonPropertyName]` wins over both. Type and enum
+  names keep their C# spelling. The names are those Microsoft.OData.ModelBuilder's `EnableLowerCamelCase()` gives, so a
+  service that replaces one built with it keeps its names: `HTTPStatus` is `httpStatus`, `ID` is `id`, `OrderID` is
+  `orderID`, `MyURL` is `myurl`, `B2BOrder` is `b2bOrder`. System.Text.Json's `JsonNamingPolicy.CamelCase` agrees
+  except when the name's second character isn't upper case and two upper-case ones follow it, or one that ends the
+  name (it writes `myURL`, `b2BOrder`, `a_B`); put a
+  `[JsonPropertyName]` on such a member to choose. Two members the policy gives one name (`URL` and `Url`) are error
+  OMODATA005.
 - **Types.** `bool`, `byte`, `short`, `int`, `long`, `float`, `double`, `decimal`, `string`, `Guid`, `DateTime`,
   `DateTimeOffset`, `DateOnly`, `TimeOnly`, enums over `byte`, `short`, `int` or `long` (stored as their numbers), and
   their nullable forms. Any other type is error OMODATA004: there are no complex (nested) types.
@@ -405,6 +416,24 @@ A Boolean member is a condition on its own: `$filter=IsGift`, `$filter=not IsGif
 | Date and time | `year`, `month`, `day` (of a date or a date-time), `hour`, `minute`, `second` (of a time or a date-time), `date`, `time` (of a date-time), `now()` |
 | Math | `round`, `floor`, `ceiling` |
 | Collections | `Nav/any(x: …)`, `Nav/any()`, `Nav/all(x: …)` over a collection navigation. Inside, `x/Member` is the child's member and a bare name is the parent's. Nested at most 2 deep. |
+| Type | `cast(literal, Edm.Type)` of a literal (below) |
+
+**`cast` of a literal.** Grid clients write every date filter as
+`(CreatedAt ge cast(2026-12-11T00:00:00-08:00,Edm.DateTimeOffset)) and (CreatedAt lt cast(…))`. The service folds such a
+cast while it parses the request (no SQL `CAST`): the result is the literal written in the target type, and the filter
+is composed exactly as with that literal, including the conversion of a `DateTimeOffset` literal to a `DateTime`
+member's time zone. Supported: the identity cast of any literal (`cast(2026-12-11T00:00:00Z,Edm.DateTimeOffset)`,
+`cast('x',Edm.String)`, `cast(2026-12-11,Edm.Date)`, `cast(-(5),Edm.Int32)`, …), an integer to `Edm.Byte`, `Edm.Int16`,
+`Edm.Int32` or `Edm.Int64` when it fits, an integer to `Edm.Decimal` or `Edm.Double`, an integer a float holds exactly to
+`Edm.Single`, a decimal to `Edm.Double`, and `cast(null, Edm.Type)` (a null of that type, compared only with what the
+type compares with). The type name may be quoted (`'Edm.DateTimeOffset'`), casts nest, and a cast can stand in an `in`
+list or an alias's value; each counts toward `MaxNodeCount` and the call depth like a function. Any other conversion of
+a literal (`cast(2026-12-11,Edm.DateTimeOffset)`, `cast('5',Edm.Int32)`, `cast(300,Edm.Byte)`, `cast(2.5,Edm.Int32)`)
+is a 400 `InvalidValue` that names the cast, where OData's rules would make it null and Microsoft.AspNetCore.OData
+truncates some of them; a cast of a member or an expression, `cast(Edm.Type)` (a cast of `$it`) and a cast to a type
+other than an Edm primitive type are 400 `NotSupported`. Two differences from Microsoft.AspNetCore.OData 9.7.0: it
+refuses casts in `in` lists, and it rounds `cast(0.1,Edm.Double)` through a float, so `Ratio eq cast(0.1,Edm.Double)`
+finds no row stored as 0.1 there; here a cast keeps the literal's value.
 
 **Literals:**
 
@@ -504,12 +533,56 @@ Server) in it match themselves.
   both providers. An order created at `2026-01-02T23:30:00-05:00` has `day(CreatedAt) eq 3`.
 - PostgreSQL returns `timestamptz` values in UTC (`"2026-01-03T04:30:00+00:00"`). SQL Server returns a `datetimeoffset`
   with the offset it was stored with.
-- A `DateTime` member is an `Edm.DateTimeOffset` at offset zero: it is written with `+00:00`, and a `DateTimeOffset`
-  literal compared with it is converted to UTC.
+- A `DateTime` member is an `Edm.DateTimeOffset`. By default it holds UTC: it is written with `+00:00`, and a
+  `DateTimeOffset` literal compared with it is converted to UTC. For columns that hold local wall-clock time, set the
+  service's time zone (below).
 - A `Date` literal can't be compared with a date-time member: write `CreatedAt ge 2026-01-01T00:00:00Z`.
 - `DateOnly` is written as `2026-01-02`, and `TimeOnly` as `13:20:00`, with the fraction of a second when there is one.
 - `now()` is the database server's clock: `now()` on PostgreSQL (the start of the transaction) and
   `SYSDATETIMEOFFSET()` on SQL Server.
+
+#### `DateTime` members in a time zone
+
+When `DateTime` columns hold wall-clock time in a time zone (an application that stored `DateTime.Now`, or a legacy
+schema), give the service that zone:
+
+```csharp
+var odata = app.MapODataService<SqlServerSession>("/odata", new ODataServiceOptions
+{
+    DateTimeZone = TimeZoneInfo.FindSystemTimeZoneById("America/Los_Angeles"),
+});
+```
+
+For the service's `DateTime` and `DateTime?` members:
+
+- A value is written at the zone's offset for that time: `2026-12-11T08:00:00` is `"2026-12-11T08:00:00-08:00"`, and
+  `2026-07-01T08:00:00` is `"2026-07-01T08:00:00-07:00"`. A time that a DST change skips or repeats takes the standard
+  offset, as `TimeZoneInfo.GetUtcOffset` gives it: `2026-11-01T01:30:00`, which occurs twice in Los Angeles, is written
+  `-08:00`. A value within hours of `0001-01-01` or `9999-12-31` that the offset would move outside `DateTimeOffset`'s
+  range is written at offset zero.
+- A `DateTimeOffset` literal compared with the member (`eq`, `ne`, `gt`, `ge`, `lt`, `le`, `in`, in `$filter`,
+  `$apply`'s `filter`, `$expand` options and `any`/`all`) is converted to the zone's wall-clock time and sent as the
+  member's type: the grid's day `Stamp ge 2026-12-11T00:00:00-08:00 and Stamp lt 2026-12-12T00:00:00-08:00` selects the
+  rows stored on 2026-12-11 between midnight and midnight. The column is compared as stored, so its indexes are used.
+- `now()` compared with the member is the database server's clock in the zone: its UTC time plus the zone's current
+  offset, which the service takes when it composes the request (`DATEADD(second, @p, SYSUTCDATETIME())` on SQL Server,
+  `((now() AT TIME ZONE 'UTC') + make_interval(secs => $1))` on PostgreSQL). No zone id is sent to the database, so any
+  zone works, a custom one too.
+- `year`, `month`, `day`, `hour`, `minute`, `second`, `date` and `time` of the member are those of the stored value.
+  Those of `now()` stay UTC's (as on Microsoft's stack): `date(Stamp) eq date(now())` compares the zone's date with
+  UTC's; compare with literals for the zone's day.
+- Comparing the member with a `DateTimeOffset` member (`Stamp gt CreatedAt`) is a 400: one side would have to be
+  converted on every row. Compare each with a literal instead. (Microsoft.AspNetCore.OData refuses it too.)
+- A `DateTime` member whose column holds instants (PostgreSQL's `timestamp with time zone`, which Npgsql reads as a
+  `DateTime` with `Kind` `Utc`) is written as its instant shown in the zone, as Microsoft.AspNetCore.OData writes such
+  values, and literals and `now()` are compared with it as instants, as without a zone; so are `$apply`'s `min` and
+  `max` of it. The column's store type decides (from the base query's description): one without a store type is taken
+  for wall-clock time.
+- `$metadata` and `$orderby` don't change. `DateTimeOffset`, `Date` and `TimeOfDay` members aren't affected.
+
+A zone with UTC's rules behaves exactly as no zone. These rules are Microsoft.AspNetCore.OData's with
+`ODataOptions.TimeZone` set to the same zone; a parity suite (`tests/OpenAutoMapper.OData.Parity.Tests`) runs the same
+requests against both stacks, on both databases, in four zones, over rows at the DST changes.
 
 ### Enums
 
@@ -518,6 +591,57 @@ isn't a member as its number in a string. In a filter, an enum compares with a m
 `Shop.OrderStatus'Paid'`), a combination of flag names, or a member's number in a string (`'1'`); `gt`, `lt`, … and
 `$orderby` follow the numeric values. A number that is no member's value (`'9'`) and a bare number (`Status eq 2`) are a
 400: a stored value that isn't a member is written as its number but can't be filtered on by it.
+
+## Queries without HTTP
+
+An export (a grid's rows to a spreadsheet), a report or a background job can run a grid's query without calling the
+service: `ODataQuery.Parse<T>` parses and validates the query options with the service's parser, limits and errors, and
+the query then runs over any base query of `T` on the caller's session (the caller owns the connection and the
+transaction). Nothing constructs `T`: a row holds the selected members' values.
+
+```csharp
+var query = ODataQuery.Parse<OrderDto>(httpContext.Request.Query, options);   // or ODataQuery.Parse<OrderDto>("$filter=…&$orderby=…", options)
+long total = await query.CountAsync(OrderData.Orders(session, tenantId), ct);
+await foreach (ODataRow row in query.ReadRowsAsync(OrderData.Orders(session, tenantId),
+                   new ODataReadOptions { Paging = ODataPaging.None, MaxRows = 1_000_000 }, ct))
+{
+    for (var i = 0; i < row.FieldCount; i++)
+    {
+        sheet.Write(row.GetName(i), row.GetValue(i));   // or GetString(i), GetDateTime(i), GetDecimal(i), …
+    }
+}
+```
+
+- **Options:** `$filter`, `$orderby`, `$select`, `$top`, `$skip`, `$count` and parameter aliases. `$expand` and `$apply`
+  are a 400 `NotSupported`, and so is `any`/`all` (a navigation reads the entity set the service maps for its target),
+  when the query is parsed. The string overload takes a query string (with or without its `?`), a path starting with
+  `/`, or an absolute URL (what precedes its `?` and follows a `#` is ignored), percent-encoded as in a URL: a `+` is a
+  space, so send a plus as `%2B`. `MaxQueryLength` counts the query as a client sends it.
+  `options` (an `ODataServiceOptions`, optional) gives the limits and the time zone, which converts literals and `now()`
+  compared with `DateTime` members as the service does.
+- **Columns:** `query.Columns`, in the order `$select` lists them, else in member order, with their OData names.
+- **Rows** stream from one reader in `$orderby` order, then by the key: an export reads every row in one statement, with
+  no `OFFSET` paging that could skip or repeat rows between pages. An `ODataRow` is valid until the next row is read.
+  Stopping early (a `break`, an exception, the cancellation token) cancels the command, so the rows left aren't read,
+  unless the session has a transaction (or an ambient `System.Transactions` one): cancelling would abort the
+  transaction on PostgreSQL and roll it back on SQL Server with `XACT_ABORT ON`, so there the rest is read and dropped.
+  Values are as stored: a `DateTime` isn't moved to the service's time zone, an enum is its number (`GetString` gives its
+  member names, as the service writes them). The typed getters read their own type only (`GetInt32` of an `Int32`
+  member); `GetValue` reads any column, `GetFieldType` says which type it returns.
+- **Paging** (`ODataReadOptions.Paging`): `ODataPaging.Query` (the default) takes `$top` and `$skip` as given, without a
+  page size; `ODataPaging.None` reads every matching row and ignores `$top`, `$skip` and `$count` (the grid's URL as it
+  is, for an export); `ODataPaging.Server` reads what the service's first page would hold.
+- **`MaxRows`** caps a read (null, the default, is no cap): the row past it throws an `ODataException` with status 413,
+  after the rows before it were returned.
+- **`CountAsync`** is what `@odata.count` reports: the rows the filter selects, `$top` and `$skip` aside.
+  **`WriteJsonAsync`** writes the rows as the service's JSON writes a collection (`{"@odata.count":…,"value":[…]}`, with
+  `DateTime` values in the zone), streamed into the caller's stream, without `@odata.context` or `@odata.nextLink`.
+- The connection is opened when it is closed, and closed again when the read ends. A filter the database can't evaluate
+  over the data is a 400, a timeout a 503, as in the service.
+
+The parity suite runs its whole corpus both ways, on both databases and in four time zones (the same rows, values,
+order and counts), compares `Paging.Server` and `Paging.None` with the service's pages, and reads and writes 200,000
+rows with `Paging.None` while sampling the memory retained (well under a megabyte in its runs; it fails above 16 MiB).
 
 ## Paging and `@odata.nextLink`
 
@@ -683,7 +807,7 @@ The OData generator reports errors on `[ODataEntity]` types:
 | OMODATA002 | The type is generic, or nested in a generic type. | Use a non-generic type. |
 | OMODATA003 | No key: no `[Key]` member and no member named `Id`, or the key is nullable. | Mark a non-nullable member `[Key]`. |
 | OMODATA004 | A member's type can't be exposed (a class that isn't an `[ODataEntity]`, a dictionary, an unsupported scalar). | Change its type, or mark it `[ODataIgnore]`. |
-| OMODATA005 | Two members have the same OData name. | Rename one with `[JsonPropertyName]`, or mark it `[ODataIgnore]`. |
+| OMODATA005 | Two members have the same OData name (also when the naming policy gives two names one spelling, `URL` and `Url`). | Rename one with `[JsonPropertyName]`, or mark it `[ODataIgnore]`. |
 | OMODATA006 | The type is `static` or `abstract`. | Use a concrete type. |
 | OMODATA008 | An OData name isn't an identifier: a letter or `_`, then letters, digits or `_`, at most 128 characters. | Change the `[JsonPropertyName]`. |
 | OMODATA009 | A navigation has no usable foreign key: no OData member of the conventional name or the `[ForeignKey]` name, a foreign key and key that aren't both integers, both strings or both Guids, or a target with a composite key. | Name the member with `[ForeignKey]` on the navigation, fix its type, or mark the navigation `[ODataIgnore]`. |
@@ -710,16 +834,14 @@ PostgreSQL, OMSQL021 (not described yet). See [Diagnostics](diagnostics.md#sql-d
 - In `$select` and `$orderby`: paths and expressions. In `$expand`: `*`, paths, `$ref`, `/$count`, and `$apply` or
   `$format` inside. `$expand` together with `$apply`.
 - In `$filter`: paths through a single-valued navigation (`Customer/Name`), `Nav/$count`, `$it`, `$root` and `$this`,
-  `isof`, `cast`, `divby`, comparisons between Boolean expressions, `in` with a non-literal, `has` with a non-literal,
+  `isof`, `cast` of anything but a literal, `divby`, comparisons between Boolean expressions, `in` with a non-literal, `has` with a non-literal,
   a non-literal second argument to `contains`, `startswith` or `endswith`, the `INF` and `NaN` literals, and the
   functions `matchesPattern`, `fractionalseconds`, `totalseconds`, `totaloffsetminutes`, `mindatetime`, `maxdatetime`,
   `hassubset`, `hassubsequence`, `case` and `geo.*`.
 - In `$apply`: transformations other than `filter`, `groupby` and `aggregate`, anything after `groupby` or `aggregate`,
   and paths.
-- Queries without HTTP (deferred; ADR 0004 D5).
 - Two entity sets of one view model type in one service.
 - MVC controllers, and an IQueryable or EF Core path (deferred; ADR 0004 D4).
-- A camelCase naming switch: rename members with `[JsonPropertyName]`.
 
 ## Sample
 
