@@ -299,6 +299,24 @@ curl -G -H 'X-Tenant: 1' http://localhost:5080/odata/Orders --data-urlencode '$s
 JSON is written with System.Text.Json's default (safe) encoder, which escapes HTML-sensitive characters such as `'`, `<`
 and `&`: `Death's End` arrives as `"Death\u0027s End"`, which every JSON parser reads back as `Death's End`.
 
+**A hook on each page written.** To audit which rows a user was shown, give an entity set
+`ODataEntitySetOptions.OnPageWritten`:
+
+```csharp
+odata.MapEntitySet("Orders", (session, user) => OrderData.Orders(session, user.TenantId()), new ODataEntitySetOptions
+{
+    OnPageWritten = (page, ct) => audit.RecordAsync(page.HttpContext.User, page.EntitySet, page.Keys.Select(k => k.Value), ct),
+});
+```
+
+It is called once for each successful response of the collection or of a lookup by key (a 200), after the body is
+complete and before it is sent, and awaited. `page.Keys` holds the top-level rows' keys in response order (one value
+per key member; `Value` for a key of one member), read even when `$select` leaves the key out (it isn't written then);
+expanded rows aren't in them. It isn't called for `/$count`, `$apply` (its rows have no keys) or errors, and a page with
+no row has no keys. Use `page.HttpContext` during the call only. An exception the hook throws is logged
+(`ODataPageHookFailure`) and dropped: the response is sent as it was. With a hook, the page is read without
+`CommandBehavior.SequentialAccess`.
+
 ### 5. Authentication and tenant parameters
 
 Take mandatory parameters such as the tenant from the authenticated user, never from the query string. In the entity

@@ -115,6 +115,9 @@ internal sealed class RowLayout(int[] ordinals, int[] parentKeyOrdinals, (ODataM
 
     /// <summary>For $apply output: each selected member and its ordinal.</summary>
     public (ODataMember Member, int Ordinal)[] ApplyColumns { get; } = applyColumns;
+
+    /// <summary>For a page hook: each key member's ordinal, in the key's order (empty without one).</summary>
+    public int[] KeyOrdinals { get; init; } = [];
 }
 
 internal sealed class ChildLayout(int[] ordinals, int keyOrdinal, int rowNumberOrdinal, int countOrdinal, int[] nestedKeyOrdinals)

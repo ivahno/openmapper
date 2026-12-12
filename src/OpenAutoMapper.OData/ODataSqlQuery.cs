@@ -24,6 +24,7 @@ internal sealed class ODataSqlQuery<T>
     private readonly ODataRequestInfo _request;
     private readonly SqlSource<T> _source;
     private readonly Func<ODataEntityType, NavigationSource> _navigations;
+    private List<ODataKey>? _keys;
 
     /// <param name="plan">The request's options, from <see cref="Parse"/>.</param>
     /// <param name="request">What the response needs to know about the request.</param>
@@ -55,15 +56,20 @@ internal sealed class ODataSqlQuery<T>
         Compose(take, fetchOneMore, describe: true, cancellationToken);
 
     private ComposedBatch Compose(int take, bool fetchOneMore, bool describe, CancellationToken cancellationToken) =>
-        new SqlComposer(Plan, _source, new NavigationSources(_navigations, T.EntityType, NavigationSource.Of(_source))).Compose(take, fetchOneMore, describe, cancellationToken);
+        new SqlComposer(Plan, _source, new NavigationSources(_navigations, T.EntityType, NavigationSource.Of(_source))).Compose(take, fetchOneMore, describe, cancellationToken: cancellationToken);
 
     /// <summary>
     /// Runs the request in one round trip and writes the whole response into a chunked pooled buffer, so that any error
     /// before the end still becomes a proper status. What it buffers is bounded by <see cref="ODataLimits.MaxResponseRows"/>
     /// and <see cref="ODataLimits.MaxResponseBytes"/>.
     /// </summary>
-    internal async Task<ODataResponse> ExecuteAsync(Action<IReadOnlyList<ComposedStatement>>? log, CancellationToken cancellationToken)
+    internal Task<ODataResponse> ExecuteAsync(Action<IReadOnlyList<ComposedStatement>>? log, CancellationToken cancellationToken) =>
+        ExecuteAsync(log, readKeys: false, cancellationToken);
+
+    /// <param name="readKeys">Collect the written rows' keys (<see cref="ODataResponse.Keys"/>) for a page hook.</param>
+    internal async Task<ODataResponse> ExecuteAsync(Action<IReadOnlyList<ComposedStatement>>? log, bool readKeys, CancellationToken cancellationToken)
     {
+        _keys = readKeys && Plan.Apply is null && Plan.Kind != ODataRequestKind.Count ? [] : null;
         var plan = Plan;
         int take;
         bool fetchOneMore;
@@ -79,7 +85,8 @@ internal sealed class ODataSqlQuery<T>
             fetchOneMore = limit > take;
         }
 
-        var batch = Compose(take, fetchOneMore, describe: log is not null, cancellationToken);
+        var batch = new SqlComposer(plan, _source, new NavigationSources(_navigations, T.EntityType, NavigationSource.Of(_source)))
+            .Compose(take, fetchOneMore, describe: log is not null, readKeys: _keys is not null, cancellationToken: cancellationToken);
         log?.Invoke(batch.Statements);
 
         var budget = new ResponseBudget(plan.Limits);
@@ -90,13 +97,15 @@ internal sealed class ODataSqlQuery<T>
             {
                 // $top=0 without $count: nothing to ask the database.
                 await WriteCollectionAsync(body, null, null, batch, [], budget, cancellationToken).ConfigureAwait(false);
-                return new ODataResponse(ODataJson.ContentType, body);
+                return new ODataResponse(ODataJson.ContentType, body) { Keys = _keys };
             }
 
+            // A page hook's key is read before the row is written, so its row isn't read in column order: no SequentialAccess.
+            var sequential = _keys is null ? CommandBehavior.SequentialAccess : CommandBehavior.Default;
             var behavior = batch.Statements.Count == 1 && batch.Children.Count == 0
                 ? plan.Kind is ODataRequestKind.Count or ODataRequestKind.Entity
-                    ? CommandBehavior.SingleResult | CommandBehavior.SingleRow | CommandBehavior.SequentialAccess
-                    : CommandBehavior.SingleResult | CommandBehavior.SequentialAccess
+                    ? CommandBehavior.SingleResult | CommandBehavior.SingleRow | sequential
+                    : CommandBehavior.SingleResult | sequential
                 : CommandBehavior.Default;
 
             var connection = _source.Session.Connection;
@@ -220,11 +229,11 @@ internal sealed class ODataSqlQuery<T>
                 w.WriteEndObject();
                 w.Flush();
                 budget.Bytes(body.TotalBytes);
-                return new ODataResponse(ODataJson.ContentType, body);
+                return new ODataResponse(ODataJson.ContentType, body) { Keys = _keys };
             }
 
             await WriteCollectionAsync(body, batch.HasPage ? r : null, count, batch, roots, budget, ct).ConfigureAwait(false);
-            return new ODataResponse(ODataJson.ContentType, body);
+            return new ODataResponse(ODataJson.ContentType, body) { Keys = _keys };
         }
         finally
         {
@@ -283,6 +292,19 @@ internal sealed class ODataSqlQuery<T>
 
     private void WriteRow(Utf8JsonWriter w, DbDataReader r, ComposedBatch batch, ChildBuffer[] roots)
     {
+        if (_keys is not null)
+        {
+            var key = batch.Page.KeyOrdinals;
+            var members = T.EntityType.KeyMembers;
+            var values = new object[key.Length];
+            for (var i = 0; i < key.Length; i++)
+            {
+                values[i] = ODataRow.Read(r, key[i], members[i]);
+            }
+
+            _keys.Add(new ODataKey(values));
+        }
+
         if (Plan.Apply is not null)
         {
             foreach (var (m, ordinal) in batch.Page.ApplyColumns)
@@ -425,6 +447,9 @@ internal sealed class ODataResponse(string contentType, PooledBufferWriter body)
     public long ContentLength => body.TotalBytes;
 
     public ReadOnlyMemory<byte> Body => body.WrittenMemory;
+
+    /// <summary>The written top-level rows' keys, when a page hook asked for them.</summary>
+    public IReadOnlyList<ODataKey>? Keys { get; init; }
 
     public Task WriteToAsync(Stream stream, CancellationToken ct) => body.WriteToAsync(stream, ct);
 

@@ -487,7 +487,7 @@ public sealed class ODataQuery<T>
 
     private static ComposedBatch Compose(SqlSource<T> source, ODataQueryPlan plan, int take, bool fetchOneMore, CancellationToken cancellationToken) =>
         new SqlComposer(plan, source, new NavigationSources(NoNavigation, T.EntityType, NavigationSource.Of(source)))
-            .Compose(take, fetchOneMore, describe: false, cancellationToken);
+            .Compose(take, fetchOneMore, describe: false, cancellationToken: cancellationToken);
 
     /// <summary>any/all reads the entity set mapped for the navigation's target, which only the service knows (refused at Parse).</summary>
     private static NavigationSource NoNavigation(ODataEntityType target) =>

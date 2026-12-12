@@ -67,26 +67,27 @@ public sealed class ODataRow
             return null;
         }
 
-        var member = _columns[ordinal];
-        var i = _ordinals[ordinal];
-        return member.Enum is not null ? GeneratedCodeSupport.ReadEnum(_reader, i) : member.Kind switch
-        {
-            ValueKind.Boolean => _reader.GetBoolean(i),
-            ValueKind.Byte => _reader.GetByte(i),
-            ValueKind.Int16 => _reader.GetInt16(i),
-            ValueKind.Int32 => _reader.GetInt32(i),
-            ValueKind.Int64 => _reader.GetInt64(i),
-            ValueKind.Single => _reader.GetFloat(i),
-            ValueKind.Double => _reader.GetDouble(i),
-            ValueKind.Decimal => _reader.GetDecimal(i),
-            ValueKind.String => _reader.GetString(i),
-            ValueKind.Guid => _reader.GetGuid(i),
-            ValueKind.DateTime => _reader.GetDateTime(i),
-            ValueKind.DateTimeOffset => _reader.GetFieldValue<DateTimeOffset>(i),
-            ValueKind.DateOnly => _reader.GetFieldValue<DateOnly>(i),
-            _ => _reader.GetFieldValue<TimeOnly>(i),
-        };
+        return Read(_reader, _ordinals[ordinal], _columns[ordinal]);
     }
+
+    /// <summary>A non-null member value by its kind (an enum as its number): no reflection.</summary>
+    internal static object Read(DbDataReader reader, int i, ODataMember member) => member.Enum is not null ? GeneratedCodeSupport.ReadEnum(reader, i) : member.Kind switch
+    {
+        ValueKind.Boolean => reader.GetBoolean(i),
+        ValueKind.Byte => reader.GetByte(i),
+        ValueKind.Int16 => reader.GetInt16(i),
+        ValueKind.Int32 => reader.GetInt32(i),
+        ValueKind.Int64 => reader.GetInt64(i),
+        ValueKind.Single => reader.GetFloat(i),
+        ValueKind.Double => reader.GetDouble(i),
+        ValueKind.Decimal => reader.GetDecimal(i),
+        ValueKind.String => reader.GetString(i),
+        ValueKind.Guid => reader.GetGuid(i),
+        ValueKind.DateTime => reader.GetDateTime(i),
+        ValueKind.DateTimeOffset => reader.GetFieldValue<DateTimeOffset>(i),
+        ValueKind.DateOnly => reader.GetFieldValue<DateOnly>(i),
+        _ => reader.GetFieldValue<TimeOnly>(i),
+    };
 
     /// <summary>
     /// A string member's value, or an enum member's as the service writes it (a member name, flag names joined by commas,
