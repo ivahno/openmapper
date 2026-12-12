@@ -17,7 +17,7 @@ using Xunit;
 namespace OpenAutoMapper.OData.Parity.Tests;
 
 /// <summary>
-/// The page hook (1.3.2 S2) on both databases: the key read for it, when $select leaves it out too. The canned readers
+/// The page hook (1.4.0 S2) on both databases: the key read for it, when $select leaves it out too. The canned readers
 /// of the unit tests don't enforce CommandBehavior.SequentialAccess; SqlClient and Npgsql do.
 /// </summary>
 [Collection(ParityGroup.Name)]

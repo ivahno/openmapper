@@ -19,7 +19,7 @@ using Xunit;
 namespace OpenAutoMapper.OData.Tests;
 
 /// <summary>
-/// The no-change baseline (1.3.2 plan, R0 and decision C): what 1.3.1 writes for a corpus of requests (the composed SQL
+/// The no-change baseline (1.4.0 plan, R0 and decision C): what 1.3.1 writes for a corpus of requests (the composed SQL
 /// and parameters on both dialects, the errors, the JSON payloads over canned rows, and <c>$metadata</c>), kept in
 /// <c>Baseline/</c>. A service mapped without the new options must write exactly the same. A difference fails the test;
 /// run with <c>OAM_UPDATE_BASELINE=1</c> to rewrite the files only for a deliberate change, which then shows in the diff.

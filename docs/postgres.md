@@ -151,7 +151,7 @@ Parameters are written `@name` (or `:name`) as Npgsql reads them, and sent as ty
 | `DateTime` | as Npgsql decides by `Kind`: `Utc` is `timestamptz`, otherwise `timestamp` |
 | `uint`, `ulong` | `xid`, `xid8` (for `xmin` compare-and-set) |
 | `T[]`, `List<T>`, `IReadOnlyList<T>`, `IEnumerable<T>` | an array of `T` (`= any(@ids)`, `unnest(@ids)`); other sequences are copied to an array |
-| a list of rows: `IReadOnlyList<TRow>`, `IEnumerable<TRow>`, … of a class or record of `string`, `int`, `long`, `decimal`, `Guid`, `DateTime`, `DateOnly` members | `jsonb`, read by `jsonb_to_recordset(@rows) AS r(<column> <type>, …)` (1.3.2): one object per row, keyed by the definition list's column names (see below) |
+| a list of rows: `IReadOnlyList<TRow>`, `IEnumerable<TRow>`, … of a class or record of `string`, `int`, `long`, `decimal`, `Guid`, `DateTime`, `DateOnly` members | `jsonb`, read by `jsonb_to_recordset(@rows) AS r(<column> <type>, …)` (1.4.0): one object per row, keyed by the definition list's column names (see below) |
 
 A list of rows inserts or updates a collection in one statement, inside the session's transaction:
 

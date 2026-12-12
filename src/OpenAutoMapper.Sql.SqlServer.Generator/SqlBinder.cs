@@ -22,7 +22,7 @@ internal enum ResultShape
 /// the SQL text of an unaliased expression (a scalar result may have one; a row may not).
 /// </summary>
 /// <param name="DerivedStoreType">
-/// The type learned through derived tables and UNION branches that agree (1.3.2 S6), when <paramref name="StoreType"/> is
+/// The type learned through derived tables and UNION branches that agree (1.4.0 S6), when <paramref name="StoreType"/> is
 /// unknown; only SqlSource&lt;T&gt; methods use it, so a row method's code doesn't change.
 /// </param>
 /// <param name="FromCast">The type is a CAST's or CONVERT's, where a string or binary type without a length has 30.</param>
@@ -31,7 +31,7 @@ internal sealed record ResultColumn(string Name, string? StoreType, bool? Nullab
 internal sealed record BoundError(string Id, EquatableArray<string> Arguments);
 
 /// <summary>
-/// A column of an <c>OPENJSON(@variable) WITH (…)</c> clause (1.3.2 S5): its declared type, its path as written (null when
+/// A column of an <c>OPENJSON(@variable) WITH (…)</c> clause (1.4.0 S5): its declared type, its path as written (null when
 /// the WITH column gives none, which reads <c>$.&lt;name&gt;</c>), and whether it is <c>AS JSON</c>.
 /// </summary>
 internal sealed record JsonColumn(string Name, string? Type, string? Path, bool AsJson);
@@ -86,7 +86,7 @@ internal sealed record BoundSql(
     /// <summary>The types a parameter meets through derived tables, when they differ (SqlSource&lt;T&gt; base queries).</summary>
     public bool TryGetDerivedConflict(string name, out string types) => TryGet(DerivedConflictList, name, out types);
 
-    /// <summary>The type a parameter meets only through a derived table's column (1.3.2 S6; SqlSource&lt;T&gt; base queries).</summary>
+    /// <summary>The type a parameter meets only through a derived table's column (1.4.0 S6; SqlSource&lt;T&gt; base queries).</summary>
     public bool TryGetDerivedBinding(string name, out string type) => TryGet(DerivedBindingList, name, out type);
 
     /// <summary>The OPENJSON sources reading <paramref name="variable"/>.</summary>
@@ -206,7 +206,7 @@ internal sealed class BindResult
     /// <summary>The batch as the base query of a SqlSource&lt;T&gt;.</summary>
     public BaseQuery? Base { get; set; }
 
-    /// <summary>Every OPENJSON(@variable) table source (1.3.2 S5), in order.</summary>
+    /// <summary>Every OPENJSON(@variable) table source (1.4.0 S5), in order.</summary>
     public List<JsonUse> JsonUses { get; } = new();
 
     /// <summary>The table column types each OPENJSON WITH column meets.</summary>
@@ -215,10 +215,10 @@ internal sealed class BindResult
     /// <summary>Variables used anywhere but as OPENJSON's first argument.</summary>
     public HashSet<string> OtherVariableUses { get; } = new(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>Parameters that meet a typed column only through a derived table (1.3.2 S6).</summary>
+    /// <summary>Parameters that meet a typed column only through a derived table (1.4.0 S6).</summary>
     public Dictionary<string, string> DerivedBindings { get; } = new(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>Parameters that meet derived columns of different types (1.3.2 S6).</summary>
+    /// <summary>Parameters that meet derived columns of different types (1.4.0 S6).</summary>
     public Dictionary<string, List<string>> DerivedConflicts { get; } = new(StringComparer.OrdinalIgnoreCase);
 }
 
@@ -597,7 +597,7 @@ internal static class SqlBinder
             Derived = derived;
         }
 
-        /// <summary>A derived table's columns as far as known (1.3.2 S6): unknown to binding as before, used for SqlSource only.</summary>
+        /// <summary>A derived table's columns as far as known (1.4.0 S6): unknown to binding as before, used for SqlSource only.</summary>
         public List<DerivedColumn>? Derived { get; }
 
         public Source Source { get; }
@@ -835,7 +835,7 @@ internal static class SqlBinder
                 CollectResult(node.SelectElements, _resultIsUnion);
                 if (_resultIsUnion && DerivedColumnsOf(_resultExpression) is { } branches)
                 {
-                    // UNION [ALL] at the top: the branches' types where they agree, for SqlSource only (1.3.2 S6).
+                    // UNION [ALL] at the top: the branches' types where they agree, for SqlSource only (1.4.0 S6).
                     var columns = _context.Result.Columns;
                     for (var i = 0; i < columns.Count && i < branches.Count; i++)
                     {
@@ -1083,7 +1083,7 @@ internal static class SqlBinder
         /// <summary>
         /// The columns a derived table (or a UNION of queries) returns, with the type of each that is a plain column
         /// reference (through further derived tables at any depth) or a CAST/CONVERT, and the type of a UNION's column
-        /// where its branches agree (1.3.2 S6). Worked out quietly: no diagnostic, no OPENJSON source recorded. Null when
+        /// where its branches agree (1.4.0 S6). Worked out quietly: no diagnostic, no OPENJSON source recorded. Null when
         /// a branch selects '*'.
         /// </summary>
         private List<DerivedColumn>? DerivedColumnsOf(QueryExpression? query)

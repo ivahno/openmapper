@@ -277,7 +277,7 @@ internal static class MethodReader
         return new ParameterModel(parameter.Name, kind, typeName, nullable, storeType, isTable, underlying, elementKind, json);
     }
 
-    /// <summary>The kinds a list sent as JSON holds, as values or as a row's members (1.3.2 S5).</summary>
+    /// <summary>The kinds a list sent as JSON holds, as values or as a row's members (1.4.0 S5).</summary>
     internal static bool IsJsonKind(ClrKind kind) =>
         kind is ClrKind.String or ClrKind.Int32 or ClrKind.Int64 or ClrKind.Decimal or ClrKind.Guid or ClrKind.DateTime or ClrKind.DateOnly;
 

@@ -4,7 +4,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using OpenAutoMapper.Sql.SqlServer;
 
-// 1.3.2 S3: navigation-shaped members of [Sql] result types bind to no column (ItemEntity).
+// 1.4.0 S3: navigation-shaped members of [Sql] result types bind to no column (ItemEntity).
 [assembly: OpenAutoMapper.Sql.SqlNavigations(OpenAutoMapper.Sql.SqlNavigationHandling.Ignore)]
 
 namespace OpenAutoMapper.Sql.IntegrationTests.Data;
@@ -60,7 +60,7 @@ public sealed record SkuTotal(string Sku, decimal Total);
 
 public sealed record DoubledShipment(string ShipmentNo, int Doubled);
 
-/// <summary>A row sent in a list as JSON (1.3.2 S5).</summary>
+/// <summary>A row sent in a list as JSON (1.4.0 S5).</summary>
 public sealed record NewShipment(string ShipmentNo, int ItemId, int Quantity);
 
 public sealed record NewItem(string Sku, string? Name, string WarehouseCode, decimal Price, DateTime CreatedAt, DateTime? UpdatedAt, DateOnly? ShippedOn, Guid? ExternalId);

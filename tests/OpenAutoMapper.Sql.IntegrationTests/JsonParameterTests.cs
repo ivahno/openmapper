@@ -14,7 +14,7 @@ using Xunit.Abstractions;
 
 namespace OpenAutoMapper.Sql.IntegrationTests;
 
-/// <summary>Lists sent as one JSON array and read through OPENJSON(@p) WITH (…) (1.3.2 S5), against SQL Server.</summary>
+/// <summary>Lists sent as one JSON array and read through OPENJSON(@p) WITH (…) (1.4.0 S5), against SQL Server.</summary>
 [Collection(SqlServerGroup.Name)]
 [Trait("Category", "SqlIntegration")]
 public sealed class JsonParameterTests(SqlServerFixture fixture, ITestOutputHelper output)

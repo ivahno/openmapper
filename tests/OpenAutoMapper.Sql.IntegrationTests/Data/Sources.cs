@@ -50,7 +50,7 @@ public static partial class Sources
         """)]
     public static partial SqlSource<StockView> Stock(this SqlServerSession session, QuantityLevel level, string warehouse);
 
-    // 1.3.2 S6: the columns keep their store types through derived tables, and the base parameter is typed from one.
+    // 1.4.0 S6: the columns keep their store types through derived tables, and the base parameter is typed from one.
     [Sql("SELECT q.ItemId, q.Sku, q.Name FROM (SELECT r.ItemId, r.Sku, r.Name FROM (SELECT i.ItemId, i.Sku, i.Name FROM dbo.Item AS i) AS r) AS q WHERE q.Sku <> @excluded")]
     public static partial SqlSource<SkuView> DerivedSkus(this SqlServerSession session, string excluded);
 }

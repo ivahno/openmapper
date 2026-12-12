@@ -18,7 +18,7 @@ using Xunit.Abstractions;
 namespace OpenAutoMapper.OData.Parity.Tests;
 
 /// <summary>
-/// Queries without HTTP (1.3.2 M3) on both databases: the parity corpus through <see cref="ODataQuery"/> gives the rows,
+/// Queries without HTTP (1.4.0 M3) on both databases: the parity corpus through <see cref="ODataQuery"/> gives the rows,
 /// values, order and counts the service gives over HTTP, in every zone; a client mistake is the same error.
 /// </summary>
 [Collection(ParityGroup.Name)]

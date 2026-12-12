@@ -27,7 +27,7 @@ SEEDS = [
     ("$filter", "indexof(substring(Number,indexof(substring(Number,indexof(Number,'0')),'0')),'7') eq 3"),
     ("$filter", "Lines/any(a: a/Quantity gt 1 and Total gt 5) and Lines/all(b: b/Quantity ge 1)"),
     ("$expand", "Customer($expand=Orders($expand=Lines;$top=3)),Lines($expand=ProductDetails)"),
-    # Literal casts (1.3.2): grid clients' date filters, nested and aliased casts, the ones refused with a 400.
+    # Literal casts (1.4.0): grid clients' date filters, nested and aliased casts, the ones refused with a 400.
     ("$filter", "(CreatedAt ge cast(2026-01-01T00:00:00-08:00,Edm.DateTimeOffset)) and (CreatedAt lt cast(2026-01-02T00:00:00-08:00,Edm.DateTimeOffset))"),
     ("$filter", "not(ShippedAt ge cast(2026-01-01T00:00:00Z,'Edm.DateTimeOffset')) and Total gt cast(cast(5,Edm.Int64),Edm.Decimal)"),
     ("$filter", "Id in (cast(1,Edm.Int32),2) and DueDate eq cast(2026-01-01,Edm.Date) and cast(Total,Edm.Double) gt 1"),

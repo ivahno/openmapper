@@ -8,7 +8,7 @@ using Xunit;
 
 namespace OpenAutoMapper.Sql.Tests;
 
-/// <summary>The JSON a list parameter is sent as (1.3.2 S5).</summary>
+/// <summary>The JSON a list parameter is sent as (1.4.0 S5).</summary>
 public sealed class SqlJsonTests
 {
     private static readonly string[] _text = ["é中 \"q\""];

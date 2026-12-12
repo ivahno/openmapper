@@ -14,7 +14,7 @@ using Xunit;
 namespace OpenAutoMapper.OData.Tests;
 
 /// <summary>
-/// <see cref="ODataEntitySetOptions.OnPageWritten"/> (1.3.2 S2) over canned rows: the keys are the payload's top-level
+/// <see cref="ODataEntitySetOptions.OnPageWritten"/> (1.4.0 S2) over canned rows: the keys are the payload's top-level
 /// rows, read even when $select leaves the key out; it runs once per 200 of a collection or a lookup, before the body
 /// is sent; never for $count, $apply or errors; and what it throws leaves the response as it was.
 /// </summary>

@@ -140,7 +140,7 @@ bumping to 16.3.0. New dependencies (SqlClient, ScriptDom, Testcontainers) widen
     SQL that is sent and the table variable's column types (`rowversion` → `binary(8)`, `char`/`varchar` →
     `nchar`/`nvarchar` so a column in a non-default collation keeps its characters). An `OUTPUT` of an
     expression with an unknown type is sent as written.
-  - *Amended in 1.3.2 (S3):* a result type's members are strict by default: each one binds to a column or is
+  - *Amended in 1.4.0 (S3):* a result type's members are strict by default: each one binds to a column or is
     `[SqlIgnore]` (OMSQL011). An opt-in, `[assembly: SqlNavigations(SqlNavigationHandling.Ignore)]` or
     `[SqlResult(Navigations = …)]` on a type (the type wins), leaves navigation-shaped members unbound. A member is
     navigation-shaped when its type is a class or interface that isn't a supported scalar, or an array or
@@ -153,7 +153,7 @@ bumping to 16.3.0. New dependencies (SqlClient, ScriptDom, Testcontainers) widen
     cached. Ignored members are listed by OMSQL026 (info, off by default) and aren't in the registry, so
     `oam sql verify` and `SchemaVerifier` check the columns as for any query. `SqlSource<T>` view models are exempt:
     the OData rule decides their members (ADR 0004 D8).
-  - *Amended in 1.3.2 (S5):* a list parameter without a table type is sent as one JSON array (SQL Server,
+  - *Amended in 1.4.0 (S5):* a list parameter without a table type is sent as one JSON array (SQL Server,
     `nvarchar(max)`, read by `OPENJSON(@p) WITH (…)`) or, for rows, as `jsonb` (PostgreSQL, read by
     `jsonb_to_recordset`; a list of values stays a native array). The binder stays method-agnostic: it records each
     OPENJSON source (its WITH columns), the table column types each WITH column meets and the variable's other uses,
@@ -163,7 +163,7 @@ bumping to 16.3.0. New dependencies (SqlClient, ScriptDom, Testcontainers) widen
     names exactly (SQL Server's paths and jsonb keys are case-sensitive and read NULL when they name nothing); on
     PostgreSQL the keys are the column definition list's names. A `DateTime` is written with three fractional digits
     for `datetime`/`smalldatetime` (which refuse seven), as UTC for `timestamptz`.
-  - *Amended in 1.3.2 (S6):* a `SqlSource<T>` column keeps its store type through derived tables (plain column
+  - *Amended in 1.4.0 (S6):* a `SqlSource<T>` column keeps its store type through derived tables (plain column
     references, any depth) and `UNION` branches that agree; a base parameter compared with such a column is typed from
     it. The binder records these types apart from the ones it binds with (a derived table stays an unknown source), and
     only `SqlSource<T>` methods use them: a row method's generated reads depend on the known types and nullability, and

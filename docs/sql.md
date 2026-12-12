@@ -238,7 +238,7 @@ public static partial Task<IReadOnlyList<IdSku>> ItemsInAsync(this ISqlSession s
     [SqlParam("dbo.IntList", IsTableType = true)] IEnumerable<int> ids, CancellationToken cancellationToken);
 ```
 
-- **Lists without a table type** (1.3.2): a parameter of type `IEnumerable<T>`, `IReadOnlyList<T>`,
+- **Lists without a table type** (1.4.0): a parameter of type `IEnumerable<T>`, `IReadOnlyList<T>`,
   `IReadOnlyCollection<T>`, `List<T>` or `T[]`
   without `IsTableType` is sent as one `nvarchar(max)` JSON array, which the SQL reads with `OPENJSON(@p) WITH (…)`.
   `T` is `string`, `int`, `long`, `decimal`, `Guid`, `DateTime` or `DateOnly` (nullable ones too), or a class or record

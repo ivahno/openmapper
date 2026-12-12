@@ -13,7 +13,7 @@ using Xunit;
 namespace OpenAutoMapper.OData.Tests;
 
 /// <summary>
-/// <see cref="ODataServiceOptions.DateTimeZone"/> (1.3.2 M1), without a database: the literals and <c>now()</c> the
+/// <see cref="ODataServiceOptions.DateTimeZone"/> (1.4.0 M1), without a database: the literals and <c>now()</c> the
 /// composer sends, the offsets the writer gives DateTime values at DST edges, and the zones a service refuses. The
 /// parity suite (OpenAutoMapper.OData.Parity.Tests) runs the same against Microsoft.AspNetCore.OData on both databases.
 /// </summary>

@@ -66,7 +66,7 @@ public sealed class SourceTests
     [Fact]
     public void A_view_model_doesnt_take_the_SQL_navigation_setting()
     {
-        // 1.3.2 S3: [assembly: SqlNavigations(Ignore)] is for [Sql] result types; a SqlSource<T>'s members follow OData.
+        // 1.4.0 S3: [assembly: SqlNavigations(Ignore)] is for [Sql] result types; a SqlSource<T>'s members follow OData.
         var withNote = Source(Items).Replace("public Grade Grade { get; init; }", "public Grade Grade { get; init; }\n    public NoteDto? Note { get; init; }", StringComparison.Ordinal)
             + "\nnamespace Shop { public sealed class NoteDto { public string Text { get; init; } = \"\"; } }\n";
         var plain = GeneratorHarness.Run(GeneratorHarness.Metadata, withNote);
@@ -258,7 +258,7 @@ public sealed class SourceTests
                 public static partial SqlSource<LabelDto> Labels(SqlServerSession session);
             """);
 
-        // 1.3.2: the computed string column has no store type, so its filters would send nvarchar(4000): OMSQL028.
+        // 1.4.0: the computed string column has no store type, so its filters would send nvarchar(4000): OMSQL028.
         run.GeneratorDiagnostics.Select(d => d.Id).Should().Equal("OMSQL028");
         run.CompilationErrors.Should().BeEmpty();
         run.GeneratedSources.Single(s => s.Contains("Labels", StringComparison.Ordinal)).Should().Contain("SqlSourceColumn(@\"Label\", @\"Label\", @\"\", true)");

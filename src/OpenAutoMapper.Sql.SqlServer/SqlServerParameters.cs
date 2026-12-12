@@ -82,7 +82,7 @@ public static class SqlServerParameters
         return new SqlParameter(name, SqlDbType.Structured) { TypeName = typeName, Value = value };
     }
 
-    /// <summary>A list sent as one JSON array (1.3.2 S5), for <c>OPENJSON(@name) WITH (…)</c>: <c>nvarchar(max)</c>.</summary>
+    /// <summary>A list sent as one JSON array (1.4.0 S5), for <c>OPENJSON(@name) WITH (…)</c>: <c>nvarchar(max)</c>.</summary>
     [EditorBrowsable(EditorBrowsableState.Never)]
     public static SqlParameter Json(string name, string json) =>
         new(name, SqlDbType.NVarChar, -1) { Value = json };

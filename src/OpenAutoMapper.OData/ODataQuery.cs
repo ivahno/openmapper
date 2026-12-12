@@ -14,7 +14,7 @@ using OpenAutoMapper.Sql.Composition;
 namespace OpenAutoMapper.OData;
 
 /// <summary>
-/// OData queries without HTTP (1.3.2): the options of a request (a grid's URL), parsed and validated as the service does
+/// OData queries without HTTP (1.4.0): the options of a request (a grid's URL), parsed and validated as the service does
 /// them, then run over a base query to count, to read the matching rows' selected members, or to write them as JSON.
 /// For exports and reports that reuse a grid's filter and sort.
 /// </summary>

@@ -1,5 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <!-- Parity with Microsoft.AspNetCore.OData (1.3.2 plan §4): the same rows served by Microsoft's stack (controllers with
+  <!-- Parity with Microsoft.AspNetCore.OData (1.4.0 plan §4): the same rows served by Microsoft's stack (controllers with
        [EnableQuery] over in-memory rows, ODataOptions.TimeZone = the zone under test) and by MapODataService over SQL
        Server and PostgreSQL (ODataServiceOptions.DateTimeZone = the same zone), the same URL corpus, the JSON compared
        value by value. On the SQL integration lane only (OAM_SQL_INTEGRATION=1, Docker or installed servers); elsewhere

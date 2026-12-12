@@ -11,7 +11,7 @@ using Xunit.Abstractions;
 namespace OpenAutoMapper.OData.Parity.Tests;
 
 /// <summary>
-/// The 1.3.2 parity suite (plan §4): every URL of the corpus against Microsoft.AspNetCore.OData and against
+/// The 1.4.0 parity suite (plan §4): every URL of the corpus against Microsoft.AspNetCore.OData and against
 /// MapODataService on SQL Server and PostgreSQL, in UTC, America/Los_Angeles, Europe/Berlin and Asia/Kolkata (a half-hour
 /// offset), over rows at the DST edges. The responses must agree: the same status; for a 200 the same rows in the same
 /// order, <c>@odata.count</c>, and each value: DateTime members (Stamp, Maybe) as the same instant at the same offset,
@@ -97,7 +97,7 @@ public sealed class ParityTests(ParityFixture db, ITestOutputHelper output)
         "$top=2&$skip=12&$select=Id",
         "$count=true&$filter=Stamp ge 2026-12-11T00:00:00-08:00&$top=1&$select=Id",
 
-        // Literal casts as grid clients write every date filter (1.3.2 M2), with the identity and widening casts.
+        // Literal casts as grid clients write every date filter (1.4.0 M2), with the identity and widening casts.
         "$filter=(Stamp ge cast(2026-12-11T00:00:00-08:00,Edm.DateTimeOffset)) and (Stamp lt cast(2026-12-12T00:00:00-08:00,Edm.DateTimeOffset))&$select=Id",
         "$filter=not((Stamp ge cast(2026-12-11T00:00:00-08:00,Edm.DateTimeOffset)) and (Stamp lt cast(2026-12-12T00:00:00-08:00,Edm.DateTimeOffset)))&$select=Id",
         "$filter=Stamp lt cast(2026-12-11T00:00:00-08:00,Edm.DateTimeOffset)&$select=Id",

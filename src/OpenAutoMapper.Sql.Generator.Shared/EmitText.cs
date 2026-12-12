@@ -159,7 +159,7 @@ internal static class EmitText
         };
 
     /// <summary>
-    /// The lambda writing one item of a list sent as JSON (1.3.2 S5): a value, or a row's members as an object under
+    /// The lambda writing one item of a list sent as JSON (1.4.0 S5): a value, or a row's members as an object under
     /// <paramref name="keyOf"/>'s keys. <paramref name="milliseconds"/>: the DateTime values (or members) a datetime column
     /// reads, written with three fractional digits.
     /// </summary>

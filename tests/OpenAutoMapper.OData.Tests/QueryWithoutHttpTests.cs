@@ -16,7 +16,7 @@ using Xunit;
 namespace OpenAutoMapper.OData.Tests;
 
 /// <summary>
-/// <see cref="ODataQuery"/> (1.3.2 M3), without a database: parsing and its errors, column order, paging, the row cap,
+/// <see cref="ODataQuery"/> (1.4.0 M3), without a database: parsing and its errors, column order, paging, the row cap,
 /// the values a row returns, and that the JSON it writes is the service's. The parity suite runs it on both databases
 /// against the service (same rows, order and counts) and reads 200,000 rows with bounded memory.
 /// </summary>

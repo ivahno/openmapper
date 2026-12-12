@@ -353,17 +353,29 @@ The Npgsql 42601 result, OMSQL022 and the numbers come from the author's logs.
     mapped twice throws in `MapEntitySet`. A navigation whose target type no set maps throws when the application has
     started (the host logs it as its startup error) and when the endpoints are built (on the first request), unless the
     navigation is `[ODataIgnore]`. *As built:* after logging it the service stops the host with exit code 1 (fail fast).
-  - **Without HTTP.** *Deferred* (removed before 1.3.0; it could return in 1.3.x). A parsed query applied to a source
+  - **Without HTTP.** *Deferred* (removed before 1.3.0; back in 1.4.0, below). A parsed query applied to a source
     and materialized as view models (`ODataQuery.Parse(…).ApplyTo(…).ToListAsync()`), with `MapGetWithODataErrors` for
     an endpoint of one's own, was built and then dropped in review: it needed a generated reader (constructor
     selection, required members, the defaults instance) and a second set of rules for which members a source fills,
     and without navigations it served few cases. The library is one OData service on minimal APIs.
-    *Amended in 1.3.2:* it returns without the generated reader: `ODataQuery.Parse<T>` (the service's parser, limits and
+    *Amended in 1.4.0:* it returns without the generated reader: `ODataQuery.Parse<T>` (the service's parser, limits and
     errors; `$expand`, `$apply` and any/all are a 400 there) runs over a `SqlSource<T>` as `CountAsync`, `ReadRowsAsync`
     (rows, not view models: the selected members' values, read by each member's kind from the member table the JSON
     writer uses, no reflection, streamed from one reader; paging none, as the query, or as the service; a row cap that
     throws a 413) and `WriteJsonAsync` (the service's collection body). Nothing constructs `T`, so the constructor,
     required-member and defaults questions that sank the first version don't arise, and generated code doesn't change.
+    A statement is cancelled on an early exit, and the caller's token handed to the provider, only on a connection the
+    call opened outside an ambient transaction: an open connection may hold a transaction the session doesn't know of,
+    which a cancellation would abort (PostgreSQL then commits nothing). There the token is checked between rows and
+    the rest is drained. An error in it is thrown to a caller that left (mapped as a read's: 400, 503), since it may
+    have aborted the caller's transaction; after the read's own error it is dropped.
+  - **A hook on each page.** *Added in 1.4.0.* `MapEntitySet(name, source, new ODataEntitySetOptions { OnPageWritten })`
+    is awaited once per 200 of the collection or a lookup by key, after the body is complete and before it is sent,
+    with the request's `HttpContext`, the entity set and the top-level rows' keys (`ODataKey`, null for a NULL column),
+    for an audit of which rows a user was shown. The keys are read even when `$select` leaves them out: the composer
+    adds them after the selected columns, where the read stays sequential (`CommandBehavior.SequentialAccess`), and
+    reads them after the row; when `$select` has the key the page is read without sequential access. What the hook
+    throws is logged and dropped; it must not write the response. Without a hook nothing changes (the baseline).
   - **Paging:** server-driven paging writes `@odata.nextLink`.
   - **URLs:** `@odata.context`, `@odata.nextLink` and the service document's URL are path-absolute
     (`/odata/$metadata#Orders`, which OData JSON 4.01 §4.3 and §4.5.1 allow), or start with the `serviceRoot` given to
@@ -388,7 +400,7 @@ The Npgsql 42601 result, OMSQL022 and the numbers come from the author's logs.
   - **Query option names:** case-insensitive, and the `$` prefix is optional (4.01).
   - **Non-goals for 1.3.0:** writes, `$batch`, `$search`, `$compute`, delta, `$ref`, derived types and casts, open
     types, `$levels`, functions and actions, geo types, ETags.
-  - *Amended in 1.3.2:* `cast(literal, Edm.Type)` is folded at parse time into the literal written in the target type
+  - *Amended in 1.4.0:* `cast(literal, Edm.Type)` is folded at parse time into the literal written in the target type
     (identity casts, integers to the integer types that hold them and to Edm.Decimal/Double/Single, decimals to
     Edm.Double, `cast(null, …)`), because grid clients write every date filter that way; other literal conversions are a
     400 InvalidValue, and casts of members or expressions, of `$it` and to non-primitive types stay unsupported.
@@ -450,7 +462,7 @@ The Npgsql 42601 result, OMSQL022 and the numbers come from the author's logs.
 - **D9 — Names.** *As built.* A member's OData name is its JSON name: `[JsonPropertyName]` or the C# name, an OData
   identifier (OMODATA008). An entity or enum type's name is its C# type name, suffix included (`OrderDto`), in its C#
   namespace. Query identifiers match exactly; a case-insensitive match is accepted only when it is unambiguous.
-  *Dropped:* the assembly attribute selecting camelCase; rename members with `[JsonPropertyName]`. *Amended in 1.3.2:*
+  *Dropped:* the assembly attribute selecting camelCase; rename members with `[JsonPropertyName]`. *Amended in 1.4.0:*
   it returns, because a service replacing a Microsoft.AspNetCore.OData one with `EnableLowerCamelCase()` would otherwise
   need a `[JsonPropertyName]` on every member (88 in the case that asked for it), each a chance to misspell a name the
   clients depend on. `[assembly: ODataNaming(ODataNamingPolicy.CamelCase)]`, or `[ODataEntity(Naming = …)]` for one
@@ -485,7 +497,10 @@ The Npgsql 42601 result, OMSQL022 and the numbers come from the author's logs.
     SqlClient or System.Configuration.ConfigurationManager fails the build. A PostgreSQL-only app publishes with
     zero warnings.
   - The IQueryable path is documented as JIT when EF Core is the provider. *Deferred with D4.*
-- **D12 — `DateTime` members in a time zone.** *Added in 1.3.2.* A service may say which zone its `DateTime` columns
+  - *Amended in 1.4.0:* the native AOT probe (`eng/odata-aot-probe.sh`) also runs a query without HTTP (`ODataQuery`:
+    count, rows and JSON over a `SqlSource<T>`), with zero trim/AOT warnings; the JSON written for list parameters
+    (`SqlJson`, ADR 0001 D5) uses `Utf8JsonWriter` with generated writers, no reflection.
+- **D12 — `DateTime` members in a time zone.** *Added in 1.4.0.* A service may say which zone its `DateTime` columns
   hold wall-clock time in (`ODataServiceOptions.DateTimeZone`, default UTC, which keeps 1.3.1's output byte for byte;
   the no-change baseline in `tests/OpenAutoMapper.OData.Tests/Baseline` proves it). With another zone:
   - values are written at the zone's offset for the stored time; a time a DST change skips or repeats takes

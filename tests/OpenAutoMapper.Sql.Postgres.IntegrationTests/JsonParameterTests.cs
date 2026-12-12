@@ -11,7 +11,7 @@ using Xunit;
 
 namespace OpenAutoMapper.Sql.Postgres.IntegrationTests;
 
-/// <summary>Lists (1.3.2 S5) against PostgreSQL: values as arrays, rows as jsonb read by jsonb_to_recordset.</summary>
+/// <summary>Lists (1.4.0 S5) against PostgreSQL: values as arrays, rows as jsonb read by jsonb_to_recordset.</summary>
 [Collection(PostgresGroup.Name)]
 [Trait("Category", "SqlIntegration")]
 public sealed class JsonParameterTests(PostgresFixture fixture)

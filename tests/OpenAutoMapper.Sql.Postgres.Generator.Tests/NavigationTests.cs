@@ -9,7 +9,7 @@ using static OpenAutoMapper.Sql.Postgres.Generator.Tests.GeneratorHarness;
 namespace OpenAutoMapper.Sql.Postgres.Generator.Tests;
 
 /// <summary>
-/// Navigation-shaped members of [Sql] result types (1.3.2 S3) in the PostgreSQL generator: described queries are checked
+/// Navigation-shaped members of [Sql] result types (1.4.0 S3) in the PostgreSQL generator: described queries are checked
 /// at build time, undescribed ones bind by name at run time; under the opt-in navigations take part in neither.
 /// </summary>
 public sealed class NavigationTests

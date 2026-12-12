@@ -16,7 +16,7 @@ public sealed class SqlIgnoreAttribute : Attribute
 /// <summary>
 /// The store type of a <c>SqlSource&lt;T&gt;</c> view-model member whose column the SQL Server generator can't type (a
 /// computed expression, a source it can't see through): filters on it then send parameters of this type, so an indexed
-/// <c>varchar</c> column isn't compared with <c>nvarchar(4000)</c> (1.3.2; settles warning OMSQL028). A column the
+/// <c>varchar</c> column isn't compared with <c>nvarchar(4000)</c> (1.4.0; settles warning OMSQL028). A column the
 /// generator types keeps its own type.
 /// </summary>
 [AttributeUsage(AttributeTargets.Property, AllowMultiple = false)]

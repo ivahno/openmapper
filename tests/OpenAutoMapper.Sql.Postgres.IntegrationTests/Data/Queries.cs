@@ -31,12 +31,12 @@ public sealed class IdSku
     public string Sku { get; set; } = "";
 }
 
-/// <summary>Rows sent as jsonb for jsonb_to_recordset (1.3.2 S5).</summary>
+/// <summary>Rows sent as jsonb for jsonb_to_recordset (1.4.0 S5).</summary>
 public sealed record NewNote(long ItemId, string Body);
 
 public sealed record NewItem(string Sku, string? Name, decimal Price, DateTime CreatedAt, DateOnly? ShippedOn, Guid? ExternalId);
 
-/// <summary>shop.item as EF Core (Npgsql) scaffolds it; its navigations bind to no column (1.3.2 S3, per type).</summary>
+/// <summary>shop.item as EF Core (Npgsql) scaffolds it; its navigations bind to no column (1.4.0 S3, per type).</summary>
 [SqlResult(Navigations = SqlNavigationHandling.Ignore)]
 public partial class ItemEntity
 {

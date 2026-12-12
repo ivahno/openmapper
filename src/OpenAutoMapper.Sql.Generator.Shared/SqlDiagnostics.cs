@@ -87,12 +87,12 @@ internal static class SqlDiagnostics
     public static readonly DiagnosticDescriptor SqlIgnoreOnSource = Error("OMSQL025", "[SqlIgnore] on a member of a SqlSource<T> view model",
         "Member '{2}.{1}' is marked [SqlIgnore], but '{0}' returns SqlSource<T>, whose members are the view model's OData members; mark it [ODataIgnore] to leave it out of OData, or select a column for it and remove [SqlIgnore]");
 
-    // 1.3.2: [assembly: SqlNavigations(SqlNavigationHandling.Ignore)] / [SqlResult(Navigations = …)]; off by default.
+    // 1.4.0: [assembly: SqlNavigations(SqlNavigationHandling.Ignore)] / [SqlResult(Navigations = …)]; off by default.
     public static readonly DiagnosticDescriptor NavigationIgnored = new("OMSQL026", "Navigation-shaped member left unbound",
         "Member '{2}.{1}' of '{0}' binds to no column: its type is a class, an interface or a collection of one, and the navigation handling is Ignore",
         Category, DiagnosticSeverity.Info, isEnabledByDefault: false);
 
-    // 1.3.2 S5: a list parameter without a table type is sent as one JSON array (SQL Server) or jsonb (PostgreSQL rows),
+    // 1.4.0 S5: a list parameter without a table type is sent as one JSON array (SQL Server) or jsonb (PostgreSQL rows),
     // which the SQL must read through OPENJSON(@p) WITH (…) / jsonb_to_recordset(@p) AS r(…) only.
     public static readonly DiagnosticDescriptor CollectionNotReadAsJson = Error("OMSQL027", "List parameter not read as its JSON",
         "List parameter '{1}' of '{0}' {2}");
@@ -102,7 +102,7 @@ internal static class SqlDiagnostics
     public static readonly DiagnosticDescriptor JsonColumnTypeMismatch = Error("OMSQL017", "Parameter meets columns of different types",
         "Column '{2}' of OPENJSON({1}) in the SQL of '{0}' is {3} but meets a {4} column; declare it {5} in the WITH clause{6}");
 
-    // 1.3.2 S6: a SqlSource<T> string or date member whose column the SQL Server generator can't type.
+    // 1.4.0 S6: a SqlSource<T> string or date member whose column the SQL Server generator can't type.
     public static readonly DiagnosticDescriptor UntypedSourceMember = new("OMSQL028", "View-model member without a store type",
         "Member '{2}.{1}' of '{0}' reads a column whose type the generator can't tell, so filters on it send {3}; select a typed column, or give the member [SqlStoreType(\"<type>\")]",
         Category, DiagnosticSeverity.Warning, isEnabledByDefault: true);

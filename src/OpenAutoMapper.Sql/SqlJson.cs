@@ -10,7 +10,7 @@ using System.Text.Json;
 namespace OpenAutoMapper.Sql;
 
 /// <summary>
-/// Writes a list parameter as one JSON array (1.3.2 S5), for the code the SQL generators write: values with invariant
+/// Writes a list parameter as one JSON array (1.4.0 S5), for the code the SQL generators write: values with invariant
 /// culture, a <c>DateTime</c> as its stored value in ISO 8601 (its <c>Kind</c> isn't applied, as a <c>DateTime</c>
 /// parameter is sent), a <c>DateOnly</c> as <c>yyyy-MM-dd</c>, a <c>Guid</c> as <c>D</c>. No reflection. Text other than
 /// the JSON syntax characters is written as is (a SQL parameter, not HTML); the list is built in memory as one string.

@@ -1013,7 +1013,7 @@ internal sealed class SqlComposer
     /// <summary>
     /// Whether a member can be null where it is read: the C# member, or the source's column (a column SQL Server reads
     /// through a CTE or an expression is described as nullable; through a derived table the SQL Server generator carries the
-    /// column's nullability since 1.3.2, as for a table column, and leaves it unknown under ROLLUP, CUBE or GROUPING SETS). Drives the D7 guards and null ordering.
+    /// column's nullability since 1.4.0, as for a table column, and leaves it unknown under ROLLUP, CUBE or GROUPING SETS). Drives the D7 guards and null ordering.
     /// </summary>
     private bool IsNullable(Scope scope, ODataMember m)
     {

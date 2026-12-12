@@ -6,7 +6,7 @@ using Xunit;
 namespace OpenAutoMapper.OData.Generator.Tests;
 
 /// <summary>
-/// Lower camel case naming (1.3.2 S1): <c>[assembly: ODataNaming(…)]</c>, <c>[ODataEntity(Naming = …)]</c> (the type
+/// Lower camel case naming (1.4.0 S1): <c>[assembly: ODataNaming(…)]</c>, <c>[ODataEntity(Naming = …)]</c> (the type
 /// wins) and <c>[JsonPropertyName]</c> (wins over both); collisions; incrementality. The algorithm itself is compared
 /// with System.Text.Json and Microsoft.OData.ModelBuilder in OpenAutoMapper.OData.Parity.Tests (NamingTests).
 /// </summary>
@@ -101,7 +101,7 @@ public sealed class NamingTests
     [Fact]
     public void The_attribute_generates_what_JsonPropertyName_on_every_member_generates()
     {
-        // 1.3.1's way, then 1.3.2's: the same generated code for Order (Line keeps its attribute in both).
+        // 1.3.1's way, then 1.4.0's: the same generated code for Order (Line keeps its attribute in both).
         const string byHand = GeneratorHarness.Usings + """
 
             namespace Shop;

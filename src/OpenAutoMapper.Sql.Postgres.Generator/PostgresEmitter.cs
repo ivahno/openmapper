@@ -193,7 +193,7 @@ internal static class PostgresEmitter
 
             if (parameter.Json is { IsRows: true } rows && !parameter.IsTableType)
             {
-                // 1.3.2 S5: a list of rows, sent as jsonb for jsonb_to_recordset(@p) AS r(<column> <type>, …).
+                // 1.4.0 S5: a list of rows, sent as jsonb for jsonb_to_recordset(@p) AS r(<column> <type>, …).
                 if (JsonbParameter(method, statements, parameter, rows, report) is { } jsonb)
                 {
                     created[parameter.Name] = ("string", $"NpgsqlDbType = {DbType}.Jsonb, ", jsonb);
@@ -318,7 +318,7 @@ internal static class PostgresEmitter
     }
 
     /// <summary>
-    /// A list of rows (1.3.2 S5): every placeholder of it must be the argument of <c>jsonb_to_recordset</c> (or
+    /// A list of rows (1.4.0 S5): every placeholder of it must be the argument of <c>jsonb_to_recordset</c> (or
     /// <c>json_to_recordset</c>) with a column definition list, whose columns meet the row's members by name, ignoring
     /// case and underscores. The JSON keys are the columns' names as PostgreSQL folds them, since jsonb_to_recordset
     /// matches keys exactly (a key it doesn't find reads NULL). Returns the parameter's value, or null after reporting.

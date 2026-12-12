@@ -157,7 +157,7 @@ internal static class SqlEmitter
             var valueName = Identifier(parameter.Name);
             if (parameter.Json is { } json && !parameter.IsTableType)
             {
-                // 1.3.2 S5: a list without a table type, sent as one JSON array.
+                // 1.4.0 S5: a list without a table type, sent as one JSON array.
                 if (JsonParameter(method, bind, sqlName, parameter, json, report) is { } jsonCall)
                 {
                     creators[parameter.Name] = jsonCall;
@@ -278,7 +278,7 @@ internal static class SqlEmitter
     }
 
     /// <summary>
-    /// A list parameter without a table type (1.3.2 S5): checks that the SQL reads it through OPENJSON(@p) WITH (…) only,
+    /// A list parameter without a table type (1.4.0 S5): checks that the SQL reads it through OPENJSON(@p) WITH (…) only,
     /// each WITH column with a path its items have (paths are case-sensitive: a wrong one reads NULL) and a type that
     /// holds their values and is the type of the column it meets; returns the parameter's creation, or null after
     /// reporting.
@@ -594,7 +594,7 @@ internal static class SqlEmitter
                 CheckColumn(method, column, member.Kind, member.TypeName, member.IsNullable, member.NullableKnown, null, member.Name, report);
                 if (method.ReturnKind == ReturnKind.Source)
                 {
-                    // 1.3.2 S6: a SqlSource's column type also through derived tables and agreeing UNION branches, else the
+                    // 1.4.0 S6: a SqlSource's column type also through derived tables and agreeing UNION branches, else the
                     // member's [SqlStoreType]; a string or date member still untyped is OMSQL028 (its filters would send
                     // nvarchar(4000) or datetime2).
                     // A CAST's type without a length has 30 (derived types carry it already); a table column's is as written.

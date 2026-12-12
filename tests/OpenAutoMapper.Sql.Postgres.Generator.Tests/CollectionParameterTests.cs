@@ -8,7 +8,7 @@ using static OpenAutoMapper.Sql.Postgres.Generator.Tests.GeneratorHarness;
 namespace OpenAutoMapper.Sql.Postgres.Generator.Tests;
 
 /// <summary>
-/// Lists (1.3.2 S5) on PostgreSQL: values are arrays, as before; rows are sent as jsonb for jsonb_to_recordset, with the
+/// Lists (1.4.0 S5) on PostgreSQL: values are arrays, as before; rows are sent as jsonb for jsonb_to_recordset, with the
 /// keys the SQL's column definition list names.
 /// </summary>
 public sealed class CollectionParameterTests

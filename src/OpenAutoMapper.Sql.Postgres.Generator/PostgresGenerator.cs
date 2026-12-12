@@ -24,7 +24,7 @@ public sealed class PostgresGenerator : IIncrementalGenerator
             .Select(static (options, _) => options.GlobalOptions.TryGetValue("build_property.OamSqlServerGenerator", out var value) && string.Equals(value, "true", System.StringComparison.OrdinalIgnoreCase))
             .WithTrackingName("PgSqlServerGenerator");
 
-        // [assembly: SqlNavigations(…)] (1.3.2): read where it is declared, applied to each method after it is read, so
+        // [assembly: SqlNavigations(…)] (1.4.0): read where it is declared, applied to each method after it is read, so
         // editing it reaches every method and other edits leave them cached.
         var navigationHandling = context.SyntaxProvider.ForAttributeWithMetadataName(
                 SqlNames.SqlNavigationsAttribute,

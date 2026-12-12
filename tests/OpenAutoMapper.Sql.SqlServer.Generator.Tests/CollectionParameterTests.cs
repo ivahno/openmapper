@@ -7,7 +7,7 @@ using Xunit;
 namespace OpenAutoMapper.Sql.SqlServer.Generator.Tests;
 
 /// <summary>
-/// Lists without a table type (1.3.2 S5): sent as one JSON array and read through OPENJSON(@p) WITH (…), whose paths
+/// Lists without a table type (1.4.0 S5): sent as one JSON array and read through OPENJSON(@p) WITH (…), whose paths
 /// and types the generator checks against the list's items and the columns they meet. What 1.3.1 accepted is unchanged.
 /// </summary>
 public sealed class CollectionParameterTests

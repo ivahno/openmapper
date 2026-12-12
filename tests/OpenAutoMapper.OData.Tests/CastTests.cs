@@ -4,7 +4,7 @@ using Xunit;
 namespace OpenAutoMapper.OData.Tests;
 
 /// <summary>
-/// <c>cast(literal, Edm.Type)</c> in $filter (1.3.2 M2): folded at parse time into the literal the client could have
+/// <c>cast(literal, Edm.Type)</c> in $filter (1.4.0 M2): folded at parse time into the literal the client could have
 /// written, so the SQL and parameters are exactly those of the plain literal; other casts are 400s that name them.
 /// </summary>
 public sealed class CastTests

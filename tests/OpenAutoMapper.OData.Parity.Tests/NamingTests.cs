@@ -99,7 +99,7 @@ public sealed partial class CamelByHand
     [JsonPropertyName("qty")] public int? Qty { get; init; }
 }
 
-/// <summary>The same with the 1.3.2 attribute.</summary>
+/// <summary>The same with the 1.4.0 attribute.</summary>
 [ODataEntity(Naming = ODataNamingPolicy.CamelCase)]
 public sealed partial class CamelRow
 {
@@ -128,7 +128,7 @@ public sealed class CamelRowsController(IReadOnlyList<MsRow> rows) : ODataContro
 }
 
 /// <summary>
-/// Lower camel case naming (1.3.2 S1) against the two references the plan names: System.Text.Json's
+/// Lower camel case naming (1.4.0 S1) against the two references the plan names: System.Text.Json's
 /// JsonNamingPolicy.CamelCase and Microsoft.OData.ModelBuilder's LowerCamelCaser (EnableLowerCamelCase).
 /// </summary>
 [Collection(ParityGroup.Name)]

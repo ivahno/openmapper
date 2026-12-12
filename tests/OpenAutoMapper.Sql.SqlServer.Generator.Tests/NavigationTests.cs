@@ -8,7 +8,7 @@ using Xunit;
 namespace OpenAutoMapper.Sql.SqlServer.Generator.Tests;
 
 /// <summary>
-/// Navigation-shaped members of [Sql] result types (1.3.2 S3): <c>[assembly: SqlNavigations(SqlNavigationHandling.Ignore)]</c>
+/// Navigation-shaped members of [Sql] result types (1.4.0 S3): <c>[assembly: SqlNavigations(SqlNavigationHandling.Ignore)]</c>
 /// or <c>[SqlResult(Navigations = …)]</c> (the type wins) leaves EF-scaffold-shaped navigations unbound; scalars stay
 /// strict; without the opt-in nothing changes (OMSQL011).
 /// </summary>

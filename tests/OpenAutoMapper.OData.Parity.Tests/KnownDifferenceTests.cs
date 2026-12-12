@@ -84,7 +84,7 @@ public sealed class KnownDifferenceTests(ParityFixture db)
     [ParityFact]
     public async Task A_cast_of_a_member_is_a_400_where_Microsoft_casts_it()
     {
-        // Out of scope for 1.3.2 (grid clients cast literals only); Microsoft.AspNetCore.OData evaluates it.
+        // Out of scope for 1.4.0 (grid clients cast literals only); Microsoft.AspNetCore.OData evaluates it.
         await using var microsoft = await ParityHosts.MicrosoftAsync(db.Rows, TimeZoneInfo.Utc);
         await using var ours = await ParityHosts.OursAsync(db, ParityTests.Zones);
         using var ms = microsoft.GetTestClient();
