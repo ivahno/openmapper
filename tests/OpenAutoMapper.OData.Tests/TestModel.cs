@@ -208,6 +208,9 @@ internal sealed class CannedDialect(ISqlDialect inner, Func<IReadOnlyList<Compos
     /// <summary>Wraps each reader (a reader that fails partway, say).</summary>
     public Func<DbDataReader, DbDataReader>? Wrap { get; set; }
 
+    /// <summary>The behavior each single-statement read asked for (the readers here don't enforce it; SqlClient and Npgsql do).</summary>
+    public List<CommandBehavior> Behaviors { get; } = [];
+
     public ISqlDialect Inner => inner;
 
     public bool PagingNeedsOrderBy => inner.PagingNeedsOrderBy;
@@ -237,6 +240,12 @@ internal sealed class CannedDialect(ISqlDialect inner, Func<IReadOnlyList<Compos
         cancellationToken.ThrowIfCancellationRequested();
         DbDataReader reader = new DataTableReader(results(statements));
         return Task.FromResult(new ComposedReader(Wrap?.Invoke(reader) ?? reader, new NoOwner()));
+    }
+
+    public Task<ComposedReader> ExecuteReaderAsync(ISqlSession session, IReadOnlyList<ComposedStatement> statements, ParameterScope batchScope, CommandBehavior behavior, CancellationToken cancellationToken)
+    {
+        Behaviors.Add(behavior);
+        return ExecuteReaderAsync(session, statements, batchScope, cancellationToken);
     }
 
     public bool IsDataError(DbException exception) => exception is FakeDataError;

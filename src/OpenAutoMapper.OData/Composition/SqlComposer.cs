@@ -47,6 +47,7 @@ internal sealed class SqlComposer
     // PostgreSQL '![' is a plain '[' too.
     private const string LikeEscape = " ESCAPE '!'";
 
+    private bool _readKeys;
     private readonly ODataQueryPlan _plan;
     private readonly SqlSource _root;
     private readonly ISqlDialect _d;
@@ -112,8 +113,10 @@ internal sealed class SqlComposer
     /// <see cref="ODataLimits.MaxSqlLength"/>, and between statements when <paramref name="cancellationToken"/> is cancelled.
     /// Called once per composer.
     /// </summary>
-    public ComposedBatch Compose(int take, bool fetchOneMore, bool describe = true, CancellationToken cancellationToken = default)
+    /// <param name="readKeys">Read the root rows' key columns even when $select leaves them out (a page hook).</param>
+    public ComposedBatch Compose(int take, bool fetchOneMore, bool describe = true, bool readKeys = false, CancellationToken cancellationToken = default)
     {
+        _readKeys = readKeys;
         _describe = describe;
         _cancellationToken = cancellationToken;
         var batchScope = _d.CreateBatchScope();
@@ -325,12 +328,39 @@ internal sealed class SqlComposer
             throw ODataException.BadRequest("InvalidSelect", "$select selects nothing.", "$select");
         }
 
+        // A page hook's keys: read after the selected members when $select leaves them out (never written).
+        var keyOrdinals = Array.Empty<int>();
+        if (_readKeys && _plan.Apply is null)
+        {
+            var keys = _plan.EntityType.KeyMembers;
+            keyOrdinals = new int[keys.Length];
+            for (var i = 0; i < keys.Length; i++)
+            {
+                var key = keys[i];
+                if (ordinals[key.Index] >= 0)
+                {
+                    keyOrdinals[i] = ordinals[key.Index];
+                    continue;
+                }
+
+                if (ReferenceEquals(written, ordinals))
+                {
+                    written = (int[])ordinals.Clone();
+                }
+
+                w.Append(", ");
+                AppendColumn(w, output, key);
+                ordinals[key.Index] = n;
+                keyOrdinals[i] = n++;
+            }
+        }
+
         w.Append(" FROM ");
         AppendRelation(w);
         AppendWhere(w, _filter);
         AppendOrderBy(w, "q", output, _plan.OrderBy, StableKey());
         _d.AppendPaging(w, fetch, _skip);
-        return new RowLayout(written, parentKeys, apply);
+        return new RowLayout(written, parentKeys, apply) { KeyOrdinals = keyOrdinals };
     }
 
     /// <summary>The children of one expansion for the whole page, numbered per parent (collections).</summary>
