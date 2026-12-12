@@ -387,7 +387,7 @@ internal sealed class SqlComposer
             }
 
             _d.AppendPaging(w, _rowCap!, null);   // no statement returns more rows than the response may hold, plus one
-            return new ChildLayout(written, keyOrdinal, -1, -1, nestedKeys);
+            return new ChildLayout(written, keyOrdinal, -1, -1, nestedKeys) { DateTimeZone = _plan.DateTimeZone };
         }
 
         w.Append(", ").Column(alias, RowNumber);
@@ -418,7 +418,7 @@ internal sealed class SqlComposer
 
         w.Append(" ORDER BY ").Column(alias, Col(scope, nav.ChildKey).Column).Append(", ").Column(alias, RowNumber);
         _d.AppendPaging(w, _rowCap!, null);
-        return new ChildLayout(written, keyOrdinal, rowNumberOrdinal, countOrdinal, nestedKeys);
+        return new ChildLayout(written, keyOrdinal, rowNumberOrdinal, countOrdinal, nestedKeys) { DateTimeZone = _plan.DateTimeZone };
     }
 
     /// <summary>
@@ -792,6 +792,19 @@ internal sealed class SqlComposer
                 AppendValue(w, f.Arguments[0], null);
                 w.Append(')');
                 break;
+            case VFunc { Function: ScalarFunction.LocalNow }:
+                if (peer is not null && HoldsInstants(peer))
+                {
+                    // A DateTime member over a timestamptz column holds instants: compared with now() itself.
+                    _d.AppendFunction(w, ScalarFunction.Now, ValueKind.DateTimeOffset, []);
+                }
+                else
+                {
+                    var offset = new SqlParam(SqlValue.Of(_plan.DateTimeZone!.OffsetNowSeconds()));
+                    _d.AppendFunction(w, ScalarFunction.LocalNow, ValueKind.Int32, [x => x.Param(offset)]);
+                }
+
+                break;
             case VFunc f:
                 {
                     var args = new Action<SqlWriter>[f.Arguments.Length];
@@ -848,6 +861,13 @@ internal sealed class SqlComposer
         }
 
         var value = literal.Value!.Value;
+        if (literal.Instant is { } instant && peer is not null && HoldsInstants(peer))
+        {
+            // Converted to the zone's wall-clock time for a DateTime member, whose column holds instants after all
+            // (timestamptz, read as DateTime with Kind Utc): the instant, as without a zone.
+            value = SqlValue.Of(instant.UtcDateTime);
+        }
+
         string? storeType = null;
         if (literal.EnumType is { } enumType)
         {
@@ -897,6 +917,28 @@ internal sealed class SqlComposer
     }
 
     private static string? NullIfEmpty(string? s) => string.IsNullOrWhiteSpace(s) ? null : s;
+
+    /// <summary>
+    /// Whether a DateTime member's column holds instants (timestamptz, datetimeoffset), not wall-clock time. An $apply
+    /// output reads through to its column: a group key, or the member a min or max aggregates. A column without a store
+    /// type is taken for wall-clock time.
+    /// </summary>
+    private bool HoldsInstants(VExpr v)
+    {
+        var storeType = v is VMember { } m && _plan.Apply is { } a && m.Scope == a.Output && m.Member.Index >= a.GroupBy.Length
+            ? a.Aggregates[m.Member.Index - a.GroupBy.Length] is { Kind: AggregateKind.Min or AggregateKind.Max, Source: { } source } ? Col(_plan.Root, source).StoreType : null
+            : StoreTypeOf(v);
+        if (string.IsNullOrWhiteSpace(storeType))
+        {
+            return false;
+        }
+
+        var t = storeType.Trim();
+        return t.StartsWith("datetimeoffset", StringComparison.OrdinalIgnoreCase)
+            || t.StartsWith("timestamptz", StringComparison.OrdinalIgnoreCase)
+            || (t.StartsWith("timestamp", StringComparison.OrdinalIgnoreCase) && t.EndsWith("with time zone", StringComparison.OrdinalIgnoreCase)
+                && !t.EndsWith("without time zone", StringComparison.OrdinalIgnoreCase));
+    }
 
     private string? StoreTypeOf(VExpr v) => v switch
     {

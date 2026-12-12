@@ -1,0 +1,658 @@
+## (no options)
+[pg] SELECT q."id", q."name", q."total", q."status", q."flags", q."note", q."created_at", q."day", q."at_time", q."ratio", q."score", q."uid", q."active", q."stamp", q."small", q."big", q."customer_id" FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1
+) AS q ORDER BY q."id" LIMIT $2
+-- $1=base, $2=101:Int32
+[ms] SELECT q.[id], q.[name], q.[total], q.[status], q.[flags], q.[note], q.[created_at], q.[day], q.[at_time], q.[ratio], q.[score], q.[uid], q.[active], q.[stamp], q.[small], q.[big], q.[customer_id] FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM dbo.orders o WHERE o.tenant_id = @tenantId
+) AS q ORDER BY q.[id] OFFSET 0 ROWS FETCH NEXT @p1 ROWS ONLY
+-- @tenantId=base, @p1=101:Int32 int
+
+## $select=Id,Name
+[pg] SELECT q."id", q."name" FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1
+) AS q ORDER BY q."id" LIMIT $2
+-- $1=base, $2=101:Int32
+[ms] SELECT q.[id], q.[name] FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM dbo.orders o WHERE o.tenant_id = @tenantId
+) AS q ORDER BY q.[id] OFFSET 0 ROWS FETCH NEXT @p1 ROWS ONLY
+-- @tenantId=base, @p1=101:Int32 int
+
+## $select=*
+[pg] SELECT q."id", q."name", q."total", q."status", q."flags", q."note", q."created_at", q."day", q."at_time", q."ratio", q."score", q."uid", q."active", q."stamp", q."small", q."big", q."customer_id" FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1
+) AS q ORDER BY q."id" LIMIT $2
+-- $1=base, $2=101:Int32
+[ms] SELECT q.[id], q.[name], q.[total], q.[status], q.[flags], q.[note], q.[created_at], q.[day], q.[at_time], q.[ratio], q.[score], q.[uid], q.[active], q.[stamp], q.[small], q.[big], q.[customer_id] FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM dbo.orders o WHERE o.tenant_id = @tenantId
+) AS q ORDER BY q.[id] OFFSET 0 ROWS FETCH NEXT @p1 ROWS ONLY
+-- @tenantId=base, @p1=101:Int32 int
+
+## $select=Id,Stamp,Created,Day,At
+[pg] SELECT q."id", q."created_at", q."day", q."at_time", q."stamp" FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1
+) AS q ORDER BY q."id" LIMIT $2
+-- $1=base, $2=101:Int32
+[ms] SELECT q.[id], q.[created_at], q.[day], q.[at_time], q.[stamp] FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM dbo.orders o WHERE o.tenant_id = @tenantId
+) AS q ORDER BY q.[id] OFFSET 0 ROWS FETCH NEXT @p1 ROWS ONLY
+-- @tenantId=base, @p1=101:Int32 int
+
+## $count=true&$top=5&$skip=10
+[pg] SELECT COUNT(*) FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1
+) AS q;
+SELECT q."id", q."name", q."total", q."status", q."flags", q."note", q."created_at", q."day", q."at_time", q."ratio", q."score", q."uid", q."active", q."stamp", q."small", q."big", q."customer_id" FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1
+) AS q ORDER BY q."id" LIMIT $2 OFFSET $3
+-- $1=base, $2=5:Int32, $3=10:Int32
+[ms] SELECT COUNT_BIG(*) FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM dbo.orders o WHERE o.tenant_id = @tenantId
+) AS q;
+SELECT q.[id], q.[name], q.[total], q.[status], q.[flags], q.[note], q.[created_at], q.[day], q.[at_time], q.[ratio], q.[score], q.[uid], q.[active], q.[stamp], q.[small], q.[big], q.[customer_id] FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM dbo.orders o WHERE o.tenant_id = @tenantId
+) AS q ORDER BY q.[id] OFFSET @p1 ROWS FETCH NEXT @p2 ROWS ONLY
+-- @tenantId=base, @p1=10:Int32 int, @p2=5:Int32 int
+
+## $top=0
+[pg] 
+-- 
+[ms] 
+-- 
+
+## $top=0&$count=true
+[pg] SELECT COUNT(*) FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1
+) AS q
+-- $1=base
+[ms] SELECT COUNT_BIG(*) FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM dbo.orders o WHERE o.tenant_id = @tenantId
+) AS q
+-- @tenantId=base
+
+## $orderby=Stamp desc,Note,Ratio desc
+[pg] SELECT q."id", q."name", q."total", q."status", q."flags", q."note", q."created_at", q."day", q."at_time", q."ratio", q."score", q."uid", q."active", q."stamp", q."small", q."big", q."customer_id" FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1
+) AS q ORDER BY q."stamp" DESC NULLS LAST, q."note" NULLS FIRST, q."ratio" DESC NULLS LAST, q."id" LIMIT $2
+-- $1=base, $2=101:Int32
+[ms] SELECT q.[id], q.[name], q.[total], q.[status], q.[flags], q.[note], q.[created_at], q.[day], q.[at_time], q.[ratio], q.[score], q.[uid], q.[active], q.[stamp], q.[small], q.[big], q.[customer_id] FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM dbo.orders o WHERE o.tenant_id = @tenantId
+) AS q ORDER BY q.[stamp] DESC, q.[note], q.[ratio] DESC, q.[id] OFFSET 0 ROWS FETCH NEXT @p1 ROWS ONLY
+-- @tenantId=base, @p1=101:Int32 int
+
+## $orderby=Created,Day desc&$select=Id
+[pg] SELECT q."id" FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1
+) AS q ORDER BY q."created_at", q."day" DESC NULLS LAST, q."id" LIMIT $2
+-- $1=base, $2=101:Int32
+[ms] SELECT q.[id] FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM dbo.orders o WHERE o.tenant_id = @tenantId
+) AS q ORDER BY q.[created_at], q.[day] DESC, q.[id] OFFSET 0 ROWS FETCH NEXT @p1 ROWS ONLY
+-- @tenantId=base, @p1=101:Int32 int
+
+## $filter=Id eq 1
+[pg] SELECT q."id", q."name", q."total", q."status", q."flags", q."note", q."created_at", q."day", q."at_time", q."ratio", q."score", q."uid", q."active", q."stamp", q."small", q."big", q."customer_id" FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1
+) AS q WHERE q."id" = $2 ORDER BY q."id" LIMIT $3
+-- $1=base, $2=1:Int32 integer, $3=101:Int32
+[ms] SELECT q.[id], q.[name], q.[total], q.[status], q.[flags], q.[note], q.[created_at], q.[day], q.[at_time], q.[ratio], q.[score], q.[uid], q.[active], q.[stamp], q.[small], q.[big], q.[customer_id] FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM dbo.orders o WHERE o.tenant_id = @tenantId
+) AS q WHERE q.[id] = @p1 ORDER BY q.[id] OFFSET 0 ROWS FETCH NEXT @p2 ROWS ONLY
+-- @tenantId=base, @p1=1:Int32 int, @p2=101:Int32 int
+
+## $filter=Id in (1, 2, 3)
+[pg] SELECT q."id", q."name", q."total", q."status", q."flags", q."note", q."created_at", q."day", q."at_time", q."ratio", q."score", q."uid", q."active", q."stamp", q."small", q."big", q."customer_id" FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1
+) AS q WHERE q."id" IN ($2, $3, $4) ORDER BY q."id" LIMIT $5
+-- $1=base, $2=1:Int32 integer, $3=2:Int32 integer, $4=3:Int32 integer, $5=101:Int32
+[ms] SELECT q.[id], q.[name], q.[total], q.[status], q.[flags], q.[note], q.[created_at], q.[day], q.[at_time], q.[ratio], q.[score], q.[uid], q.[active], q.[stamp], q.[small], q.[big], q.[customer_id] FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM dbo.orders o WHERE o.tenant_id = @tenantId
+) AS q WHERE q.[id] IN (@p1, @p2, @p3) ORDER BY q.[id] OFFSET 0 ROWS FETCH NEXT @p4 ROWS ONLY
+-- @tenantId=base, @p1=1:Int32 int, @p2=2:Int32 int, @p3=3:Int32 int, @p4=101:Int32 int
+
+## $filter=Name eq 'O''Brien'
+[pg] SELECT q."id", q."name", q."total", q."status", q."flags", q."note", q."created_at", q."day", q."at_time", q."ratio", q."score", q."uid", q."active", q."stamp", q."small", q."big", q."customer_id" FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1
+) AS q WHERE q."name" = $2 ORDER BY q."id" LIMIT $3
+-- $1=base, $2='O'Brien':String character varying, $3=101:Int32
+[ms] SELECT q.[id], q.[name], q.[total], q.[status], q.[flags], q.[note], q.[created_at], q.[day], q.[at_time], q.[ratio], q.[score], q.[uid], q.[active], q.[stamp], q.[small], q.[big], q.[customer_id] FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM dbo.orders o WHERE o.tenant_id = @tenantId
+) AS q WHERE q.[name] = @p1 ORDER BY q.[id] OFFSET 0 ROWS FETCH NEXT @p2 ROWS ONLY
+-- @tenantId=base, @p1='O'Brien':String nvarchar(100), @p2=101:Int32 int
+
+## $filter=contains(Name,'50%_x') or startswith(Note,'a[b') or endswith(Name,'''')
+[pg] SELECT q."id", q."name", q."total", q."status", q."flags", q."note", q."created_at", q."day", q."at_time", q."ratio", q."score", q."uid", q."active", q."stamp", q."small", q."big", q."customer_id" FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1
+) AS q WHERE (q."name" LIKE $2 ESCAPE '!' OR (q."note" IS NOT NULL AND q."note" LIKE $3 ESCAPE '!') OR q."name" LIKE $4 ESCAPE '!') ORDER BY q."id" LIMIT $5
+-- $1=base, $2='%50!%!_x%':String character varying, $3='a![b%':String character varying, $4='%'':String character varying, $5=101:Int32
+[ms] SELECT q.[id], q.[name], q.[total], q.[status], q.[flags], q.[note], q.[created_at], q.[day], q.[at_time], q.[ratio], q.[score], q.[uid], q.[active], q.[stamp], q.[small], q.[big], q.[customer_id] FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM dbo.orders o WHERE o.tenant_id = @tenantId
+) AS q WHERE (q.[name] LIKE @p1 ESCAPE '!' OR (q.[note] IS NOT NULL AND q.[note] LIKE @p2 ESCAPE '!') OR q.[name] LIKE @p3 ESCAPE '!') ORDER BY q.[id] OFFSET 0 ROWS FETCH NEXT @p4 ROWS ONLY
+-- @tenantId=base, @p1='%50!%!_x%':String nvarchar(100), @p2='a![b%':String nvarchar(200), @p3='%'':String nvarchar(100), @p4=101:Int32 int
+
+## $filter=not(contains(Name,'x'))
+[pg] SELECT q."id", q."name", q."total", q."status", q."flags", q."note", q."created_at", q."day", q."at_time", q."ratio", q."score", q."uid", q."active", q."stamp", q."small", q."big", q."customer_id" FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1
+) AS q WHERE q."name" NOT LIKE $2 ESCAPE '!' ORDER BY q."id" LIMIT $3
+-- $1=base, $2='%x%':String character varying, $3=101:Int32
+[ms] SELECT q.[id], q.[name], q.[total], q.[status], q.[flags], q.[note], q.[created_at], q.[day], q.[at_time], q.[ratio], q.[score], q.[uid], q.[active], q.[stamp], q.[small], q.[big], q.[customer_id] FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM dbo.orders o WHERE o.tenant_id = @tenantId
+) AS q WHERE q.[name] NOT LIKE @p1 ESCAPE '!' ORDER BY q.[id] OFFSET 0 ROWS FETCH NEXT @p2 ROWS ONLY
+-- @tenantId=base, @p1='%x%':String nvarchar(100), @p2=101:Int32 int
+
+## $filter=tolower(Name) eq 'abc' and length(trim(Name)) gt 2 and indexof(Name,'b') ge 0
+[pg] SELECT q."id", q."name", q."total", q."status", q."flags", q."note", q."created_at", q."day", q."at_time", q."ratio", q."score", q."uid", q."active", q."stamp", q."small", q."big", q."customer_id" FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1
+) AS q WHERE (lower(q."name") = $2 AND char_length(btrim(q."name")) > $3 AND (strpos(q."name", $4) - 1) >= $5) ORDER BY q."id" LIMIT $6
+-- $1=base, $2='abc':String character varying, $3=2:Int32, $4='b':String character varying, $5=0:Int32, $6=101:Int32
+[ms] SELECT q.[id], q.[name], q.[total], q.[status], q.[flags], q.[note], q.[created_at], q.[day], q.[at_time], q.[ratio], q.[score], q.[uid], q.[active], q.[stamp], q.[small], q.[big], q.[customer_id] FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM dbo.orders o WHERE o.tenant_id = @tenantId
+) AS q WHERE (LOWER(q.[name]) = @p1 AND (DATALENGTH(CAST(LTRIM(RTRIM(q.[name])) AS nvarchar(max))) / 2) > @p2 AND (SELECT CHARINDEX(oa_f.n, oa_f.h) - SIGN(DATALENGTH(oa_f.n)) FROM (SELECT q.[name] AS h, @p3 AS n) AS oa_f) >= @p4) ORDER BY q.[id] OFFSET 0 ROWS FETCH NEXT @p5 ROWS ONLY
+-- @tenantId=base, @p1='abc':String nvarchar(100), @p2=2:Int32 int, @p3='b':String nvarchar(100), @p4=0:Int32 int, @p5=101:Int32 int
+
+## $filter=substring(Name,1,2) eq 'bc' and concat(Name,'x') ne 'y'
+[pg] SELECT q."id", q."name", q."total", q."status", q."flags", q."note", q."created_at", q."day", q."at_time", q."ratio", q."score", q."uid", q."active", q."stamp", q."small", q."big", q."customer_id" FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1
+) AS q WHERE (substr(q."name", CAST($2 AS integer) + 1, CAST($3 AS integer)) = $4 AND (q."name" || $5) <> $6) ORDER BY q."id" LIMIT $7
+-- $1=base, $2=1:Int32, $3=2:Int32, $4='bc':String character varying, $5='x':String character varying, $6='y':String, $7=101:Int32
+[ms] SELECT q.[id], q.[name], q.[total], q.[status], q.[flags], q.[note], q.[created_at], q.[day], q.[at_time], q.[ratio], q.[score], q.[uid], q.[active], q.[stamp], q.[small], q.[big], q.[customer_id] FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM dbo.orders o WHERE o.tenant_id = @tenantId
+) AS q WHERE (SUBSTRING(q.[name], CAST(@p1 AS int) + 1, CAST(@p2 AS int)) = @p3 AND (CAST(q.[name] AS nvarchar(max)) + @p4) <> @p5) ORDER BY q.[id] OFFSET 0 ROWS FETCH NEXT @p6 ROWS ONLY
+-- @tenantId=base, @p1=1:Int32 int, @p2=2:Int32 int, @p3='bc':String nvarchar(100), @p4='x':String nvarchar(100), @p5='y':String nvarchar(4000), @p6=101:Int32 int
+
+## $filter=Total gt 10.5 and Total le 100 and Big ge 9007199254740993
+[pg] SELECT q."id", q."name", q."total", q."status", q."flags", q."note", q."created_at", q."day", q."at_time", q."ratio", q."score", q."uid", q."active", q."stamp", q."small", q."big", q."customer_id" FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1
+) AS q WHERE (q."total" > $2 AND q."total" <= $3 AND q."big" >= $4) ORDER BY q."id" LIMIT $5
+-- $1=base, $2=10.5:Decimal numeric, $3=100:Decimal numeric, $4=9007199254740993:Int64 bigint, $5=101:Int32
+[ms] SELECT q.[id], q.[name], q.[total], q.[status], q.[flags], q.[note], q.[created_at], q.[day], q.[at_time], q.[ratio], q.[score], q.[uid], q.[active], q.[stamp], q.[small], q.[big], q.[customer_id] FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM dbo.orders o WHERE o.tenant_id = @tenantId
+) AS q WHERE (q.[total] > @p1 AND q.[total] <= @p2 AND q.[big] >= @p3) ORDER BY q.[id] OFFSET 0 ROWS FETCH NEXT @p4 ROWS ONLY
+-- @tenantId=base, @p1=10.5:Decimal decimal(12,2), @p2=100:Decimal decimal(12,2), @p3=9007199254740993:Int64 bigint, @p4=101:Int32 int
+
+## $filter=Ratio lt 1.5e3 and Score ge 2 and Small eq 7
+[pg] SELECT q."id", q."name", q."total", q."status", q."flags", q."note", q."created_at", q."day", q."at_time", q."ratio", q."score", q."uid", q."active", q."stamp", q."small", q."big", q."customer_id" FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1
+) AS q WHERE (q."ratio" IS NOT NULL AND q."ratio" < $2 AND q."score" IS NOT NULL AND q."score" >= $3 AND q."small" = $4) ORDER BY q."id" LIMIT $5
+-- $1=base, $2=1500:Double double precision, $3=2:Single real, $4=7:Byte smallint, $5=101:Int32
+[ms] SELECT q.[id], q.[name], q.[total], q.[status], q.[flags], q.[note], q.[created_at], q.[day], q.[at_time], q.[ratio], q.[score], q.[uid], q.[active], q.[stamp], q.[small], q.[big], q.[customer_id] FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM dbo.orders o WHERE o.tenant_id = @tenantId
+) AS q WHERE (q.[ratio] IS NOT NULL AND q.[ratio] < @p1 AND q.[score] IS NOT NULL AND q.[score] >= @p2 AND q.[small] = @p3) ORDER BY q.[id] OFFSET 0 ROWS FETCH NEXT @p4 ROWS ONLY
+-- @tenantId=base, @p1=1500:Double float, @p2=2:Single real, @p3=7:Byte tinyint, @p4=101:Int32 int
+
+## $filter=(Total add 1) mul 2 gt 10 and Big mod 3 eq 1 and Small sub 1 lt 5 and Total div 2 ge 1
+[pg] SELECT q."id", q."name", q."total", q."status", q."flags", q."note", q."created_at", q."day", q."at_time", q."ratio", q."score", q."uid", q."active", q."stamp", q."small", q."big", q."customer_id" FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1
+) AS q WHERE (((q."total" + $2) * $3) > $4 AND (q."big" % $5) = $6 AND (q."small" - $7) < $8 AND (q."total" / $9) >= $10) ORDER BY q."id" LIMIT $11
+-- $1=base, $2=1:Decimal numeric, $3=2:Decimal, $4=10:Decimal, $5=3:Int64 bigint, $6=1:Int64, $7=1:Byte smallint, $8=5:Byte, $9=2:Decimal numeric, $10=1:Decimal, $11=101:Int32
+[ms] SELECT q.[id], q.[name], q.[total], q.[status], q.[flags], q.[note], q.[created_at], q.[day], q.[at_time], q.[ratio], q.[score], q.[uid], q.[active], q.[stamp], q.[small], q.[big], q.[customer_id] FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM dbo.orders o WHERE o.tenant_id = @tenantId
+) AS q WHERE (((q.[total] + @p1) * @p2) > @p3 AND (q.[big] % @p4) = @p5 AND (q.[small] - @p6) < @p7 AND (q.[total] / @p8) >= @p9) ORDER BY q.[id] OFFSET 0 ROWS FETCH NEXT @p10 ROWS ONLY
+-- @tenantId=base, @p1=1:Decimal decimal(12,2), @p2=2:Decimal decimal(38,0), @p3=10:Decimal decimal(38,0), @p4=3:Int64 bigint, @p5=1:Int64 bigint, @p6=1:Byte tinyint, @p7=5:Byte tinyint, @p8=2:Decimal decimal(12,2), @p9=1:Decimal decimal(38,0), @p10=101:Int32 int
+
+## $filter=-Total lt 0
+[pg] SELECT q."id", q."name", q."total", q."status", q."flags", q."note", q."created_at", q."day", q."at_time", q."ratio", q."score", q."uid", q."active", q."stamp", q."small", q."big", q."customer_id" FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1
+) AS q WHERE (-q."total") < $2 ORDER BY q."id" LIMIT $3
+-- $1=base, $2=0:Decimal, $3=101:Int32
+[ms] SELECT q.[id], q.[name], q.[total], q.[status], q.[flags], q.[note], q.[created_at], q.[day], q.[at_time], q.[ratio], q.[score], q.[uid], q.[active], q.[stamp], q.[small], q.[big], q.[customer_id] FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM dbo.orders o WHERE o.tenant_id = @tenantId
+) AS q WHERE (-q.[total]) < @p1 ORDER BY q.[id] OFFSET 0 ROWS FETCH NEXT @p2 ROWS ONLY
+-- @tenantId=base, @p1=0:Decimal decimal(38,0), @p2=101:Int32 int
+
+## $filter=round(Total) eq 3 and floor(Ratio) eq 1 and ceiling(Score) eq 2
+[pg] SELECT q."id", q."name", q."total", q."status", q."flags", q."note", q."created_at", q."day", q."at_time", q."ratio", q."score", q."uid", q."active", q."stamp", q."small", q."big", q."customer_id" FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1
+) AS q WHERE (round(q."total") = $2 AND floor(q."ratio") IS NOT NULL AND floor(q."ratio") = $3 AND ceil(q."score") IS NOT NULL AND ceil(q."score") = $4) ORDER BY q."id" LIMIT $5
+-- $1=base, $2=3:Decimal, $3=1:Double, $4=2:Single, $5=101:Int32
+[ms] SELECT q.[id], q.[name], q.[total], q.[status], q.[flags], q.[note], q.[created_at], q.[day], q.[at_time], q.[ratio], q.[score], q.[uid], q.[active], q.[stamp], q.[small], q.[big], q.[customer_id] FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM dbo.orders o WHERE o.tenant_id = @tenantId
+) AS q WHERE (ROUND(q.[total], 0) = @p1 AND FLOOR(q.[ratio]) IS NOT NULL AND FLOOR(q.[ratio]) = @p2 AND CEILING(q.[score]) IS NOT NULL AND CEILING(q.[score]) = @p3) ORDER BY q.[id] OFFSET 0 ROWS FETCH NEXT @p4 ROWS ONLY
+-- @tenantId=base, @p1=3:Decimal decimal(38,0), @p2=1:Double float, @p3=2:Single real, @p4=101:Int32 int
+
+## $filter=Status eq Test.TStatus'Paid' and Flags has Test.TTags'Gift'
+[pg] SELECT q."id", q."name", q."total", q."status", q."flags", q."note", q."created_at", q."day", q."at_time", q."ratio", q."score", q."uid", q."active", q."stamp", q."small", q."big", q."customer_id" FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1
+) AS q WHERE (q."status" = $2 AND (q."flags" & $3) = $3) ORDER BY q."id" LIMIT $4
+-- $1=base, $2=1:Int32 integer, $3=1:Int16 smallint, $4=101:Int32
+[ms] SELECT q.[id], q.[name], q.[total], q.[status], q.[flags], q.[note], q.[created_at], q.[day], q.[at_time], q.[ratio], q.[score], q.[uid], q.[active], q.[stamp], q.[small], q.[big], q.[customer_id] FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM dbo.orders o WHERE o.tenant_id = @tenantId
+) AS q WHERE (q.[status] = @p1 AND (q.[flags] & @p2) = @p2) ORDER BY q.[id] OFFSET 0 ROWS FETCH NEXT @p3 ROWS ONLY
+-- @tenantId=base, @p1=1:Int32 int, @p2=1:Int16 smallint, @p3=101:Int32 int
+
+## $filter=Status in ('New', 'Paid')
+[pg] SELECT q."id", q."name", q."total", q."status", q."flags", q."note", q."created_at", q."day", q."at_time", q."ratio", q."score", q."uid", q."active", q."stamp", q."small", q."big", q."customer_id" FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1
+) AS q WHERE q."status" IN ($2, $3) ORDER BY q."id" LIMIT $4
+-- $1=base, $2=0:Int32 integer, $3=1:Int32 integer, $4=101:Int32
+[ms] SELECT q.[id], q.[name], q.[total], q.[status], q.[flags], q.[note], q.[created_at], q.[day], q.[at_time], q.[ratio], q.[score], q.[uid], q.[active], q.[stamp], q.[small], q.[big], q.[customer_id] FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM dbo.orders o WHERE o.tenant_id = @tenantId
+) AS q WHERE q.[status] IN (@p1, @p2) ORDER BY q.[id] OFFSET 0 ROWS FETCH NEXT @p3 ROWS ONLY
+-- @tenantId=base, @p1=0:Int32 int, @p2=1:Int32 int, @p3=101:Int32 int
+
+## $filter=Note eq null or Active eq true or Active ne false
+[pg] SELECT q."id", q."name", q."total", q."status", q."flags", q."note", q."created_at", q."day", q."at_time", q."ratio", q."score", q."uid", q."active", q."stamp", q."small", q."big", q."customer_id" FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1
+) AS q WHERE (q."note" IS NULL OR (q."active" IS NOT NULL AND q."active" = $2) OR q."active" IS NULL OR q."active" <> $3) ORDER BY q."id" LIMIT $4
+-- $1=base, $2=true:Boolean boolean, $3=false:Boolean boolean, $4=101:Int32
+[ms] SELECT q.[id], q.[name], q.[total], q.[status], q.[flags], q.[note], q.[created_at], q.[day], q.[at_time], q.[ratio], q.[score], q.[uid], q.[active], q.[stamp], q.[small], q.[big], q.[customer_id] FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM dbo.orders o WHERE o.tenant_id = @tenantId
+) AS q WHERE (q.[note] IS NULL OR (q.[active] IS NOT NULL AND q.[active] = @p1) OR q.[active] IS NULL OR q.[active] <> @p2) ORDER BY q.[id] OFFSET 0 ROWS FETCH NEXT @p3 ROWS ONLY
+-- @tenantId=base, @p1=true:Boolean bit, @p2=false:Boolean bit, @p3=101:Int32 int
+
+## $filter=Active
+[pg] SELECT q."id", q."name", q."total", q."status", q."flags", q."note", q."created_at", q."day", q."at_time", q."ratio", q."score", q."uid", q."active", q."stamp", q."small", q."big", q."customer_id" FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1
+) AS q WHERE (q."active" IS NOT NULL AND q."active" = $2) ORDER BY q."id" LIMIT $3
+-- $1=base, $2=true:Boolean boolean, $3=101:Int32
+[ms] SELECT q.[id], q.[name], q.[total], q.[status], q.[flags], q.[note], q.[created_at], q.[day], q.[at_time], q.[ratio], q.[score], q.[uid], q.[active], q.[stamp], q.[small], q.[big], q.[customer_id] FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM dbo.orders o WHERE o.tenant_id = @tenantId
+) AS q WHERE (q.[active] IS NOT NULL AND q.[active] = @p1) ORDER BY q.[id] OFFSET 0 ROWS FETCH NEXT @p2 ROWS ONLY
+-- @tenantId=base, @p1=true:Boolean bit, @p2=101:Int32 int
+
+## $filter=Uid eq 01234567-89ab-cdef-0123-456789abcdef
+[pg] SELECT q."id", q."name", q."total", q."status", q."flags", q."note", q."created_at", q."day", q."at_time", q."ratio", q."score", q."uid", q."active", q."stamp", q."small", q."big", q."customer_id" FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1
+) AS q WHERE q."uid" = $2 ORDER BY q."id" LIMIT $3
+-- $1=base, $2=01234567-89ab-cdef-0123-456789abcdef:Guid uuid, $3=101:Int32
+[ms] SELECT q.[id], q.[name], q.[total], q.[status], q.[flags], q.[note], q.[created_at], q.[day], q.[at_time], q.[ratio], q.[score], q.[uid], q.[active], q.[stamp], q.[small], q.[big], q.[customer_id] FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM dbo.orders o WHERE o.tenant_id = @tenantId
+) AS q WHERE q.[uid] = @p1 ORDER BY q.[id] OFFSET 0 ROWS FETCH NEXT @p2 ROWS ONLY
+-- @tenantId=base, @p1=01234567-89ab-cdef-0123-456789abcdef:Guid uniqueidentifier, @p2=101:Int32 int
+
+## $filter=Day eq 2026-12-11 and At lt 12:30:00
+[pg] SELECT q."id", q."name", q."total", q."status", q."flags", q."note", q."created_at", q."day", q."at_time", q."ratio", q."score", q."uid", q."active", q."stamp", q."small", q."big", q."customer_id" FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1
+) AS q WHERE (q."day" IS NOT NULL AND q."day" = $2 AND q."at_time" IS NOT NULL AND q."at_time" < $3) ORDER BY q."id" LIMIT $4
+-- $1=base, $2=2026-12-11:DateOnly date, $3=12:30:00:TimeOnly time without time zone, $4=101:Int32
+[ms] SELECT q.[id], q.[name], q.[total], q.[status], q.[flags], q.[note], q.[created_at], q.[day], q.[at_time], q.[ratio], q.[score], q.[uid], q.[active], q.[stamp], q.[small], q.[big], q.[customer_id] FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM dbo.orders o WHERE o.tenant_id = @tenantId
+) AS q WHERE (q.[day] IS NOT NULL AND q.[day] = @p1 AND q.[at_time] IS NOT NULL AND q.[at_time] < @p2) ORDER BY q.[id] OFFSET 0 ROWS FETCH NEXT @p3 ROWS ONLY
+-- @tenantId=base, @p1=2026-12-11:DateOnly date, @p2=12:30:00:TimeOnly time(7), @p3=101:Int32 int
+
+## $filter=Day ge 2026-12-01 and Day lt 2027-01-01
+[pg] SELECT q."id", q."name", q."total", q."status", q."flags", q."note", q."created_at", q."day", q."at_time", q."ratio", q."score", q."uid", q."active", q."stamp", q."small", q."big", q."customer_id" FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1
+) AS q WHERE (q."day" IS NOT NULL AND q."day" >= $2 AND q."day" IS NOT NULL AND q."day" < $3) ORDER BY q."id" LIMIT $4
+-- $1=base, $2=2026-12-01:DateOnly date, $3=2027-01-01:DateOnly date, $4=101:Int32
+[ms] SELECT q.[id], q.[name], q.[total], q.[status], q.[flags], q.[note], q.[created_at], q.[day], q.[at_time], q.[ratio], q.[score], q.[uid], q.[active], q.[stamp], q.[small], q.[big], q.[customer_id] FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM dbo.orders o WHERE o.tenant_id = @tenantId
+) AS q WHERE (q.[day] IS NOT NULL AND q.[day] >= @p1 AND q.[day] IS NOT NULL AND q.[day] < @p2) ORDER BY q.[id] OFFSET 0 ROWS FETCH NEXT @p3 ROWS ONLY
+-- @tenantId=base, @p1=2026-12-01:DateOnly date, @p2=2027-01-01:DateOnly date, @p3=101:Int32 int
+
+## $filter=Created ge 2026-12-11T00:00:00-08:00 and Created lt 2026-12-12T00:00:00-08:00
+[pg] SELECT q."id", q."name", q."total", q."status", q."flags", q."note", q."created_at", q."day", q."at_time", q."ratio", q."score", q."uid", q."active", q."stamp", q."small", q."big", q."customer_id" FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1
+) AS q WHERE (q."created_at" >= $2 AND q."created_at" < $3) ORDER BY q."id" LIMIT $4
+-- $1=base, $2=2026-12-11T00:00:00.0000000-08:00:DateTimeOffset timestamp with time zone, $3=2026-12-12T00:00:00.0000000-08:00:DateTimeOffset timestamp with time zone, $4=101:Int32
+[ms] SELECT q.[id], q.[name], q.[total], q.[status], q.[flags], q.[note], q.[created_at], q.[day], q.[at_time], q.[ratio], q.[score], q.[uid], q.[active], q.[stamp], q.[small], q.[big], q.[customer_id] FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM dbo.orders o WHERE o.tenant_id = @tenantId
+) AS q WHERE (q.[created_at] >= @p1 AND q.[created_at] < @p2) ORDER BY q.[id] OFFSET 0 ROWS FETCH NEXT @p3 ROWS ONLY
+-- @tenantId=base, @p1=2026-12-11T00:00:00.0000000-08:00:DateTimeOffset datetimeoffset(7), @p2=2026-12-12T00:00:00.0000000-08:00:DateTimeOffset datetimeoffset(7), @p3=101:Int32 int
+
+## $filter=Created gt 2026-03-29T01:30:00.1234567+01:00
+[pg] SELECT q."id", q."name", q."total", q."status", q."flags", q."note", q."created_at", q."day", q."at_time", q."ratio", q."score", q."uid", q."active", q."stamp", q."small", q."big", q."customer_id" FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1
+) AS q WHERE q."created_at" > $2 ORDER BY q."id" LIMIT $3
+-- $1=base, $2=2026-03-29T01:30:00.1234567+01:00:DateTimeOffset timestamp with time zone, $3=101:Int32
+[ms] SELECT q.[id], q.[name], q.[total], q.[status], q.[flags], q.[note], q.[created_at], q.[day], q.[at_time], q.[ratio], q.[score], q.[uid], q.[active], q.[stamp], q.[small], q.[big], q.[customer_id] FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM dbo.orders o WHERE o.tenant_id = @tenantId
+) AS q WHERE q.[created_at] > @p1 ORDER BY q.[id] OFFSET 0 ROWS FETCH NEXT @p2 ROWS ONLY
+-- @tenantId=base, @p1=2026-03-29T01:30:00.1234567+01:00:DateTimeOffset datetimeoffset(7), @p2=101:Int32 int
+
+## $filter=Stamp ge 2026-12-11T00:00:00-08:00 and Stamp lt 2026-12-12T00:00:00-08:00
+[pg] SELECT q."id", q."name", q."total", q."status", q."flags", q."note", q."created_at", q."day", q."at_time", q."ratio", q."score", q."uid", q."active", q."stamp", q."small", q."big", q."customer_id" FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1
+) AS q WHERE (q."stamp" IS NOT NULL AND q."stamp" >= $2 AND q."stamp" IS NOT NULL AND q."stamp" < $3) ORDER BY q."id" LIMIT $4
+-- $1=base, $2=2026-12-11T08:00:00:DateTime timestamp without time zone, $3=2026-12-12T08:00:00:DateTime timestamp without time zone, $4=101:Int32
+[ms] SELECT q.[id], q.[name], q.[total], q.[status], q.[flags], q.[note], q.[created_at], q.[day], q.[at_time], q.[ratio], q.[score], q.[uid], q.[active], q.[stamp], q.[small], q.[big], q.[customer_id] FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM dbo.orders o WHERE o.tenant_id = @tenantId
+) AS q WHERE (q.[stamp] IS NOT NULL AND q.[stamp] >= @p1 AND q.[stamp] IS NOT NULL AND q.[stamp] < @p2) ORDER BY q.[id] OFFSET 0 ROWS FETCH NEXT @p3 ROWS ONLY
+-- @tenantId=base, @p1=2026-12-11T08:00:00:DateTime datetime2(7), @p2=2026-12-12T08:00:00:DateTime datetime2(7), @p3=101:Int32 int
+
+## $filter=Stamp eq 2026-03-08T02:30:00Z
+[pg] SELECT q."id", q."name", q."total", q."status", q."flags", q."note", q."created_at", q."day", q."at_time", q."ratio", q."score", q."uid", q."active", q."stamp", q."small", q."big", q."customer_id" FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1
+) AS q WHERE (q."stamp" IS NOT NULL AND q."stamp" = $2) ORDER BY q."id" LIMIT $3
+-- $1=base, $2=2026-03-08T02:30:00:DateTime timestamp without time zone, $3=101:Int32
+[ms] SELECT q.[id], q.[name], q.[total], q.[status], q.[flags], q.[note], q.[created_at], q.[day], q.[at_time], q.[ratio], q.[score], q.[uid], q.[active], q.[stamp], q.[small], q.[big], q.[customer_id] FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM dbo.orders o WHERE o.tenant_id = @tenantId
+) AS q WHERE (q.[stamp] IS NOT NULL AND q.[stamp] = @p1) ORDER BY q.[id] OFFSET 0 ROWS FETCH NEXT @p2 ROWS ONLY
+-- @tenantId=base, @p1=2026-03-08T02:30:00:DateTime datetime2(7), @p2=101:Int32 int
+
+## $filter=Stamp gt 2026-11-01T01:30:00-07:00 or Stamp le 2026-11-01T01:30:00-08:00
+[pg] SELECT q."id", q."name", q."total", q."status", q."flags", q."note", q."created_at", q."day", q."at_time", q."ratio", q."score", q."uid", q."active", q."stamp", q."small", q."big", q."customer_id" FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1
+) AS q WHERE ((q."stamp" IS NOT NULL AND q."stamp" > $2) OR (q."stamp" IS NOT NULL AND q."stamp" <= $3)) ORDER BY q."id" LIMIT $4
+-- $1=base, $2=2026-11-01T08:30:00:DateTime timestamp without time zone, $3=2026-11-01T09:30:00:DateTime timestamp without time zone, $4=101:Int32
+[ms] SELECT q.[id], q.[name], q.[total], q.[status], q.[flags], q.[note], q.[created_at], q.[day], q.[at_time], q.[ratio], q.[score], q.[uid], q.[active], q.[stamp], q.[small], q.[big], q.[customer_id] FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM dbo.orders o WHERE o.tenant_id = @tenantId
+) AS q WHERE ((q.[stamp] IS NOT NULL AND q.[stamp] > @p1) OR (q.[stamp] IS NOT NULL AND q.[stamp] <= @p2)) ORDER BY q.[id] OFFSET 0 ROWS FETCH NEXT @p3 ROWS ONLY
+-- @tenantId=base, @p1=2026-11-01T08:30:00:DateTime datetime2(7), @p2=2026-11-01T09:30:00:DateTime datetime2(7), @p3=101:Int32 int
+
+## $filter=Stamp in (2026-01-01T00:00:00Z, 2026-06-01T12:00:00+02:00)
+[pg] SELECT q."id", q."name", q."total", q."status", q."flags", q."note", q."created_at", q."day", q."at_time", q."ratio", q."score", q."uid", q."active", q."stamp", q."small", q."big", q."customer_id" FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1
+) AS q WHERE (q."stamp" IS NOT NULL AND q."stamp" IN ($2, $3)) ORDER BY q."id" LIMIT $4
+-- $1=base, $2=2026-01-01T00:00:00:DateTime timestamp without time zone, $3=2026-06-01T10:00:00:DateTime timestamp without time zone, $4=101:Int32
+[ms] SELECT q.[id], q.[name], q.[total], q.[status], q.[flags], q.[note], q.[created_at], q.[day], q.[at_time], q.[ratio], q.[score], q.[uid], q.[active], q.[stamp], q.[small], q.[big], q.[customer_id] FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM dbo.orders o WHERE o.tenant_id = @tenantId
+) AS q WHERE (q.[stamp] IS NOT NULL AND q.[stamp] IN (@p1, @p2)) ORDER BY q.[id] OFFSET 0 ROWS FETCH NEXT @p3 ROWS ONLY
+-- @tenantId=base, @p1=2026-01-01T00:00:00:DateTime datetime2(7), @p2=2026-06-01T10:00:00:DateTime datetime2(7), @p3=101:Int32 int
+
+## $filter=not (Stamp ge 2026-12-11T00:00:00Z and Stamp lt 2026-12-12T00:00:00Z)
+[pg] SELECT q."id", q."name", q."total", q."status", q."flags", q."note", q."created_at", q."day", q."at_time", q."ratio", q."score", q."uid", q."active", q."stamp", q."small", q."big", q."customer_id" FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1
+) AS q WHERE (q."stamp" IS NULL OR q."stamp" < $2 OR q."stamp" IS NULL OR q."stamp" >= $3) ORDER BY q."id" LIMIT $4
+-- $1=base, $2=2026-12-11T00:00:00:DateTime timestamp without time zone, $3=2026-12-12T00:00:00:DateTime timestamp without time zone, $4=101:Int32
+[ms] SELECT q.[id], q.[name], q.[total], q.[status], q.[flags], q.[note], q.[created_at], q.[day], q.[at_time], q.[ratio], q.[score], q.[uid], q.[active], q.[stamp], q.[small], q.[big], q.[customer_id] FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM dbo.orders o WHERE o.tenant_id = @tenantId
+) AS q WHERE (q.[stamp] IS NULL OR q.[stamp] < @p1 OR q.[stamp] IS NULL OR q.[stamp] >= @p2) ORDER BY q.[id] OFFSET 0 ROWS FETCH NEXT @p3 ROWS ONLY
+-- @tenantId=base, @p1=2026-12-11T00:00:00:DateTime datetime2(7), @p2=2026-12-12T00:00:00:DateTime datetime2(7), @p3=101:Int32 int
+
+## $filter=Stamp lt now() and Created lt now()
+[pg] SELECT q."id", q."name", q."total", q."status", q."flags", q."note", q."created_at", q."day", q."at_time", q."ratio", q."score", q."uid", q."active", q."stamp", q."small", q."big", q."customer_id" FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1
+) AS q WHERE (q."stamp" IS NOT NULL AND q."stamp" < now() AND q."created_at" < now()) ORDER BY q."id" LIMIT $2
+-- $1=base, $2=101:Int32
+[ms] SELECT q.[id], q.[name], q.[total], q.[status], q.[flags], q.[note], q.[created_at], q.[day], q.[at_time], q.[ratio], q.[score], q.[uid], q.[active], q.[stamp], q.[small], q.[big], q.[customer_id] FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM dbo.orders o WHERE o.tenant_id = @tenantId
+) AS q WHERE (q.[stamp] IS NOT NULL AND q.[stamp] < SYSDATETIMEOFFSET() AND q.[created_at] < SYSDATETIMEOFFSET()) ORDER BY q.[id] OFFSET 0 ROWS FETCH NEXT @p1 ROWS ONLY
+-- @tenantId=base, @p1=101:Int32 int
+
+## $filter=Stamp gt Created
+[pg] SELECT q."id", q."name", q."total", q."status", q."flags", q."note", q."created_at", q."day", q."at_time", q."ratio", q."score", q."uid", q."active", q."stamp", q."small", q."big", q."customer_id" FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1
+) AS q WHERE (q."stamp" IS NOT NULL AND q."stamp" > q."created_at") ORDER BY q."id" LIMIT $2
+-- $1=base, $2=101:Int32
+[ms] SELECT q.[id], q.[name], q.[total], q.[status], q.[flags], q.[note], q.[created_at], q.[day], q.[at_time], q.[ratio], q.[score], q.[uid], q.[active], q.[stamp], q.[small], q.[big], q.[customer_id] FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM dbo.orders o WHERE o.tenant_id = @tenantId
+) AS q WHERE (q.[stamp] IS NOT NULL AND q.[stamp] > q.[created_at]) ORDER BY q.[id] OFFSET 0 ROWS FETCH NEXT @p1 ROWS ONLY
+-- @tenantId=base, @p1=101:Int32 int
+
+## $filter=Created le Stamp
+[pg] SELECT q."id", q."name", q."total", q."status", q."flags", q."note", q."created_at", q."day", q."at_time", q."ratio", q."score", q."uid", q."active", q."stamp", q."small", q."big", q."customer_id" FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1
+) AS q WHERE (q."stamp" IS NOT NULL AND q."created_at" <= q."stamp") ORDER BY q."id" LIMIT $2
+-- $1=base, $2=101:Int32
+[ms] SELECT q.[id], q.[name], q.[total], q.[status], q.[flags], q.[note], q.[created_at], q.[day], q.[at_time], q.[ratio], q.[score], q.[uid], q.[active], q.[stamp], q.[small], q.[big], q.[customer_id] FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM dbo.orders o WHERE o.tenant_id = @tenantId
+) AS q WHERE (q.[stamp] IS NOT NULL AND q.[created_at] <= q.[stamp]) ORDER BY q.[id] OFFSET 0 ROWS FETCH NEXT @p1 ROWS ONLY
+-- @tenantId=base, @p1=101:Int32 int
+
+## $filter=year(Stamp) eq 2026 and month(Stamp) eq 12 and day(Stamp) eq 11
+[pg] SELECT q."id", q."name", q."total", q."status", q."flags", q."note", q."created_at", q."day", q."at_time", q."ratio", q."score", q."uid", q."active", q."stamp", q."small", q."big", q."customer_id" FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1
+) AS q WHERE (CAST(EXTRACT(YEAR FROM q."stamp") AS integer) IS NOT NULL AND CAST(EXTRACT(YEAR FROM q."stamp") AS integer) = $2 AND CAST(EXTRACT(MONTH FROM q."stamp") AS integer) IS NOT NULL AND CAST(EXTRACT(MONTH FROM q."stamp") AS integer) = $3 AND CAST(EXTRACT(DAY FROM q."stamp") AS integer) IS NOT NULL AND CAST(EXTRACT(DAY FROM q."stamp") AS integer) = $4) ORDER BY q."id" LIMIT $5
+-- $1=base, $2=2026:Int32, $3=12:Int32, $4=11:Int32, $5=101:Int32
+[ms] SELECT q.[id], q.[name], q.[total], q.[status], q.[flags], q.[note], q.[created_at], q.[day], q.[at_time], q.[ratio], q.[score], q.[uid], q.[active], q.[stamp], q.[small], q.[big], q.[customer_id] FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM dbo.orders o WHERE o.tenant_id = @tenantId
+) AS q WHERE (DATEPART(year, q.[stamp]) IS NOT NULL AND DATEPART(year, q.[stamp]) = @p1 AND DATEPART(month, q.[stamp]) IS NOT NULL AND DATEPART(month, q.[stamp]) = @p2 AND DATEPART(day, q.[stamp]) IS NOT NULL AND DATEPART(day, q.[stamp]) = @p3) ORDER BY q.[id] OFFSET 0 ROWS FETCH NEXT @p4 ROWS ONLY
+-- @tenantId=base, @p1=2026:Int32 int, @p2=12:Int32 int, @p3=11:Int32 int, @p4=101:Int32 int
+
+## $filter=hour(Stamp) eq 3 and minute(Stamp) eq 4 and second(Stamp) eq 5
+[pg] SELECT q."id", q."name", q."total", q."status", q."flags", q."note", q."created_at", q."day", q."at_time", q."ratio", q."score", q."uid", q."active", q."stamp", q."small", q."big", q."customer_id" FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1
+) AS q WHERE (CAST(EXTRACT(HOUR FROM q."stamp") AS integer) IS NOT NULL AND CAST(EXTRACT(HOUR FROM q."stamp") AS integer) = $2 AND CAST(EXTRACT(MINUTE FROM q."stamp") AS integer) IS NOT NULL AND CAST(EXTRACT(MINUTE FROM q."stamp") AS integer) = $3 AND CAST(FLOOR(EXTRACT(SECOND FROM q."stamp")) AS integer) IS NOT NULL AND CAST(FLOOR(EXTRACT(SECOND FROM q."stamp")) AS integer) = $4) ORDER BY q."id" LIMIT $5
+-- $1=base, $2=3:Int32, $3=4:Int32, $4=5:Int32, $5=101:Int32
+[ms] SELECT q.[id], q.[name], q.[total], q.[status], q.[flags], q.[note], q.[created_at], q.[day], q.[at_time], q.[ratio], q.[score], q.[uid], q.[active], q.[stamp], q.[small], q.[big], q.[customer_id] FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM dbo.orders o WHERE o.tenant_id = @tenantId
+) AS q WHERE (DATEPART(hour, q.[stamp]) IS NOT NULL AND DATEPART(hour, q.[stamp]) = @p1 AND DATEPART(minute, q.[stamp]) IS NOT NULL AND DATEPART(minute, q.[stamp]) = @p2 AND DATEPART(second, q.[stamp]) IS NOT NULL AND DATEPART(second, q.[stamp]) = @p3) ORDER BY q.[id] OFFSET 0 ROWS FETCH NEXT @p4 ROWS ONLY
+-- @tenantId=base, @p1=3:Int32 int, @p2=4:Int32 int, @p3=5:Int32 int, @p4=101:Int32 int
+
+## $filter=date(Stamp) eq 2026-12-11 and time(Stamp) lt 12:00:00
+[pg] SELECT q."id", q."name", q."total", q."status", q."flags", q."note", q."created_at", q."day", q."at_time", q."ratio", q."score", q."uid", q."active", q."stamp", q."small", q."big", q."customer_id" FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1
+) AS q WHERE (CAST(q."stamp" AS date) IS NOT NULL AND CAST(q."stamp" AS date) = $2 AND CAST(q."stamp" AS time) IS NOT NULL AND CAST(q."stamp" AS time) < $3) ORDER BY q."id" LIMIT $4
+-- $1=base, $2=2026-12-11:DateOnly, $3=12:00:00:TimeOnly, $4=101:Int32
+[ms] SELECT q.[id], q.[name], q.[total], q.[status], q.[flags], q.[note], q.[created_at], q.[day], q.[at_time], q.[ratio], q.[score], q.[uid], q.[active], q.[stamp], q.[small], q.[big], q.[customer_id] FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM dbo.orders o WHERE o.tenant_id = @tenantId
+) AS q WHERE (CAST(q.[stamp] AS date) IS NOT NULL AND CAST(q.[stamp] AS date) = @p1 AND CAST(q.[stamp] AS time) IS NOT NULL AND CAST(q.[stamp] AS time) < @p2) ORDER BY q.[id] OFFSET 0 ROWS FETCH NEXT @p3 ROWS ONLY
+-- @tenantId=base, @p1=2026-12-11:DateOnly date, @p2=12:00:00:TimeOnly time(7), @p3=101:Int32 int
+
+## $filter=year(Created) eq 2026 and hour(Created) eq 8 and date(Created) eq 2026-12-11 and time(Created) gt 01:00:00
+[pg] SELECT q."id", q."name", q."total", q."status", q."flags", q."note", q."created_at", q."day", q."at_time", q."ratio", q."score", q."uid", q."active", q."stamp", q."small", q."big", q."customer_id" FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1
+) AS q WHERE (CAST(EXTRACT(YEAR FROM ((q."created_at") AT TIME ZONE 'UTC')) AS integer) = $2 AND CAST(EXTRACT(HOUR FROM ((q."created_at") AT TIME ZONE 'UTC')) AS integer) = $3 AND CAST(((q."created_at") AT TIME ZONE 'UTC') AS date) = $4 AND CAST(((q."created_at") AT TIME ZONE 'UTC') AS time) > $5) ORDER BY q."id" LIMIT $6
+-- $1=base, $2=2026:Int32, $3=8:Int32, $4=2026-12-11:DateOnly, $5=01:00:00:TimeOnly, $6=101:Int32
+[ms] SELECT q.[id], q.[name], q.[total], q.[status], q.[flags], q.[note], q.[created_at], q.[day], q.[at_time], q.[ratio], q.[score], q.[uid], q.[active], q.[stamp], q.[small], q.[big], q.[customer_id] FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM dbo.orders o WHERE o.tenant_id = @tenantId
+) AS q WHERE (DATEPART(year, SWITCHOFFSET(q.[created_at], '+00:00')) = @p1 AND DATEPART(hour, SWITCHOFFSET(q.[created_at], '+00:00')) = @p2 AND CAST(SWITCHOFFSET(q.[created_at], '+00:00') AS date) = @p3 AND CAST(SWITCHOFFSET(q.[created_at], '+00:00') AS time) > @p4) ORDER BY q.[id] OFFSET 0 ROWS FETCH NEXT @p5 ROWS ONLY
+-- @tenantId=base, @p1=2026:Int32 int, @p2=8:Int32 int, @p3=2026-12-11:DateOnly date, @p4=01:00:00:TimeOnly time(7), @p5=101:Int32 int
+
+## $filter=year(Day) eq 2026 and hour(At) eq 1
+[pg] SELECT q."id", q."name", q."total", q."status", q."flags", q."note", q."created_at", q."day", q."at_time", q."ratio", q."score", q."uid", q."active", q."stamp", q."small", q."big", q."customer_id" FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1
+) AS q WHERE (CAST(EXTRACT(YEAR FROM q."day") AS integer) IS NOT NULL AND CAST(EXTRACT(YEAR FROM q."day") AS integer) = $2 AND CAST(EXTRACT(HOUR FROM q."at_time") AS integer) IS NOT NULL AND CAST(EXTRACT(HOUR FROM q."at_time") AS integer) = $3) ORDER BY q."id" LIMIT $4
+-- $1=base, $2=2026:Int32, $3=1:Int32, $4=101:Int32
+[ms] SELECT q.[id], q.[name], q.[total], q.[status], q.[flags], q.[note], q.[created_at], q.[day], q.[at_time], q.[ratio], q.[score], q.[uid], q.[active], q.[stamp], q.[small], q.[big], q.[customer_id] FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM dbo.orders o WHERE o.tenant_id = @tenantId
+) AS q WHERE (DATEPART(year, q.[day]) IS NOT NULL AND DATEPART(year, q.[day]) = @p1 AND DATEPART(hour, q.[at_time]) IS NOT NULL AND DATEPART(hour, q.[at_time]) = @p2) ORDER BY q.[id] OFFSET 0 ROWS FETCH NEXT @p3 ROWS ONLY
+-- @tenantId=base, @p1=2026:Int32 int, @p2=1:Int32 int, @p3=101:Int32 int
+
+## $filter=Stamp eq @d&@d=2026-12-11T00:00:00-08:00
+[pg] SELECT q."id", q."name", q."total", q."status", q."flags", q."note", q."created_at", q."day", q."at_time", q."ratio", q."score", q."uid", q."active", q."stamp", q."small", q."big", q."customer_id" FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1
+) AS q WHERE (q."stamp" IS NOT NULL AND q."stamp" = $2) ORDER BY q."id" LIMIT $3
+-- $1=base, $2=2026-12-11T08:00:00:DateTime timestamp without time zone, $3=101:Int32
+[ms] SELECT q.[id], q.[name], q.[total], q.[status], q.[flags], q.[note], q.[created_at], q.[day], q.[at_time], q.[ratio], q.[score], q.[uid], q.[active], q.[stamp], q.[small], q.[big], q.[customer_id] FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM dbo.orders o WHERE o.tenant_id = @tenantId
+) AS q WHERE (q.[stamp] IS NOT NULL AND q.[stamp] = @p1) ORDER BY q.[id] OFFSET 0 ROWS FETCH NEXT @p2 ROWS ONLY
+-- @tenantId=base, @p1=2026-12-11T08:00:00:DateTime datetime2(7), @p2=101:Int32 int
+
+## $filter=Name eq @n&@n='abc'
+[pg] SELECT q."id", q."name", q."total", q."status", q."flags", q."note", q."created_at", q."day", q."at_time", q."ratio", q."score", q."uid", q."active", q."stamp", q."small", q."big", q."customer_id" FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1
+) AS q WHERE q."name" = $2 ORDER BY q."id" LIMIT $3
+-- $1=base, $2='abc':String character varying, $3=101:Int32
+[ms] SELECT q.[id], q.[name], q.[total], q.[status], q.[flags], q.[note], q.[created_at], q.[day], q.[at_time], q.[ratio], q.[score], q.[uid], q.[active], q.[stamp], q.[small], q.[big], q.[customer_id] FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM dbo.orders o WHERE o.tenant_id = @tenantId
+) AS q WHERE q.[name] = @p1 ORDER BY q.[id] OFFSET 0 ROWS FETCH NEXT @p2 ROWS ONLY
+-- @tenantId=base, @p1='abc':String nvarchar(100), @p2=101:Int32 int
+
+## $filter=Lines/any(l: l/Qty gt 1)
+[pg] SELECT q."id", q."name", q."total", q."status", q."flags", q."note", q."created_at", q."day", q."at_time", q."ratio", q."score", q."uid", q."active", q."stamp", q."small", q."big", q."customer_id" FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1
+) AS q WHERE EXISTS (SELECT 1 FROM (
+SELECT l.id, l.order_id, l.qty, l.product_id FROM lines l WHERE l.tenant_id = $2
+) AS l1 WHERE l1."order_id" = q."id" AND l1."qty" > $3) ORDER BY q."id" LIMIT $4
+-- $1=base, $2=base, $3=1:Int32 integer, $4=101:Int32
+[ms] SELECT q.[id], q.[name], q.[total], q.[status], q.[flags], q.[note], q.[created_at], q.[day], q.[at_time], q.[ratio], q.[score], q.[uid], q.[active], q.[stamp], q.[small], q.[big], q.[customer_id] FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM dbo.orders o WHERE o.tenant_id = @tenantId
+) AS q WHERE EXISTS (SELECT 1 FROM (
+SELECT l.id, l.order_id, l.qty, l.product_id FROM dbo.lines l WHERE l.tenant_id = @tenantId2
+) AS l1 WHERE l1.[order_id] = q.[id] AND l1.[qty] > @p1) ORDER BY q.[id] OFFSET 0 ROWS FETCH NEXT @p2 ROWS ONLY
+-- @tenantId=base, @tenantId2=base, @p1=1:Int32 int, @p2=101:Int32 int
+
+## $filter=Lines/all(l: l/Qty gt 1 and l/ProductId eq 100)
+[pg] SELECT q."id", q."name", q."total", q."status", q."flags", q."note", q."created_at", q."day", q."at_time", q."ratio", q."score", q."uid", q."active", q."stamp", q."small", q."big", q."customer_id" FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1
+) AS q WHERE NOT EXISTS (SELECT 1 FROM (
+SELECT l.id, l.order_id, l.qty, l.product_id FROM lines l WHERE l.tenant_id = $2
+) AS l1 WHERE l1."order_id" = q."id" AND NOT (l1."qty" > $3 AND l1."product_id" = $4)) ORDER BY q."id" LIMIT $5
+-- $1=base, $2=base, $3=1:Int32 integer, $4=100:Int64 bigint, $5=101:Int32
+[ms] SELECT q.[id], q.[name], q.[total], q.[status], q.[flags], q.[note], q.[created_at], q.[day], q.[at_time], q.[ratio], q.[score], q.[uid], q.[active], q.[stamp], q.[small], q.[big], q.[customer_id] FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM dbo.orders o WHERE o.tenant_id = @tenantId
+) AS q WHERE NOT EXISTS (SELECT 1 FROM (
+SELECT l.id, l.order_id, l.qty, l.product_id FROM dbo.lines l WHERE l.tenant_id = @tenantId2
+) AS l1 WHERE l1.[order_id] = q.[id] AND NOT (l1.[qty] > @p1 AND l1.[product_id] = @p2)) ORDER BY q.[id] OFFSET 0 ROWS FETCH NEXT @p3 ROWS ONLY
+-- @tenantId=base, @tenantId2=base, @p1=1:Int32 int, @p2=100:Int64 bigint, @p3=101:Int32 int
+
+## $filter=Lines/any()
+[pg] SELECT q."id", q."name", q."total", q."status", q."flags", q."note", q."created_at", q."day", q."at_time", q."ratio", q."score", q."uid", q."active", q."stamp", q."small", q."big", q."customer_id" FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1
+) AS q WHERE EXISTS (SELECT 1 FROM (
+SELECT l.id, l.order_id, l.qty, l.product_id FROM lines l WHERE l.tenant_id = $2
+) AS l1 WHERE l1."order_id" = q."id") ORDER BY q."id" LIMIT $3
+-- $1=base, $2=base, $3=101:Int32
+[ms] SELECT q.[id], q.[name], q.[total], q.[status], q.[flags], q.[note], q.[created_at], q.[day], q.[at_time], q.[ratio], q.[score], q.[uid], q.[active], q.[stamp], q.[small], q.[big], q.[customer_id] FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM dbo.orders o WHERE o.tenant_id = @tenantId
+) AS q WHERE EXISTS (SELECT 1 FROM (
+SELECT l.id, l.order_id, l.qty, l.product_id FROM dbo.lines l WHERE l.tenant_id = @tenantId2
+) AS l1 WHERE l1.[order_id] = q.[id]) ORDER BY q.[id] OFFSET 0 ROWS FETCH NEXT @p1 ROWS ONLY
+-- @tenantId=base, @tenantId2=base, @p1=101:Int32 int
+
+## $expand=Lines
+[pg] SELECT c1p."id", c1p."order_id", c1p."qty", c1p."product_id", c1p."oa_rn" FROM (SELECT c1."id", c1."order_id", c1."qty", c1."product_id", ROW_NUMBER() OVER (PARTITION BY c1."order_id" ORDER BY c1."id") AS "oa_rn" FROM (
+SELECT l.id, l.order_id, l.qty, l.product_id FROM lines l WHERE l.tenant_id = $2
+) AS c1 WHERE c1."order_id" IN (SELECT q."id" FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1
+) AS q ORDER BY q."id" LIMIT $3)) AS c1p WHERE c1p."oa_rn" <= $4 ORDER BY c1p."order_id", c1p."oa_rn" LIMIT $5;
+SELECT q."id", q."name", q."total", q."status", q."flags", q."note", q."created_at", q."day", q."at_time", q."ratio", q."score", q."uid", q."active", q."stamp", q."small", q."big", q."customer_id" FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1
+) AS q ORDER BY q."id" LIMIT $2
+-- $1=base, $2=base, $3=100:Int32, $4=100:Int64, $5=25001:Int64, $2=101:Int32
+[ms] SELECT c1p.[id], c1p.[order_id], c1p.[qty], c1p.[product_id], c1p.[oa_rn] FROM (SELECT c1.[id], c1.[order_id], c1.[qty], c1.[product_id], ROW_NUMBER() OVER (PARTITION BY c1.[order_id] ORDER BY c1.[id]) AS [oa_rn] FROM (
+SELECT l.id, l.order_id, l.qty, l.product_id FROM dbo.lines l WHERE l.tenant_id = @tenantId2
+) AS c1 WHERE c1.[order_id] IN (SELECT q.[id] FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM dbo.orders o WHERE o.tenant_id = @tenantId
+) AS q ORDER BY q.[id] OFFSET 0 ROWS FETCH NEXT @p1 ROWS ONLY)) AS c1p WHERE c1p.[oa_rn] <= @p2 ORDER BY c1p.[order_id], c1p.[oa_rn] OFFSET 0 ROWS FETCH NEXT @p3 ROWS ONLY;
+SELECT q.[id], q.[name], q.[total], q.[status], q.[flags], q.[note], q.[created_at], q.[day], q.[at_time], q.[ratio], q.[score], q.[uid], q.[active], q.[stamp], q.[small], q.[big], q.[customer_id] FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM dbo.orders o WHERE o.tenant_id = @tenantId
+) AS q ORDER BY q.[id] OFFSET 0 ROWS FETCH NEXT @p4 ROWS ONLY
+-- @tenantId=base, @tenantId2=base, @p1=100:Int32 int, @p2=100:Int64 bigint, @p3=25001:Int64 bigint, @p4=101:Int32 int
+
+## $select=Id&$expand=Lines($filter=Qty gt 1;$orderby=Qty desc;$top=2;$skip=1;$count=true;$select=Id;$expand=Product($select=Name)),Customer($select=Name)&$top=3
+[pg] SELECT c2."name", c2."id" FROM (
+SELECT p.id, p.name FROM products p
+) AS c2 WHERE c2."id" IN (SELECT c1p."product_id" FROM (SELECT c1."product_id", c1."order_id", ROW_NUMBER() OVER (PARTITION BY c1."order_id" ORDER BY c1."qty" DESC, c1."id") AS "oa_rn" FROM (
+SELECT l.id, l.order_id, l.qty, l.product_id FROM lines l WHERE l.tenant_id = $2
+) AS c1 WHERE c1."order_id" IN (SELECT q."id" FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1
+) AS q ORDER BY q."id" LIMIT $3) AND c1."qty" > $4) AS c1p WHERE c1p."oa_rn" > $5 AND c1p."oa_rn" <= $6) LIMIT $7;
+SELECT c1p."id", c1p."order_id", c1p."product_id", c1p."oa_rn", c1p."oa_cnt" FROM (SELECT c1."id", c1."order_id", c1."product_id", ROW_NUMBER() OVER (PARTITION BY c1."order_id" ORDER BY c1."qty" DESC, c1."id") AS "oa_rn", COUNT(*) OVER (PARTITION BY c1."order_id") AS "oa_cnt" FROM (
+SELECT l.id, l.order_id, l.qty, l.product_id FROM lines l WHERE l.tenant_id = $2
+) AS c1 WHERE c1."order_id" IN (SELECT q."id" FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1
+) AS q ORDER BY q."id" LIMIT $3) AND c1."qty" > $4) AS c1p WHERE (c1p."oa_rn" > $5 AND c1p."oa_rn" <= $6 OR c1p."oa_rn" = 1) ORDER BY c1p."order_id", c1p."oa_rn" LIMIT $7;
+SELECT c3."name", c3."id" FROM (
+SELECT c.id, c.name FROM customers c WHERE c.tenant_id = $2
+) AS c3 WHERE c3."id" IN (SELECT q."customer_id" FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1
+) AS q ORDER BY q."id" LIMIT $3) LIMIT $4;
+SELECT q."id", q."customer_id" FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1
+) AS q ORDER BY q."id" LIMIT $2
+-- $1=base, $2=base, $3=3:Int32, $4=1:Int32 integer, $5=1:Int64, $6=3:Int64, $7=25001:Int64, $2=base, $4=25001:Int64, $2=3:Int32
+[ms] SELECT c2.[name], c2.[id] FROM (
+SELECT p.id, p.name FROM dbo.products p
+) AS c2 WHERE c2.[id] IN (SELECT c1p.[product_id] FROM (SELECT c1.[product_id], c1.[order_id], ROW_NUMBER() OVER (PARTITION BY c1.[order_id] ORDER BY c1.[qty] DESC, c1.[id]) AS [oa_rn] FROM (
+SELECT l.id, l.order_id, l.qty, l.product_id FROM dbo.lines l WHERE l.tenant_id = @tenantId2
+) AS c1 WHERE c1.[order_id] IN (SELECT q.[id] FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM dbo.orders o WHERE o.tenant_id = @tenantId
+) AS q ORDER BY q.[id] OFFSET 0 ROWS FETCH NEXT @p1 ROWS ONLY) AND c1.[qty] > @p2) AS c1p WHERE c1p.[oa_rn] > @p3 AND c1p.[oa_rn] <= @p4) ORDER BY (SELECT NULL) OFFSET 0 ROWS FETCH NEXT @p5 ROWS ONLY;
+SELECT c1p.[id], c1p.[order_id], c1p.[product_id], c1p.[oa_rn], c1p.[oa_cnt] FROM (SELECT c1.[id], c1.[order_id], c1.[product_id], ROW_NUMBER() OVER (PARTITION BY c1.[order_id] ORDER BY c1.[qty] DESC, c1.[id]) AS [oa_rn], COUNT_BIG(*) OVER (PARTITION BY c1.[order_id]) AS [oa_cnt] FROM (
+SELECT l.id, l.order_id, l.qty, l.product_id FROM dbo.lines l WHERE l.tenant_id = @tenantId2
+) AS c1 WHERE c1.[order_id] IN (SELECT q.[id] FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM dbo.orders o WHERE o.tenant_id = @tenantId
+) AS q ORDER BY q.[id] OFFSET 0 ROWS FETCH NEXT @p1 ROWS ONLY) AND c1.[qty] > @p2) AS c1p WHERE (c1p.[oa_rn] > @p3 AND c1p.[oa_rn] <= @p4 OR c1p.[oa_rn] = 1) ORDER BY c1p.[order_id], c1p.[oa_rn] OFFSET 0 ROWS FETCH NEXT @p5 ROWS ONLY;
+SELECT c3.[name], c3.[id] FROM (
+SELECT c.id, c.name FROM dbo.customers c WHERE c.tenant_id = @tenantId3
+) AS c3 WHERE c3.[id] IN (SELECT q.[customer_id] FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM dbo.orders o WHERE o.tenant_id = @tenantId
+) AS q ORDER BY q.[id] OFFSET 0 ROWS FETCH NEXT @p1 ROWS ONLY) ORDER BY (SELECT NULL) OFFSET 0 ROWS FETCH NEXT @p5 ROWS ONLY;
+SELECT q.[id], q.[customer_id] FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM dbo.orders o WHERE o.tenant_id = @tenantId
+) AS q ORDER BY q.[id] OFFSET 0 ROWS FETCH NEXT @p1 ROWS ONLY
+-- @tenantId=base, @tenantId2=base, @p1=3:Int32 int, @p2=1:Int32 int, @p3=1:Int64 bigint, @p4=3:Int64 bigint, @p5=25001:Int64 bigint, @tenantId3=base
+
+## $expand=Customer($expand=Orders($select=Id,Stamp;$filter=Stamp lt 2026-12-12T00:00:00-08:00))
+[pg] SELECT c2p."id", c2p."stamp", c2p."customer_id", c2p."oa_rn" FROM (SELECT c2."id", c2."stamp", c2."customer_id", ROW_NUMBER() OVER (PARTITION BY c2."customer_id" ORDER BY c2."id") AS "oa_rn" FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1
+) AS c2 WHERE c2."customer_id" IN (SELECT c1."id" FROM (
+SELECT c.id, c.name FROM customers c WHERE c.tenant_id = $2
+) AS c1 WHERE c1."id" IN (SELECT q."customer_id" FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1
+) AS q ORDER BY q."id" LIMIT $3)) AND (c2."stamp" IS NOT NULL AND c2."stamp" < $4)) AS c2p WHERE c2p."oa_rn" <= $5 ORDER BY c2p."customer_id", c2p."oa_rn" LIMIT $6;
+SELECT c1."id", c1."name" FROM (
+SELECT c.id, c.name FROM customers c WHERE c.tenant_id = $2
+) AS c1 WHERE c1."id" IN (SELECT q."customer_id" FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1
+) AS q ORDER BY q."id" LIMIT $3) LIMIT $4;
+SELECT q."id", q."name", q."total", q."status", q."flags", q."note", q."created_at", q."day", q."at_time", q."ratio", q."score", q."uid", q."active", q."stamp", q."small", q."big", q."customer_id" FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1
+) AS q ORDER BY q."id" LIMIT $2
+-- $1=base, $2=base, $3=100:Int32, $4=2026-12-12T08:00:00:DateTime timestamp without time zone, $5=100:Int64, $6=25001:Int64, $4=25001:Int64, $2=101:Int32
+[ms] SELECT c2p.[id], c2p.[stamp], c2p.[customer_id], c2p.[oa_rn] FROM (SELECT c2.[id], c2.[stamp], c2.[customer_id], ROW_NUMBER() OVER (PARTITION BY c2.[customer_id] ORDER BY c2.[id]) AS [oa_rn] FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM dbo.orders o WHERE o.tenant_id = @tenantId
+) AS c2 WHERE c2.[customer_id] IN (SELECT c1.[id] FROM (
+SELECT c.id, c.name FROM dbo.customers c WHERE c.tenant_id = @tenantId2
+) AS c1 WHERE c1.[id] IN (SELECT q.[customer_id] FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM dbo.orders o WHERE o.tenant_id = @tenantId
+) AS q ORDER BY q.[id] OFFSET 0 ROWS FETCH NEXT @p1 ROWS ONLY)) AND (c2.[stamp] IS NOT NULL AND c2.[stamp] < @p2)) AS c2p WHERE c2p.[oa_rn] <= @p3 ORDER BY c2p.[customer_id], c2p.[oa_rn] OFFSET 0 ROWS FETCH NEXT @p4 ROWS ONLY;
+SELECT c1.[id], c1.[name] FROM (
+SELECT c.id, c.name FROM dbo.customers c WHERE c.tenant_id = @tenantId2
+) AS c1 WHERE c1.[id] IN (SELECT q.[customer_id] FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM dbo.orders o WHERE o.tenant_id = @tenantId
+) AS q ORDER BY q.[id] OFFSET 0 ROWS FETCH NEXT @p1 ROWS ONLY) ORDER BY (SELECT NULL) OFFSET 0 ROWS FETCH NEXT @p4 ROWS ONLY;
+SELECT q.[id], q.[name], q.[total], q.[status], q.[flags], q.[note], q.[created_at], q.[day], q.[at_time], q.[ratio], q.[score], q.[uid], q.[active], q.[stamp], q.[small], q.[big], q.[customer_id] FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM dbo.orders o WHERE o.tenant_id = @tenantId
+) AS q ORDER BY q.[id] OFFSET 0 ROWS FETCH NEXT @p5 ROWS ONLY
+-- @tenantId=base, @tenantId2=base, @p1=100:Int32 int, @p2=2026-12-12T08:00:00:DateTime datetime2(7), @p3=100:Int64 bigint, @p4=25001:Int64 bigint, @p5=101:Int32 int
+
+## $apply=groupby((Status),aggregate(Total with sum as Sum,$count as N))
+[pg] SELECT q."g0", q."a0", q."a1" FROM (SELECT b."status" AS "g0", SUM(b."total") AS "a0", COUNT(*) AS "a1" FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1
+) AS b GROUP BY b."status") AS q ORDER BY q."g0" LIMIT $2
+-- $1=base, $2=101:Int32
+[ms] SELECT q.[g0], q.[a0], q.[a1] FROM (SELECT b.[status] AS [g0], SUM(b.[total]) AS [a0], COUNT_BIG(*) AS [a1] FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM dbo.orders o WHERE o.tenant_id = @tenantId
+) AS b GROUP BY b.[status]) AS q ORDER BY q.[g0] OFFSET 0 ROWS FETCH NEXT @p1 ROWS ONLY
+-- @tenantId=base, @p1=101:Int32 int
+
+## $apply=filter(Stamp ge 2026-12-11T00:00:00Z)/groupby((Day),aggregate(Stamp with max as Last))
+[pg] SELECT q."g0", q."a0" FROM (SELECT b."day" AS "g0", MAX(b."stamp") AS "a0" FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1
+) AS b WHERE (b."stamp" IS NOT NULL AND b."stamp" >= $2) GROUP BY b."day") AS q ORDER BY q."g0" NULLS FIRST LIMIT $3
+-- $1=base, $2=2026-12-11T00:00:00:DateTime timestamp without time zone, $3=101:Int32
+[ms] SELECT q.[g0], q.[a0] FROM (SELECT b.[day] AS [g0], MAX(b.[stamp]) AS [a0] FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM dbo.orders o WHERE o.tenant_id = @tenantId
+) AS b WHERE (b.[stamp] IS NOT NULL AND b.[stamp] >= @p1) GROUP BY b.[day]) AS q ORDER BY q.[g0] OFFSET 0 ROWS FETCH NEXT @p2 ROWS ONLY
+-- @tenantId=base, @p1=2026-12-11T00:00:00:DateTime datetime2(7), @p2=101:Int32 int
+
+## $apply=aggregate(Total with average as Avg,Id with countdistinct as Ids)
+[pg] SELECT q."a0", q."a1" FROM (SELECT AVG(b."total") AS "a0", COUNT(DISTINCT b."id") AS "a1" FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1
+) AS b) AS q LIMIT $2
+-- $1=base, $2=101:Int32
+[ms] SELECT q.[a0], q.[a1] FROM (SELECT AVG(b.[total]) AS [a0], COUNT_BIG(DISTINCT b.[id]) AS [a1] FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM dbo.orders o WHERE o.tenant_id = @tenantId
+) AS b) AS q ORDER BY (SELECT NULL) OFFSET 0 ROWS FETCH NEXT @p1 ROWS ONLY
+-- @tenantId=base, @p1=101:Int32 int
+
+## $filter=cast(2026-12-11T00:00:00Z,Edm.DateTimeOffset) le Stamp
+[pg] error 400 NotSupported: Function 'cast' is not supported by this service. [$filter]
+[ms] error 400 NotSupported: Function 'cast' is not supported by this service. [$filter]
+
+## $filter=Stamp ge cast(2026-12-11T00:00:00-08:00,Edm.DateTimeOffset)
+[pg] error 400 NotSupported: Function 'cast' is not supported by this service. [$filter]
+[ms] error 400 NotSupported: Function 'cast' is not supported by this service. [$filter]
+
+## $filter=cast(Stamp,Edm.DateTimeOffset) le 2026-12-11T00:00:00Z
+[pg] error 400 NotSupported: Function 'cast' is not supported by this service. [$filter]
+[ms] error 400 NotSupported: Function 'cast' is not supported by this service. [$filter]
+
+## $filter=Stamp ge 2026-12-11
+[pg] error 400 TypeError: Cannot compare Edm.DateTimeOffset with an Edm.Date literal; use a DateTimeOffset such as 2026-12-11T00:00:00Z (position 19). [$filter]
+[ms] error 400 TypeError: Cannot compare Edm.DateTimeOffset with an Edm.Date literal; use a DateTimeOffset such as 2026-12-11T00:00:00Z (position 19). [$filter]
+
+## $filter=Stamp eq 'x'
+[pg] error 400 TypeError: Cannot compare Edm.DateTimeOffset with an Edm.String literal (position 12). [$filter]
+[ms] error 400 TypeError: Cannot compare Edm.DateTimeOffset with an Edm.String literal (position 12). [$filter]
+
+## $filter=fractionalseconds(Stamp) eq 0
+[pg] error 400 NotSupported: Function 'fractionalseconds' is not supported by this service. [$filter]
+[ms] error 400 NotSupported: Function 'fractionalseconds' is not supported by this service. [$filter]
+
+## $filter=Nope eq 1
+[pg] error 400 UnknownProperty: Property 'Nope' does not exist on TOrder. [$filter]
+[ms] error 400 UnknownProperty: Property 'Nope' does not exist on TOrder. [$filter]
+
+## $expand=Nope
+[pg] error 400 UnknownNavigation: 'Nope' is not a navigation property of TOrder. [$expand]
+[ms] error 400 UnknownNavigation: 'Nope' is not a navigation property of TOrder. [$expand]
+
+## $top=101
+[pg] error 400 LimitExceeded: $top must not exceed 100. [$top]
+[ms] error 400 LimitExceeded: $top must not exceed 100. [$top]
+

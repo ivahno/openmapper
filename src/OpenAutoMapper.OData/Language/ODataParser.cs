@@ -102,10 +102,11 @@ internal static class ODataParser
         IReadOnlyDictionary<string, string> aliases,
         ODataRequestKind kind,
         string? key,
-        ODataLimits limits)
+        ODataLimits limits,
+        ODataTimeZone? zone = null)
     {
         var root = Scope.Of(type);
-        var budget = new ExpressionBudget(limits);
+        var budget = new ExpressionBudget(limits) { DateTimeZone = zone };
         string? Get(string k) => options.TryGetValue(k, out var v) ? v : null;
         if (Get("format") is { } format && !System.Text.Ascii.EqualsIgnoreCase(format, "json")
             && !(format.Length >= 16 && System.Text.Ascii.EqualsIgnoreCase(format.AsSpan(0, 16), "application/json")))
@@ -170,6 +171,7 @@ internal static class ODataParser
             Expand = o.Expand,
             Key = kind == ODataRequestKind.Entity ? ParseKey(type, key ?? "") : null,
             Limits = limits,
+            DateTimeZone = zone,
         };
     }
 

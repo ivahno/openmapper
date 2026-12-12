@@ -168,6 +168,12 @@ public sealed class SqlServerDialect : ISqlDialect
             case ScalarFunction.Now:
                 w.Append("SYSDATETIMEOFFSET()");
                 break;
+            case ScalarFunction.LocalNow:
+                // The UTC clock plus the zone's offset (seconds): datetime2(7), as SYSDATETIMEOFFSET's precision.
+                w.Append("DATEADD(second, ");
+                arguments[0](w);
+                w.Append(", SYSUTCDATETIME())");
+                break;
             case ScalarFunction.Round:
                 w.Append("ROUND(");
                 arguments[0](w);
