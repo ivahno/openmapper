@@ -191,6 +191,18 @@ internal static class PostgresEmitter
                 continue;
             }
 
+            if (parameter.Json is { IsRows: true } rows && !parameter.IsTableType)
+            {
+                // 1.3.2 S5: a list of rows, sent as jsonb for jsonb_to_recordset(@p) AS r(<column> <type>, …).
+                if (JsonbParameter(method, statements, parameter, rows, report) is { } jsonb)
+                {
+                    created[parameter.Name] = ("string", $"NpgsqlDbType = {DbType}.Jsonb, ", jsonb);
+                    registry.Add(new RegistryParameter(parameter.Name, "jsonb", false, true));
+                }
+
+                continue;
+            }
+
             var value = Identifier(parameter.Name);
             var nullable = parameter.IsNullable;
             string clrType;
@@ -303,6 +315,400 @@ internal static class PostgresEmitter
         }
 
         return method.Sql;
+    }
+
+    /// <summary>
+    /// A list of rows (1.3.2 S5): every placeholder of it must be the argument of <c>jsonb_to_recordset</c> (or
+    /// <c>json_to_recordset</c>) with a column definition list, whose columns meet the row's members by name, ignoring
+    /// case and underscores. The JSON keys are the columns' names as PostgreSQL folds them, since jsonb_to_recordset
+    /// matches keys exactly (a key it doesn't find reads NULL). Returns the parameter's value, or null after reporting.
+    /// </summary>
+    private static string? JsonbParameter(MethodModel method, List<PgSqlText.Statement> statements, ParameterModel parameter, JsonListModel json, Action<DiagnosticDescriptor, string[]> report)
+    {
+        void Fail(string reason) => report(SqlDiagnostics.CollectionNotReadAsJson, new[] { method.QueryName, parameter.Name, reason });
+        if (json.Problem is { } problem)
+        {
+            report(SqlDiagnostics.UnsupportedParameterType, new[] { method.QueryName, parameter.Name, problem });
+            return null;
+        }
+
+        var row = json.ElementTypeName.Replace("global::", "");
+        var keys = new Dictionary<string, (string Key, bool Utc)>(StringComparer.Ordinal);
+        var ok = true;
+        foreach (var placeholder in statements.SelectMany(s => s.Placeholders).Where(p => string.Equals(p.Name, parameter.Name, StringComparison.OrdinalIgnoreCase)))
+        {
+            var columns = RecordsetColumns(method.Sql, placeholder.Start, placeholder.Name.Length + 1);
+            if (columns is null)
+            {
+                Fail($"is sent as jsonb, so the SQL must read it with jsonb_to_recordset({placeholder.Prefix}{placeholder.Name}) AS r(<column> <type>, …) and use it nowhere else (json_to_recordset reads json)");
+                return null;
+            }
+
+            foreach (var (name, type) in columns)
+            {
+                var member = json.Members.FirstOrDefault(m => SqlColumnNames.Match(m.Name, name));
+                if (member is null)
+                {
+                    Fail($"is a list of {row}, which has no member for column '{name}' of jsonb_to_recordset");
+                    ok = false;
+                    continue;
+                }
+
+                var utc = type.StartsWith("timestamptz", StringComparison.OrdinalIgnoreCase) || type.IndexOf("with time zone", StringComparison.OrdinalIgnoreCase) >= 0;
+                if (keys.TryGetValue(member.Name, out var other) && other.Utc != utc && member.Kind == ClrKind.DateTime)
+                {
+                    Fail($"has member '{row}.{member.Name}' read as timestamptz and as timestamp; jsonb holds one value for it, an instant or a wall-clock time");
+                    ok = false;
+                    continue;
+                }
+
+                if (keys.TryGetValue(member.Name, out var known) && known.Key != name)
+                {
+                    Fail($"has member '{row}.{member.Name}' read under two names ('{known.Key}' and '{name}'); jsonb holds one key for it");
+                    ok = false;
+                    continue;
+                }
+
+                keys[member.Name] = (name, utc);
+            }
+        }
+
+        foreach (var member in json.Members.Where(m => !keys.ContainsKey(m.Name)))
+        {
+            Fail($"has member '{row}.{member.Name}' that no jsonb_to_recordset column reads; read it or mark it [SqlIgnore]");
+            ok = false;
+        }
+
+        if (!ok)
+        {
+            return null;
+        }
+
+        var writer = JsonItemWriter(json, parameter.Name, m => keys[m.Name].Key, _ => false, m => keys[m.Name].Utc);
+        return $"global::OpenAutoMapper.Sql.SqlJson.Array({Identifier(parameter.Name)}{(parameter.IsNullable ? "!" : "")}, {writer}, \"{parameter.Name}\")";
+    }
+
+    /// <summary>
+    /// The column definition list of <c>jsonb_to_recordset(&lt;placeholder&gt;) [AS] alias(name type, …)</c> around the
+    /// placeholder at <paramref name="start"/>: names as PostgreSQL folds them (unquoted ones in lower case), types as
+    /// written; null when the placeholder isn't such an argument.
+    /// </summary>
+    private static readonly char[] _whitespace = [' ', '\t', '\r', '\n'];
+
+    internal static List<(string Name, string Type)>? RecordsetColumns(string sql, int start, int length)
+    {
+        // Before the placeholder: "jsonb_to_recordset(" (json_to_recordset takes json; the list is sent as jsonb).
+        var comments = Comments(sql);
+        var i = SkipBack(sql, start - 1, comments);
+        if (i < 0 || sql[i] != '(')
+        {
+            return null;
+        }
+
+        i = SkipBack(sql, i - 1, comments);
+        var end = i + 1;
+        while (i >= 0 && (char.IsLetterOrDigit(sql[i]) || sql[i] == '_'))
+        {
+            i--;
+        }
+
+        if (!sql.Substring(i + 1, end - i - 1).Equals("jsonb_to_recordset", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        // After it: an optional ::jsonb, ')', an optional AS, an optional alias, then the definition list.
+        var j = Skip(sql, start + length, comments);
+        if (j + 1 < sql.Length && sql[j] == ':' && sql[j + 1] == ':')
+        {
+            j = Skip(sql, j + 2, comments);
+            var typeStart = j;
+            while (j < sql.Length && (char.IsLetterOrDigit(sql[j]) || sql[j] == '_'))
+            {
+                j++;
+            }
+
+            if (!sql.Substring(typeStart, j - typeStart).Equals("jsonb", StringComparison.OrdinalIgnoreCase))
+            {
+                return null;
+            }
+
+            j = Skip(sql, j, comments);
+        }
+
+        if (j >= sql.Length || sql[j] != ')')
+        {
+            return null;
+        }
+
+        j = Skip(sql, j + 1, comments);
+        if (Word(sql, j) is { } word && word.Equals("as", StringComparison.OrdinalIgnoreCase))
+        {
+            j = Skip(sql, j + 2, comments);
+        }
+
+        if (j < sql.Length && sql[j] == '"')
+        {
+            j = QuotedEnd(sql, j);
+            if (j < 0)
+            {
+                return null;
+            }
+
+            j = Skip(sql, j, comments);
+        }
+        else if (Word(sql, j) is { } alias)
+        {
+            j = Skip(sql, j + alias.Length, comments);
+        }
+
+        if (j >= sql.Length || sql[j] != '(')
+        {
+            return null;
+        }
+
+        // The definitions, split at the commas outside parentheses, quotes and comments.
+        var items = new List<string>();
+        var item = new StringBuilder();
+        var depth = 0;
+        for (j++; j < sql.Length; j++)
+        {
+            var c = sql[j];
+            if (comments[j])
+            {
+                j = Skip(sql, j, comments) - 1;
+                item.Append(' ');
+            }
+            else if (c == '"')
+            {
+                var close = QuotedEnd(sql, j);
+                if (close < 0)
+                {
+                    return null;
+                }
+
+                item.Append(sql, j, close - j);
+                j = close - 1;
+            }
+            else if (c == '(')
+            {
+                depth++;
+                item.Append(c);
+            }
+            else if (c == ')' && depth > 0)
+            {
+                depth--;
+                item.Append(c);
+            }
+            else if (c == ')' || c == ',' && depth == 0)
+            {
+                items.Add(item.ToString().Trim());
+                item.Clear();
+                if (c == ')')
+                {
+                    break;
+                }
+            }
+            else
+            {
+                item.Append(c);
+            }
+        }
+
+        if (j >= sql.Length)
+        {
+            return null;
+        }
+
+        var columns = new List<(string, string)>();
+        foreach (var definition in items)
+        {
+            string name;
+            string type;
+            if (definition.StartsWith("\"", StringComparison.Ordinal))
+            {
+                var close = QuotedEnd(definition, 0);
+                if (close < 0)
+                {
+                    return null;
+                }
+
+                name = definition.Substring(1, close - 2).Replace("\"\"", "\"");
+                type = definition.Substring(close).Trim();
+            }
+            else
+            {
+                var space = definition.IndexOfAny(_whitespace);
+                if (space < 0)
+                {
+                    return null;
+                }
+
+                // PostgreSQL folds an unquoted name to lower case, ASCII letters only.
+                name = new string(definition.Substring(0, space).Select(ch => ch is >= 'A' and <= 'Z' ? (char)(ch + 32) : ch).ToArray());
+                type = definition.Substring(space + 1).Trim();
+            }
+
+            if (name.Length == 0 || type.Length == 0)
+            {
+                return null;
+            }
+
+            columns.Add((name, type));
+        }
+
+        return columns.Count == 0 ? null : columns;
+    }
+
+    /// <summary>The index after whitespace and comments from <paramref name="i"/>.</summary>
+    private static int Skip(string sql, int i, bool[] comments)
+    {
+        while (i < sql.Length && (char.IsWhiteSpace(sql[i]) || comments[i]))
+        {
+            i++;
+        }
+
+        return i;
+    }
+
+    /// <summary>The index before whitespace and comments ending at <paramref name="i"/>.</summary>
+    private static int SkipBack(string sql, int i, bool[] comments)
+    {
+        while (i >= 0 && (char.IsWhiteSpace(sql[i]) || comments[i]))
+        {
+            i--;
+        }
+
+        return i;
+    }
+
+    /// <summary>
+    /// Which characters of <paramref name="sql"/> are in comments (<c>--</c> to the line's end, <c>/* */</c> nested), from
+    /// one forward scan that also steps over string literals (<c>'…'</c>, <c>E'…'</c> with backslash escapes),
+    /// quoted identifiers (<c>"…"</c>) and dollar quotes (<c>$tag$…$tag$</c>), so a <c>--</c> inside them isn't one.
+    /// </summary>
+    internal static bool[] Comments(string sql)
+    {
+        var comment = new bool[sql.Length];
+        var i = 0;
+        while (i < sql.Length)
+        {
+            var c = sql[i];
+            var next = i + 1 < sql.Length ? sql[i + 1] : '\0';
+            if (c == '-' && next == '-')
+            {
+                while (i < sql.Length && sql[i] != '\n')
+                {
+                    comment[i++] = true;
+                }
+            }
+            else if (c == '/' && next == '*')
+            {
+                var depth = 0;
+                do
+                {
+                    if (i + 1 < sql.Length && sql[i] == '/' && sql[i + 1] == '*')
+                    {
+                        depth++;
+                        comment[i++] = true;
+                    }
+                    else if (i + 1 < sql.Length && sql[i] == '*' && sql[i + 1] == '/')
+                    {
+                        depth--;
+                        comment[i++] = true;
+                    }
+
+                    comment[i++] = true;
+                }
+                while (i < sql.Length && depth > 0);
+            }
+            else if (c == '\'' || c == '"')
+            {
+                var escapes = c == '\'' && i > 0 && (sql[i - 1] == 'E' || sql[i - 1] == 'e') && (i < 2 || !char.IsLetterOrDigit(sql[i - 2]) && sql[i - 2] != '_');
+                for (i++; i < sql.Length; i++)
+                {
+                    if (escapes && sql[i] == '\\')
+                    {
+                        i++;
+                    }
+                    else if (sql[i] == c)
+                    {
+                        if (i + 1 < sql.Length && sql[i + 1] == c)
+                        {
+                            i++;
+                        }
+                        else
+                        {
+                            break;
+                        }
+                    }
+                }
+
+                i++;
+            }
+            else if (c == '$' && DollarTag(sql, i) is { } tag)
+            {
+                var end = sql.IndexOf(tag, i + tag.Length, StringComparison.Ordinal);
+                i = end < 0 ? sql.Length : end + tag.Length;
+            }
+            else
+            {
+                i++;
+            }
+        }
+
+        return comment;
+    }
+
+    /// <summary>The dollar-quote tag (<c>$$</c>, <c>$tag$</c>) at <paramref name="i"/>, or null (a placeholder <c>$1</c> isn't one).</summary>
+    private static string? DollarTag(string sql, int i)
+    {
+        // After an identifier character (as PgSqlText counts them: letters, digits, '_', '$', U+0080 and up) a '$' is
+        // part of the name, not a dollar quote.
+        if (i > 0 && (char.IsLetterOrDigit(sql[i - 1]) || sql[i - 1] is '_' or '$' || sql[i - 1] >= '\u0080'))
+        {
+            return null;
+        }
+
+        var j = i + 1;
+        while (j < sql.Length && (char.IsLetter(sql[j]) || sql[j] == '_' || j > i + 1 && char.IsDigit(sql[j])))
+        {
+            j++;
+        }
+
+        return j < sql.Length && sql[j] == '$' ? sql.Substring(i, j - i + 1) : null;
+    }
+
+    /// <summary>The bare identifier at <paramref name="i"/>, or null.</summary>
+    private static string? Word(string sql, int i)
+    {
+        var from = i;
+        while (i < sql.Length && (char.IsLetterOrDigit(sql[i]) || sql[i] == '_'))
+        {
+            i++;
+        }
+
+        return i > from && !char.IsDigit(sql[from]) ? sql.Substring(from, i - from) : null;
+    }
+
+    /// <summary>The index after the quoted identifier starting at <paramref name="i"/> ("" escapes a quote), or -1.</summary>
+    private static int QuotedEnd(string text, int i)
+    {
+        for (i++; i < text.Length; i++)
+        {
+            if (text[i] == '"')
+            {
+                if (i + 1 < text.Length && text[i + 1] == '"')
+                {
+                    i++;
+                    continue;
+                }
+
+                return i + 1;
+            }
+        }
+
+        return -1;
     }
 
     /// <summary>

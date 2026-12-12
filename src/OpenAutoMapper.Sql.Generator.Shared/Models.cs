@@ -60,7 +60,15 @@ internal sealed record ElementModel(
 internal sealed record MemberModel(string Name, ClrKind Kind, string TypeName, bool IsNullable, bool NullableKnown, bool IsIgnored = false, bool HasDefaultValue = false, ClrKind ElementKind = ClrKind.Unsupported, bool IsComputed = false, bool IsNavigation = false, bool IgnoredAsNavigation = false, bool IsRequired = false);
 
 /// <summary>A method parameter. <see cref="ElementKind"/> is the element kind of a collection (array) parameter.</summary>
-internal sealed record ParameterModel(string Name, ClrKind Kind, string TypeName, bool IsNullable, string? SqlParamStoreType, bool IsTableType, string? EnumUnderlying, ClrKind ElementKind = ClrKind.Unsupported);
+internal sealed record ParameterModel(string Name, ClrKind Kind, string TypeName, bool IsNullable, string? SqlParamStoreType, bool IsTableType, string? EnumUnderlying, ClrKind ElementKind = ClrKind.Unsupported, JsonListModel? Json = null);
+
+/// <summary>
+/// A collection parameter without a table type (1.3.2 S5): a list of scalars (<see cref="IsRows"/> false, of
+/// <see cref="ScalarKind"/>) or of rows (<see cref="Members"/>, the row type's public readable properties less
+/// <c>[SqlIgnore]</c>), sent as one JSON array (SQL Server; PostgreSQL: an array, or jsonb for rows).
+/// <see cref="Problem"/> says why it can't be sent, when it can't.
+/// </summary>
+internal sealed record JsonListModel(string ElementTypeName, ClrKind ScalarKind, bool ScalarNullable, bool IsRows, EquatableArray<MemberModel> Members, string? Problem);
 
 /// <summary>CLR shapes the generator can read and write.</summary>
 internal enum ClrKind
@@ -117,12 +125,15 @@ internal readonly struct EquatableArray<T> : IEquatable<EquatableArray<T>>, IEnu
 {
     public static readonly EquatableArray<T> Empty = new(ImmutableArray<T>.Empty);
 
+    private readonly ImmutableArray<T> _items;
+
     public EquatableArray(ImmutableArray<T> items)
     {
-        Items = items.IsDefault ? ImmutableArray<T>.Empty : items;
+        _items = items;
     }
 
-    public ImmutableArray<T> Items { get; }
+    /// <summary>The items; none for <c>default</c>, so a record field left at its default compares and enumerates.</summary>
+    public ImmutableArray<T> Items => _items.IsDefault ? ImmutableArray<T>.Empty : _items;
 
     public int Count => Items.Length;
 

@@ -25,6 +25,21 @@ internal sealed record ResultColumn(string Name, string? StoreType, bool? Nullab
 
 internal sealed record BoundError(string Id, EquatableArray<string> Arguments);
 
+/// <summary>
+/// A column of an <c>OPENJSON(@variable) WITH (…)</c> clause (1.3.2 S5): its declared type, its path as written (null when
+/// the WITH column gives none, which reads <c>$.&lt;name&gt;</c>), and whether it is <c>AS JSON</c>.
+/// </summary>
+internal sealed record JsonColumn(string Name, string? Type, string? Path, bool AsJson);
+
+/// <summary>
+/// One <c>OPENJSON(@variable)</c> table source, the <paramref name="Index"/>th in the SQL: <paramref name="HasWith"/> false
+/// when it has no WITH clause; <paramref name="RowPattern"/> its second argument ("?" when it isn't a literal).
+/// </summary>
+internal sealed record JsonUse(string Variable, bool HasWith, EquatableArray<JsonColumn> Columns, string? RowPattern = null, int Index = 0);
+
+/// <summary>A column of the <paramref name="Use"/>th <c>OPENJSON(@variable) WITH</c> compared with or assigned to a table column of <paramref name="StoreType"/>.</summary>
+internal sealed record JsonMeet(string Variable, string Column, string StoreType, int Use = 0);
+
 internal sealed record NamedText(string Name, string Text);
 
 /// <summary>A variable reference in the SQL text ("@tenantId" at <see cref="Start"/>, <see cref="Length"/> characters).</summary>
@@ -56,8 +71,20 @@ internal sealed record BoundSql(
     bool HasDataModification,
     bool RowCountApplies,
     string? RewrittenSql,
-    BaseQuery? Base = null)
+    BaseQuery? Base = null,
+    EquatableArray<JsonUse> JsonUses = default,
+    EquatableArray<JsonMeet> JsonMeets = default,
+    EquatableArray<string> OtherVariableUses = default)
 {
+    /// <summary>The OPENJSON sources reading <paramref name="variable"/>.</summary>
+    public IEnumerable<JsonUse> JsonUsesOf(string variable) => JsonUses.Where(u => string.Equals(u.Variable, variable, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>The table column types each WITH column of OPENJSON(@variable) meets.</summary>
+    public IEnumerable<JsonMeet> JsonMeetsOf(string variable) => JsonMeets.Where(m => string.Equals(m.Variable, variable, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>Whether <paramref name="variable"/> appears anywhere but as OPENJSON's first argument.</summary>
+    public bool UsedOutsideOpenJson(string variable) => OtherVariableUses.Contains(variable, StringComparer.OrdinalIgnoreCase);
+
     /// <summary>A [SqlReader]: no SQL; the columns are the members of T, resolved by name at runtime.</summary>
     public static BoundSql Reader { get; } = Failed("", null) with { Shape = ResultShape.Unknown };
 
@@ -77,7 +104,10 @@ internal sealed record BoundSql(
             r.HasDataModification,
             r.RowCountApplies,
             r.RewrittenSql,
-            r.Base);
+            r.Base,
+            EquatableArray<JsonUse>.From(r.JsonUses),
+            EquatableArray<JsonMeet>.From(r.JsonMeets.Distinct()),
+            EquatableArray<string>.From(r.OtherVariableUses.OrderBy(v => v, StringComparer.OrdinalIgnoreCase)));
 
     public static BoundSql Failed(string sql, string? failure) =>
         new(sql, null, failure, EquatableArray<BoundError>.Empty, EquatableArray<string>.Empty, EquatableArray<NamedText>.Empty,
@@ -160,6 +190,15 @@ internal sealed class BindResult
 
     /// <summary>The batch as the base query of a SqlSource&lt;T&gt;.</summary>
     public BaseQuery? Base { get; set; }
+
+    /// <summary>Every OPENJSON(@variable) table source (1.3.2 S5), in order.</summary>
+    public List<JsonUse> JsonUses { get; } = new();
+
+    /// <summary>The table column types each OPENJSON WITH column meets.</summary>
+    public List<JsonMeet> JsonMeets { get; } = new();
+
+    /// <summary>Variables used anywhere but as OPENJSON's first argument.</summary>
+    public HashSet<string> OtherVariableUses { get; } = new(StringComparer.OrdinalIgnoreCase);
 }
 
 /// <summary>
@@ -529,13 +568,17 @@ internal static class SqlBinder
 
     private sealed class Entry
     {
-        public Entry(Source source, bool nullable)
+        public Entry(Source source, bool nullable, JsonUse? json = null)
         {
             Source = source;
             Nullable = nullable;
+            Json = json;
         }
 
         public Source Source { get; }
+
+        /// <summary>An OPENJSON(@variable) source: unknown to binding as before, known to the JSON checks only.</summary>
+        public JsonUse? Json { get; }
 
         /// <summary>The outer side of an outer join (or OUTER APPLY): its columns can be null.</summary>
         public bool Nullable { get; }
@@ -716,6 +759,8 @@ internal static class SqlBinder
         private readonly HashSet<string> _ctes = new(StringComparer.OrdinalIgnoreCase);
         private readonly List<Scope> _scopes = new();
         private Entry? _target;
+        private readonly HashSet<VariableReference> _jsonArguments = new();
+        private readonly Dictionary<QuerySpecification, (JsonUse Use, string Column)?[]> _jsonSelects = new();
         private bool _insertedNullable;
         private bool _deletedNullable;
 
@@ -748,6 +793,13 @@ internal static class SqlBinder
         {
             var scope = Push();
             RegisterFrom(scope, node.FromClause);
+            if (_context.Result.JsonUses.Count > 0)
+            {
+                _jsonSelects[node] = node.SelectElements
+                    .Select(e => e is SelectScalarExpression scalar ? JsonColumnOf(scalar.Expression) : null)
+                    .ToArray();
+            }
+
             if (_isResult && ReferenceEquals(node, _resultQuery))
             {
                 CollectResult(node.SelectElements, _resultIsUnion);
@@ -784,8 +836,24 @@ internal static class SqlBinder
         {
             var scope = Push();
             _target = ResolveTarget(scope, node.Target, null);
+            var target = _target;
             BindInsert(node.Columns, node.InsertSource);
             base.ExplicitVisit(node);
+
+            // INSERT … SELECT j.a, … FROM OPENJSON(@p) WITH (…) AS j: each WITH column meets its target column.
+            if (target is { Source.IsKnown: true } && node.InsertSource is SelectInsertSource select
+                && FirstQuery(select.Select) is { } query && _jsonSelects.TryGetValue(query, out var selected))
+            {
+                for (var i = 0; i < selected.Length && i < node.Columns.Count; i++)
+                {
+                    if (selected[i] is { } json && LastIdentifier(node.Columns[i]) is { } name
+                        && _context.TryGetColumn(target.Source, name, out var type, out _) && type is not null)
+                    {
+                        _context.Result.JsonMeets.Add(new JsonMeet(json.Use.Variable, json.Column, type, json.Use.Index));
+                    }
+                }
+            }
+
             Pop();
         }
 
@@ -833,6 +901,11 @@ internal static class SqlBinder
         public override void ExplicitVisit(VariableReference node)
         {
             _context.NoteVariable(node.Name);
+            if (!_jsonArguments.Contains(node))
+            {
+                _context.Result.OtherVariableUses.Add(node.Name);
+            }
+
             base.ExplicitVisit(node);
         }
 
@@ -846,6 +919,8 @@ internal static class SqlBinder
         {
             Bind(node.FirstExpression, node.SecondExpression);
             Bind(node.SecondExpression, node.FirstExpression);
+            Meet(node.FirstExpression, node.SecondExpression);
+            Meet(node.SecondExpression, node.FirstExpression);
             base.ExplicitVisit(node);
         }
 
@@ -872,6 +947,14 @@ internal static class SqlBinder
             }
 
             base.ExplicitVisit(node);
+
+            // x IN (SELECT value FROM OPENJSON(@p) WITH (value … '$')): the subquery's column meets x.
+            if (FirstQuery(node.Subquery?.QueryExpression) is { } query && _jsonSelects.TryGetValue(query, out var selected)
+                && selected.Length == 1 && selected[0] is { } json
+                && Unwrap(node.Expression) is ColumnReferenceExpression column && ResolveColumn(column, out var type, out _) && type is not null)
+            {
+                _context.Result.JsonMeets.Add(new JsonMeet(json.Use.Variable, json.Column, type, json.Use.Index));
+            }
         }
 
         public override void ExplicitVisit(TopRowFilter node)
@@ -928,6 +1011,59 @@ internal static class SqlBinder
             {
                 _context.AddBinding(variable.Name, type);
             }
+            else if (type is not null && JsonColumnOf(value) is { } json)
+            {
+                _context.Result.JsonMeets.Add(new JsonMeet(json.Use.Variable, json.Column, type, json.Use.Index));
+            }
+        }
+
+        /// <summary>A WITH column of an OPENJSON source compared with a typed table column.</summary>
+        private void Meet(ScalarExpression? jsonSide, ScalarExpression? otherSide)
+        {
+            if (JsonColumnOf(jsonSide) is { } json && Unwrap(otherSide) is ColumnReferenceExpression other
+                && ResolveColumn(other, out var type, out _) && type is not null)
+            {
+                _context.Result.JsonMeets.Add(new JsonMeet(json.Use.Variable, json.Column, type, json.Use.Index));
+            }
+        }
+
+        /// <summary>
+        /// The OPENJSON WITH column an expression reads: qualified by the source's alias, or unqualified in a scope whose
+        /// only source that may hold the name is an OPENJSON one (innermost scope first).
+        /// </summary>
+        private (JsonUse Use, string Column)? JsonColumnOf(ScalarExpression? expression)
+        {
+            if (_context.Result.JsonUses.Count == 0
+                || Unwrap(expression) is not ColumnReferenceExpression { ColumnType: ColumnType.Regular, MultiPartIdentifier: { } parts })
+            {
+                return null;
+            }
+
+            var name = parts.Identifiers[parts.Identifiers.Count - 1].Value;
+            if (parts.Identifiers.Count >= 2)
+            {
+                var entry = Lookup(parts.Identifiers[parts.Identifiers.Count - 2].Value);
+                var column = entry?.Json?.Columns.FirstOrDefault(c => Same(c.Name, name));
+                return column is null ? null : (entry!.Json!, column.Name);
+            }
+
+            for (var i = _scopes.Count - 1; i >= 0; i--)
+            {
+                var holders = _scopes[i].Entries
+                    .Where(e => e.Json is { } use ? use.Columns.Any(c => Same(c.Name, name)) : !e.Source.IsKnown || _context.TryGetColumn(e.Source, name, out _, out _))
+                    .ToList();
+                if (holders.Count == 1 && holders[0].Json is { } only)
+                {
+                    return (only, only.Columns.First(c => Same(c.Name, name)).Name);
+                }
+
+                if (holders.Count > 0)
+                {
+                    return null;
+                }
+            }
+
+            return null;
         }
 
         private void BindInsert(IList<ColumnReferenceExpression> columns, InsertSource? source)
@@ -1071,6 +1207,19 @@ internal static class SqlBinder
                     }
 
                     Add(scope, variable.Alias?.Value ?? variableName, new Entry(source, nullable));
+                    break;
+                case OpenJsonTableReference openJson when Unwrap(openJson.Variable) is VariableReference jsonVariable:
+                    var use = new JsonUse(jsonVariable.Name, openJson.SchemaDeclarationItems.Count > 0, EquatableArray<JsonColumn>.From(
+                        openJson.SchemaDeclarationItems.Select(i => new JsonColumn(
+                            i.ColumnDefinition.ColumnIdentifier.Value,
+                            TypeText(i.ColumnDefinition.DataType),
+                            (i.Mapping as StringLiteral)?.Value,
+                            i is SchemaDeclarationItemOpenjson { AsJson: true }))),
+                        openJson.RowPattern is null ? null : (openJson.RowPattern as StringLiteral)?.Value ?? "?",
+                        _context.Result.JsonUses.Count);
+                    _context.Result.JsonUses.Add(use);
+                    _jsonArguments.Add((VariableReference)Unwrap(openJson.Variable)!);
+                    Add(scope, openJson.Alias?.Value ?? "", new Entry(Source.Unknown, nullable, use));
                     break;
                 case TableReferenceWithAlias aliased:
                     Add(scope, aliased.Alias?.Value ?? "", new Entry(Source.Unknown, nullable));

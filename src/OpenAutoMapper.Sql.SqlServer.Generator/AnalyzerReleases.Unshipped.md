@@ -11,3 +11,4 @@ OMSQL023 | OpenAutoMapper.Sql | Error | Base query is not a single SELECT
 OMSQL024 | OpenAutoMapper.Sql | Error | Base query sorts, pages or redirects its rows
 OMSQL025 | OpenAutoMapper.Sql | Error | [SqlIgnore] on a member of a SqlSource<T> view model
 OMSQL026 | OpenAutoMapper.Sql | Disabled | Navigation-shaped member left unbound
+OMSQL027 | OpenAutoMapper.Sql | Error | List parameter not read as its JSON

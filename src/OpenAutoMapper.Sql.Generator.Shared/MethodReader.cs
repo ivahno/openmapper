@@ -272,7 +272,71 @@ internal static class MethodReader
             (kind, elementKind) = collection;
         }
 
-        return new ParameterModel(parameter.Name, kind, typeName, nullable, storeType, isTable, underlying, elementKind);
+        var json = !isTable && CollectionElement(parameter.Type) is { } element ? JsonList(element, rules) : null;
+        return new ParameterModel(parameter.Name, kind, typeName, nullable, storeType, isTable, underlying, elementKind, json);
+    }
+
+    /// <summary>The kinds a list sent as JSON holds, as values or as a row's members (1.3.2 S5).</summary>
+    internal static bool IsJsonKind(ClrKind kind) =>
+        kind is ClrKind.String or ClrKind.Int32 or ClrKind.Int64 or ClrKind.Decimal or ClrKind.Guid or ClrKind.DateTime or ClrKind.DateOnly;
+
+    /// <summary>A list's element as JSON: a scalar of <see cref="IsJsonKind"/>, or a class or record of such members.</summary>
+    private static JsonListModel? JsonList(ITypeSymbol element, IProviderRules rules)
+    {
+        var (kind, typeName, nullable, _, _) = Classify(element, rules.UnsignedIntegers);
+        if (IsJsonKind(kind))
+        {
+            return new JsonListModel(typeName, kind, nullable, false, EquatableArray<MemberModel>.Empty, null);
+        }
+
+        if (element is not INamedTypeSymbol { TypeKind: TypeKind.Class } row || kind != ClrKind.Unsupported)
+        {
+            return null;
+        }
+
+        var members = new List<MemberModel>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        string? problem = null;
+
+        // [SqlIgnore] on a positional record's parameter (the property it declares doesn't carry the attribute).
+        foreach (var constructor in row.InstanceConstructors)
+        {
+            foreach (var p in constructor.Parameters.Where(p => p.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == SqlNames.SqlIgnoreAttribute)))
+            {
+                seen.Add(p.Name);
+            }
+        }
+
+        for (var type = row; type is not null && type.SpecialType != SpecialType.System_Object; type = type.BaseType)
+        {
+            foreach (var property in type.GetMembers().OfType<IPropertySymbol>())
+            {
+                if (property.IsStatic || property.IsIndexer || property.GetMethod is null
+                    || property.DeclaredAccessibility != Microsoft.CodeAnalysis.Accessibility.Public
+                    || property.GetMethod.DeclaredAccessibility != Microsoft.CodeAnalysis.Accessibility.Public
+                    || !seen.Add(property.Name)
+                    || property.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == SqlNames.SqlIgnoreAttribute))
+                {
+                    continue;
+                }
+
+                var member = Member(property.Name, property.Type, rules);
+                if (!IsJsonKind(member.Kind))
+                {
+                    problem ??= $"member '{property.Name}' of '{row.Name}' is {property.Type.ToDisplayString()}; a row sent as JSON holds string, int, long, decimal, Guid, DateTime and DateOnly members (mark others [SqlIgnore])";
+                    continue;
+                }
+
+                members.Add(member);
+            }
+        }
+
+        if (members.Count == 0)
+        {
+            problem ??= $"'{row.Name}' has no public readable member to send";
+        }
+
+        return new JsonListModel(row.WithNullableAnnotation(NullableAnnotation.NotAnnotated).ToDisplayString(SqlNames.TypeFormat), ClrKind.Unsupported, false, true, EquatableArray<MemberModel>.From(members), problem);
     }
 
     /// <summary>The element type of an array or of a generic list or sequence, or null.</summary>

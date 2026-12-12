@@ -238,6 +238,49 @@ public static partial Task<IReadOnlyList<IdSku>> ItemsInAsync(this ISqlSession s
     [SqlParam("dbo.IntList", IsTableType = true)] IEnumerable<int> ids, CancellationToken cancellationToken);
 ```
 
+- **Lists without a table type** (1.3.2): a parameter of type `IEnumerable<T>`, `IReadOnlyList<T>`,
+  `IReadOnlyCollection<T>`, `List<T>` or `T[]`
+  without `IsTableType` is sent as one `nvarchar(max)` JSON array, which the SQL reads with `OPENJSON(@p) WITH (…)`.
+  `T` is `string`, `int`, `long`, `decimal`, `Guid`, `DateTime` or `DateOnly` (nullable ones too), or a class or record
+  of such members, a list of rows: one JSON object per row, one property per member under its C# name, nulls as
+  `null` (`[SqlIgnore]` on a property or a record's parameter leaves a member out). An empty list is `[]`; a null
+  list is an `ArgumentNullException`. The JSON is built in memory as one string. OPENJSON needs database
+  compatibility level 130 (SQL Server 2016) or later.
+
+  ```csharp
+  [Sql("SELECT i.ItemId, i.Sku FROM dbo.Item AS i WHERE i.Sku IN (SELECT value FROM OPENJSON(@skus) WITH (value varchar(8000) '$'));")]
+  public static partial Task<IReadOnlyList<IdSku>> ItemsBySkusAsync(this SqlServerSession session, IReadOnlyList<string> skus, CancellationToken cancellationToken);
+
+  public sealed record NewShipment(string ShipmentNo, int ItemId, int Quantity);
+
+  [Sql("""
+      INSERT INTO dbo.Shipment (ShipmentNo, ItemId, Quantity)
+      SELECT j.ShipmentNo, j.ItemId, j.Quantity
+      FROM OPENJSON(@rows) WITH (ShipmentNo varchar(8000) '$.ShipmentNo', ItemId int '$.ItemId', Quantity int '$.Quantity') AS j;
+      """)]
+  public static partial Task<int> AddShipmentsAsync(this SqlServerSession session, IReadOnlyList<NewShipment> rows, CancellationToken cancellationToken);
+  ```
+
+  The rows go in one statement, inside the session's transaction. The build checks the SQL against the list (OMSQL027
+  otherwise): the parameter is read only by `OPENJSON(@p) WITH (…)`, without a row pattern other than `'$'` and
+  without `[SqlParam]`; a list of values with one column whose path is `'$'`; a list of rows with paths `'$.<Member>'`
+  that name its members exactly (JSON paths are case-sensitive, and a path that names nothing reads NULL), every
+  member read or `[SqlIgnore]`; and each `WITH` type holding the values. A `WITH` column compared with or assigned to
+  a table column (in a `WHERE`, `ON` or `IN`, an `INSERT … SELECT` with a column list, an `UPDATE … SET`, a `MERGE`)
+  must suit it (OMSQL017): a string column the same kind of string (`varchar` for `char` and `varchar`, `nvarchar`
+  for `nchar` and `nvarchar`: with `nvarchar` against `varchar` SQL Server converts the column and can't seek its
+  index), any other column its own type, precision and scale (a narrower `decimal` rounds). And every string `WITH`
+  column is `varchar(8000)`, `nvarchar(4000)` or `max` (OMSQL027 otherwise), wherever it goes (a comparison, a CTE, an
+  expression, the result): OPENJSON cuts a value to its `WITH` length without an error, so with `varchar(20)` a longer
+  value would match, or be inserted, cut to 20 characters; with `varchar(8000)` it fails to insert (error 2628) or
+  matches nothing, and the `varchar(20)` column's index is still sought. A member type the column can't hold is
+  OMSQL027: change the member's type. A `varchar` `WITH` column takes the database's default collation, so for a
+  `varchar` column in another code page or a UTF-8 collation add it (`value varchar(8000) COLLATE
+  Latin1_General_100_CI_AS_SC_UTF8 '$'`), or characters the default code page lacks become `?`. A `DateTime` is written as its stored value (its `Kind` isn't applied, as for a `DateTime` parameter), with
+  seven fractional digits, or three when its `WITH` type is `datetime` or `smalldatetime`, which refuse more; a
+  `DateOnly` as `yyyy-MM-dd`. A `string` parameter with `[SqlParam("nvarchar(max)")]` read through OPENJSON is
+  unchanged: its `WITH` clause isn't checked.
+
 ## Writes and optimistic concurrency
 
 `OUTPUT` returns values from a write: the new identity of an insert, or the new `rowversion` of an update. With a

@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
@@ -156,6 +157,49 @@ internal static class EmitText
                 : member.IsNavigation && method.ReturnKind != ReturnKind.Source ? "; a navigation-shaped member binds to no column under [SqlResult(Navigations = SqlNavigationHandling.Ignore)] on the type or [assembly: SqlNavigations(SqlNavigationHandling.Ignore)] in this project"
                 : "",
         };
+
+    /// <summary>
+    /// The lambda writing one item of a list sent as JSON (1.3.2 S5): a value, or a row's members as an object under
+    /// <paramref name="keyOf"/>'s keys. <paramref name="milliseconds"/>: the DateTime values (or members) a datetime column
+    /// reads, written with three fractional digits.
+    /// </summary>
+    public static string JsonItemWriter(JsonListModel json, string parameterName, Func<MemberModel, string> keyOf, Func<MemberModel?, bool> milliseconds, Func<MemberModel, bool>? utc = null)
+    {
+        if (!json.IsRows)
+        {
+            return $"static (__w, __v) => {{ {JsonValue("__v", json.ScalarKind, json.ScalarNullable, milliseconds(null))} }}";
+        }
+
+        var body = new StringBuilder();
+        body.Append($"if (__r is null) {{ throw global::OpenAutoMapper.Sql.SqlJson.NullRow(\"{parameterName}\"); }} __w.WriteStartObject(); ");
+        foreach (var m in json.Members)
+        {
+            body.Append($"__w.WritePropertyName({Literal(keyOf(m))}); ").Append(JsonValue("__r." + Identifier(m.Name), m.Kind, m.IsNullable || !m.NullableKnown && m.Kind == ClrKind.String, milliseconds(m), utc?.Invoke(m) ?? false)).Append(' ');
+        }
+
+        body.Append("__w.WriteEndObject();");
+        return $"static (__w, __r) => {{ {body} }}";
+    }
+
+    private static string JsonValue(string value, ClrKind kind, bool nullable, bool milliseconds, bool utc = false)
+    {
+        string Write(string v) => kind switch
+        {
+            ClrKind.String => $"__w.WriteStringValue({v});",
+            ClrKind.Guid => $"__w.WriteStringValue({v});",
+            ClrKind.DateTime when utc => $"global::OpenAutoMapper.Sql.SqlJson.WriteDateTimeUtc(__w, {v});",
+            ClrKind.DateTime => $"global::OpenAutoMapper.Sql.SqlJson.WriteDateTime(__w, {v}, {(milliseconds ? "true" : "false")});",
+            ClrKind.DateOnly => $"global::OpenAutoMapper.Sql.SqlJson.WriteDateOnly(__w, {v});",
+            _ => $"__w.WriteNumberValue({v});",
+        };
+
+        if (kind == ClrKind.String)
+        {
+            return Write(value);   // WriteStringValue(string?) writes null for null
+        }
+
+        return nullable ? $"{{ if ({value} is {{ }} __x) {{ {Write("__x")} }} else {{ __w.WriteNullValue(); }} }}" : Write(value);
+    }
 
     /// <summary>A text line ending in '\n' on every OS, so generated code (and its snapshots) is the same everywhere.</summary>
     public static void Line(StringBuilder sb, string text) => sb.Append(text).Append('\n');

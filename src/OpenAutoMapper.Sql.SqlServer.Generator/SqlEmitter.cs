@@ -155,6 +155,19 @@ internal static class SqlEmitter
             }
 
             var valueName = Identifier(parameter.Name);
+            if (parameter.Json is { } json && !parameter.IsTableType)
+            {
+                // 1.3.2 S5: a list without a table type, sent as one JSON array.
+                if (JsonParameter(method, bind, sqlName, parameter, json, report) is { } jsonCall)
+                {
+                    creators[parameter.Name] = jsonCall;
+                    code.Add($"__command.Parameters.Add({jsonCall});");
+                    registry.Add(new RegistryParameter(sqlName, "nvarchar(max)", false, true));
+                }
+
+                continue;
+            }
+
             if (bind.IsTableParameter(sqlName) || parameter.IsTableType || parameter.Kind is ClrKind.TableOfInt32 or ClrKind.TableOfInt64 or ClrKind.TableOfGuid or ClrKind.TableOfRecords)
             {
                 if (!parameter.IsTableType || parameter.SqlParamStoreType is null)
@@ -255,6 +268,198 @@ internal static class SqlEmitter
             registry.Add(new RegistryParameter(sqlName, storeText, false, parameter.SqlParamStoreType is not null));
         }
     }
+
+    /// <summary>
+    /// A list parameter without a table type (1.3.2 S5): checks that the SQL reads it through OPENJSON(@p) WITH (…) only,
+    /// each WITH column with a path its items have (paths are case-sensitive: a wrong one reads NULL) and a type that
+    /// holds their values and is the type of the column it meets; returns the parameter's creation, or null after
+    /// reporting.
+    /// </summary>
+    private static string? JsonParameter(MethodModel method, BoundSql bind, string sqlName, ParameterModel parameter, JsonListModel json, Action<DiagnosticDescriptor, string[]> report)
+    {
+        void Fail(string reason) => report(SqlDiagnostics.CollectionNotReadAsJson, new[] { method.QueryName, parameter.Name, reason });
+        if (json.Problem is { } problem)
+        {
+            report(SqlDiagnostics.UnsupportedParameterType, new[] { method.QueryName, parameter.Name, problem });
+            return null;
+        }
+
+        var uses = bind.JsonUsesOf(sqlName).ToList();
+        if (bind.IsTableParameter(sqlName))
+        {
+            Fail($"is read as a table: a list without a table type is sent as one JSON array, which the SQL reads with OPENJSON({sqlName}) WITH (…); for a table-valued parameter add [SqlParam(\"<table type>\", IsTableType = true)]");
+            return null;
+        }
+
+        if (uses.Count == 0 || bind.UsedOutsideOpenJson(sqlName))
+        {
+            Fail($"is sent as one JSON array, so the SQL must read it with OPENJSON({sqlName}) WITH (…) and use it nowhere else");
+            return null;
+        }
+
+        if (uses.Any(u => !u.HasWith))
+        {
+            Fail($"is read by OPENJSON({sqlName}) without a WITH clause, which returns the JSON's text; declare its columns and their types with WITH (…)");
+            return null;
+        }
+
+        if (uses.Any(u => u.RowPattern is { } pattern && JsonPath(new JsonColumn("", null, pattern, false)) != "$"))
+        {
+            Fail($"is read by OPENJSON({sqlName}, <path>), but the list is one array at '$': drop the path");
+            return null;
+        }
+
+        if (parameter.SqlParamStoreType is not null)
+        {
+            Fail("has [SqlParam(…)] without IsTableType, which doesn't apply to a list sent as JSON; remove it, or add IsTableType = true for a table-valued parameter");
+            return null;
+        }
+
+        var ok = true;
+        var milliseconds = new HashSet<string>(StringComparer.Ordinal);
+        var precise = new HashSet<string>(StringComparer.Ordinal);
+        var read = new HashSet<string>(StringComparer.Ordinal);
+        var row = json.ElementTypeName.Replace("global::", "");
+        foreach (var use in uses)
+        {
+            if (!json.IsRows && (use.Columns.Count != 1 || JsonPath(use.Columns[0]) != "$"))
+            {
+                Fail($"is a list of values, which OPENJSON({sqlName}) WITH (…) reads as one column whose path is '$'");
+                ok = false;
+                continue;
+            }
+
+            foreach (var column in use.Columns)
+            {
+                var path = JsonPath(column);
+                MemberModel? member = null;
+                if (json.IsRows)
+                {
+                    var key = path.StartsWith("$.", StringComparison.Ordinal) ? Unquote(path.Substring(2)) : null;
+                    member = key is null ? null : json.Members.FirstOrDefault(m => string.Equals(m.Name, key, StringComparison.Ordinal));
+                    if (member is null)
+                    {
+                        Fail($"is a list of {row}, which has no member that path '{path}' of WITH column '{column.Name}' names (paths are case-sensitive: '$.<Member>')");
+                        ok = false;
+                        continue;
+                    }
+                }
+
+                if (column.AsJson)
+                {
+                    Fail($"has WITH column '{column.Name}' read AS JSON; read the value");
+                    ok = false;
+                    continue;
+                }
+
+                var kind = member?.Kind ?? json.ScalarKind;
+                var typeName = (member?.TypeName ?? json.ElementTypeName).Replace("global::", "");
+                read.Add(member?.Name ?? "");
+                if (column.Type is null || !StoreType.TryParse(column.Type, out var store) || !store.Fits(kind))
+                {
+                    Fail($"has {(member is null ? "values" : $"member '{member.Name}'")} of type {typeName}, which WITH column '{column.Name}' {column.Type ?? "(no type)"} doesn't hold");
+                    ok = false;
+                    continue;
+                }
+
+                // OPENJSON cuts a string to its WITH length without an error, wherever the column then goes (a CTE, an
+                // expression, LIKE, the result), so a list's string column is as long as its kind gets.
+                if (IsString(store) && !(store.Name == "varchar" && store.Size is 8000 or -1 || store.Name == "nvarchar" && store.Size is 4000 or -1))
+                {
+                    Fail($"has WITH column '{column.Name}' of type {column.Type}: OPENJSON cuts a longer value to fit without an error, so declare it varchar(8000) or nvarchar(4000) (max for a longer column)");
+                    ok = false;
+                    continue;
+                }
+
+                if (kind == ClrKind.DateTime)
+                {
+                    (store.Name is "datetime" or "smalldatetime" ? milliseconds : precise).Add(member?.Name ?? "");
+                    if (milliseconds.Contains(member?.Name ?? "") && precise.Contains(member?.Name ?? ""))
+                    {
+                        Fail($"has {(member is null ? "values" : $"member '{member.Name}'")} read as datetime or smalldatetime (to the millisecond) and as another date type; its JSON value has one precision");
+                        ok = false;
+                    }
+                }
+
+                foreach (var meet in bind.JsonMeetsOf(sqlName).Where(m => m.Use == use.Index && string.Equals(m.Column, column.Name, StringComparison.OrdinalIgnoreCase)))
+                {
+                    if (!StoreType.TryParse(meet.StoreType, out var met))
+                    {
+                        continue;
+                    }
+
+                    if (!met.Fits(kind))
+                    {
+                        Fail($"has {(member is null ? "values" : $"member '{member.Name}'")} of type {typeName}, which meet a {meet.StoreType} column (WITH column '{column.Name}'); give {(member is null ? "the list" : "the member")} a type that column holds");
+                        ok = false;
+                    }
+                    else if (MeetSuggestion(store, met, meet.StoreType) is { } suggestion)
+                    {
+                        report(SqlDiagnostics.JsonColumnTypeMismatch, new[]
+                        {
+                            method.QueryName, sqlName, column.Name, column.Type, meet.StoreType, suggestion,
+                            IsString(met) ? ", longer than the column's, so a longer value fails or doesn't match instead of being cut to fit" : "",
+                        });
+                        ok = false;
+                    }
+                }
+            }
+        }
+
+        foreach (var member in json.Members.Where(m => !read.Contains(m.Name)))
+        {
+            Fail($"has member '{row}.{member.Name}' that no OPENJSON({sqlName}) WITH column reads; read it or mark it [SqlIgnore]");
+            ok = false;
+        }
+
+        if (!ok)
+        {
+            return null;
+        }
+
+        var writer = EmitText.JsonItemWriter(json, parameter.Name, m => m.Name, m => milliseconds.Contains(m?.Name ?? ""));
+        return $"global::OpenAutoMapper.Sql.SqlServer.SqlServerParameters.Json(\"{sqlName}\", global::OpenAutoMapper.Sql.SqlJson.Array({Identifier(parameter.Name)}{(parameter.IsNullable ? "!" : "")}, {writer}, \"{parameter.Name}\"))";
+    }
+
+    private static bool IsString(StoreType type) => type.Name is "char" or "varchar" or "nchar" or "nvarchar";
+
+    /// <summary>
+    /// The WITH type to declare when <paramref name="with"/> doesn't suit the column it meets, or null when it does. A
+    /// string column takes a longer string of its own kind (varchar for char and varchar, nvarchar for nchar and
+    /// nvarchar): OPENJSON cuts a value to its WITH length without an error, so an equal length would match or insert a
+    /// longer value cut to fit. Any other column takes its own type, precision and scale (a narrower decimal rounds).
+    /// </summary>
+    private static string? MeetSuggestion(StoreType with, StoreType met, string metText)
+    {
+        if (IsString(met))
+        {
+            var family = met.Name is "nchar" or "nvarchar" ? "nvarchar" : "varchar";
+            var longer = with.Name == family && (with.Size == -1 || met.Size != -1 && with.Size > met.Size);
+            return longer ? null
+                : met.Size == -1 || met.Size >= (family == "varchar" ? 8000 : 4000) ? family + "(max)"
+                : family == "varchar" ? "varchar(8000)" : "nvarchar(4000)";
+        }
+
+        return with.Name == met.Name && with.Size == met.Size && with.Precision == met.Precision && with.Scale == met.Scale ? null : metText;
+    }
+
+    /// <summary>A WITH column's path without its lax/strict mode; none is '$.&lt;column name&gt;'.</summary>
+    private static string JsonPath(JsonColumn column)
+    {
+        var path = (column.Path ?? "$." + column.Name).Trim();
+        foreach (var mode in new[] { "lax ", "strict " })
+        {
+            if (path.StartsWith(mode, StringComparison.OrdinalIgnoreCase))
+            {
+                path = path.Substring(mode.Length).TrimStart();
+            }
+        }
+
+        return path;
+    }
+
+    private static string Unquote(string key) =>
+        key.Length >= 2 && key[0] == '"' && key[key.Length - 1] == '"' ? key.Substring(1, key.Length - 2) : key;
 
     private static string? BuildReader(MethodModel method, BoundSql bind, Action<DiagnosticDescriptor, string[]> report, List<string> columns, List<RegistryColumn> registry, ref ReturnKind mode, List<SourceColumn> sourceColumns)
     {

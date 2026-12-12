@@ -92,13 +92,23 @@ internal static class SqlDiagnostics
         "Member '{2}.{1}' of '{0}' binds to no column: its type is a class, an interface or a collection of one, and the navigation handling is Ignore",
         Category, DiagnosticSeverity.Info, isEnabledByDefault: false);
 
+    // 1.3.2 S5: a list parameter without a table type is sent as one JSON array (SQL Server) or jsonb (PostgreSQL rows),
+    // which the SQL must read through OPENJSON(@p) WITH (…) / jsonb_to_recordset(@p) AS r(…) only.
+    public static readonly DiagnosticDescriptor CollectionNotReadAsJson = Error("OMSQL027", "List parameter not read as its JSON",
+        "List parameter '{1}' of '{0}' {2}");
+
+    // OMSQL017 for a WITH column of OPENJSON(@p) whose type differs from the column it meets (SQL Server would convert
+    // the table's column on every row); its own advice, under the same id as a parameter's conflicting types.
+    public static readonly DiagnosticDescriptor JsonColumnTypeMismatch = Error("OMSQL017", "Parameter meets columns of different types",
+        "Column '{2}' of OPENJSON({1}) in the SQL of '{0}' is {3} but meets a {4} column; declare it {5} in the WITH clause{6}");
+
     private static readonly System.Collections.Generic.Dictionary<string, DiagnosticDescriptor> _byId = new[]
     {
         ParseError, InvalidMethod, SqlParameterNotDeclared, MethodParameterUnused, ParameterTypeUnresolved, UnknownObject,
         AmbiguousColumn, SelectStar, UnaliasedExpression, ColumnWithoutMember, MemberWithoutColumn, TypeMismatch,
         NullableResultRequired, MultipleResultSets, UnsupportedParameterType, UnknownStoreType, ConflictingParameterTypes,
         GeneratorFailure, DuplicateResultColumn, NonLiteralSql, NotDescribed, AmbiguousProvider, BaseNotSingleSelect,
-        BaseTopLevelClause, SqlIgnoreOnSource, NavigationIgnored,
+        BaseTopLevelClause, SqlIgnoreOnSource, NavigationIgnored, CollectionNotReadAsJson,
     }.ToDictionary(d => d.Id);
 
     /// <summary>The descriptor of an id carried through the pipeline as text (equatable models).</summary>

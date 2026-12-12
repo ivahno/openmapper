@@ -60,6 +60,11 @@ public sealed record SkuTotal(string Sku, decimal Total);
 
 public sealed record DoubledShipment(string ShipmentNo, int Doubled);
 
+/// <summary>A row sent in a list as JSON (1.3.2 S5).</summary>
+public sealed record NewShipment(string ShipmentNo, int ItemId, int Quantity);
+
+public sealed record NewItem(string Sku, string? Name, string WarehouseCode, decimal Price, DateTime CreatedAt, DateTime? UpdatedAt, DateOnly? ShippedOn, Guid? ExternalId);
+
 public sealed class MergeResult
 {
     public string MergeAction { get; set; } = "";
@@ -158,6 +163,15 @@ public static partial class Queries
 
     [Sql("SELECT ShipmentNo, ItemId FROM dbo.Shipment ORDER BY ShipmentNo;")]
     public static partial Task<IReadOnlyList<ShipmentEntity>> ShipmentEntitiesAsync(this SqlServerSession session, CancellationToken cancellationToken);
+
+    [Sql("SELECT i.ItemId, i.Sku FROM dbo.Item AS i WHERE i.Sku IN (SELECT value FROM OPENJSON(@skus) WITH (value varchar(8000) '$')) ORDER BY i.ItemId;")]
+    public static partial Task<IReadOnlyList<IdSku>> ItemsBySkusAsync(this SqlServerSession session, IReadOnlyList<string> skus, CancellationToken cancellationToken);
+
+    [Sql("INSERT INTO dbo.Shipment (ShipmentNo, ItemId, Quantity) SELECT j.ShipmentNo, j.ItemId, j.Quantity FROM OPENJSON(@rows) WITH (ShipmentNo varchar(8000) '$.ShipmentNo', ItemId int '$.ItemId', Quantity int '$.Quantity') AS j;")]
+    public static partial Task<int> AddShipmentsAsync(this SqlServerSession session, IReadOnlyList<NewShipment> rows, CancellationToken cancellationToken);
+
+    [Sql("INSERT INTO dbo.Item (Sku, Name, WarehouseCode, Price, CreatedAt, UpdatedAt, ShippedOn, ExternalId, IsActive) SELECT j.Sku, j.Name, j.WarehouseCode, j.Price, j.CreatedAt, j.UpdatedAt, j.ShippedOn, j.ExternalId, 1 FROM OPENJSON(@rows) WITH (Sku varchar(8000) '$.Sku', Name nvarchar(4000) '$.Name', WarehouseCode varchar(8000) '$.WarehouseCode', Price decimal(12, 2) '$.Price', CreatedAt datetime2(7) '$.CreatedAt', UpdatedAt datetime '$.UpdatedAt', ShippedOn date '$.ShippedOn', ExternalId uniqueidentifier '$.ExternalId') AS j;")]
+    public static partial Task<int> AddItemsAsync(this SqlServerSession session, IReadOnlyList<NewItem> rows, CancellationToken cancellationToken);
 
     [Sql("INSERT INTO dbo.Item (Sku, WarehouseCode, Price, CreatedAt, IsActive) VALUES (@sku, @warehouseCode, @price, @createdAt, @isActive);")]
     public static partial Task AddItemAsync(this SqlServerSession session, string sku, string warehouseCode, decimal price, DateTime createdAt, bool isActive, CancellationToken cancellationToken);

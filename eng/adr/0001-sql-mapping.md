@@ -153,6 +153,16 @@ bumping to 16.3.0. New dependencies (SqlClient, ScriptDom, Testcontainers) widen
     cached. Ignored members are listed by OMSQL026 (info, off by default) and aren't in the registry, so
     `oam sql verify` and `SchemaVerifier` check the columns as for any query. `SqlSource<T>` view models are exempt:
     the OData rule decides their members (ADR 0004 D8).
+  - *Amended in 1.3.2 (S5):* a list parameter without a table type is sent as one JSON array (SQL Server,
+    `nvarchar(max)`, read by `OPENJSON(@p) WITH (…)`) or, for rows, as `jsonb` (PostgreSQL, read by
+    `jsonb_to_recordset`; a list of values stays a native array). The binder stays method-agnostic: it records each
+    OPENJSON source (its WITH columns), the table column types each WITH column meets and the variable's other uses,
+    without binding OPENJSON as a source, so SQL that 1.3.1 accepted (a `string` with OPENJSON) builds as before. The
+    emitter checks only list parameters: OMSQL027 for a shape the list doesn't fit, OMSQL017 (its own advice) for a WITH
+    type unlike the column it meets, which would make SQL Server convert the column. JSON paths are compared with member
+    names exactly (SQL Server's paths and jsonb keys are case-sensitive and read NULL when they name nothing); on
+    PostgreSQL the keys are the column definition list's names. A `DateTime` is written with three fractional digits
+    for `datetime`/`smalldatetime` (which refuse seven), as UTC for `timestamptz`.
 - **D6 — Audit procedure.** A NuGet audit error in a non-shipping project (tests, benchmarks, samples) is fixed by
   a version bump in its own PR. In a shipping package's dependency, the bump ships in a patch release. A temporary
   `NuGetAuditSuppress` is allowed only with the advisory URL, a reason and a removal date in the PR; warnings are

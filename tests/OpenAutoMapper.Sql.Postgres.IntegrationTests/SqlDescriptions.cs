@@ -5,9 +5,21 @@
 
 using OpenAutoMapper.Sql;
 
+[assembly: SqlDescribed(@"OpenAutoMapper.Sql.Postgres.IntegrationTests.Data.Queries.AddItemsAsync", @"c4032bd14e193700",
+    ColumnNames = new string[] { },
+    ColumnTypes = new string[] { },
+    ColumnNullability = new string[] { })]
+[assembly: SqlDescribed(@"OpenAutoMapper.Sql.Postgres.IntegrationTests.Data.Queries.AddNotesAsync", @"970b1c555a0772d8",
+    ColumnNames = new string[] { },
+    ColumnTypes = new string[] { },
+    ColumnNullability = new string[] { })]
 [assembly: SqlDescribed(@"OpenAutoMapper.Sql.Postgres.IntegrationTests.Data.Queries.ColorAsync", @"6c8dfce442bdf95a",
     ColumnNames = new string[] { @"?column?" },
     ColumnTypes = new string[] { @"text" },
+    ColumnNullability = new string[] { @"" })]
+[assembly: SqlDescribed(@"OpenAutoMapper.Sql.Postgres.IntegrationTests.Data.Queries.CountAnyAsync", @"e72a8539c38fa9e7",
+    ColumnNames = new string[] { @"count" },
+    ColumnTypes = new string[] { @"bigint" },
     ColumnNullability = new string[] { @"" })]
 [assembly: SqlDescribed(@"OpenAutoMapper.Sql.Postgres.IntegrationTests.Data.Queries.CountTaggedAsync", @"680f7942108131db",
     ColumnNames = new string[] { @"count" },
