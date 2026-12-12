@@ -7,6 +7,11 @@ namespace OpenAutoMapper.OData;
 /// </summary>
 public sealed class ODataServiceOptions
 {
+    private bool _resolved;
+    private ODataTimeZone? _zone;
+
+    internal static ODataServiceOptions Default { get; } = new();
+
     /// <summary>The service's limits (ADR 0004 D8); <see cref="ODataLimits.Default"/> unless set.</summary>
     public ODataLimits Limits { get; init; } = ODataLimits.Default;
 
@@ -32,4 +37,24 @@ public sealed class ODataServiceOptions
     /// to the database.
     /// </summary>
     public TimeZoneInfo DateTimeZone { get; init; } = TimeZoneInfo.Utc;
+
+    /// <summary>
+    /// Validates limits and resolves <see cref="DateTimeZone"/> once (all properties are init-only), so reusing one
+    /// <see cref="ODataServiceOptions"/> across <see cref="ODataQuery.Parse{T}(string, ODataServiceOptions?)"/> calls
+    /// avoids repeated validation and <see cref="TimeZoneInfo.HasSameRules"/> checks.
+    /// </summary>
+    internal (ODataLimits Limits, ODataTimeZone? Zone) Resolve(string paramName)
+    {
+        if (_resolved)
+        {
+            return (Limits, _zone);
+        }
+
+        var limits = Limits ?? throw new ArgumentException("The options' Limits are null.", paramName);
+        limits.Validate();
+        var zone = ODataTimeZone.From(DateTimeZone ?? throw new ArgumentException("The options' DateTimeZone is null.", paramName), paramName);
+        _zone = zone;
+        Volatile.Write(ref _resolved, true);
+        return (limits, zone);
+    }
 }

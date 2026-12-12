@@ -314,9 +314,19 @@ internal sealed class FilterParser
 
         if (e is LiteralExpr literal)
         {
-            return literal.Value is { Kind: ValueKind.Boolean } v ? new BoolLiteral(v.Boolean)
-                : literal.IsNull ? new NullBoolLiteral()
-                : throw _lx.Error("TypeError", "Expected a boolean expression");
+            if (literal.Value is { Kind: ValueKind.Boolean } v)
+            {
+                return new BoolLiteral(v.Boolean);
+            }
+
+            if (literal.IsNull)
+            {
+                return literal.NullOf is null or ValueKind.Boolean
+                    ? new NullBoolLiteral()
+                    : throw _lx.Error("TypeError", $"Expected a boolean expression, not a null {EdmTypes.Of(literal.NullOf.Value)}");
+            }
+
+            throw _lx.Error("TypeError", "Expected a boolean expression");
         }
 
         if (e.Type.IsValue && e.Type.Kind == ValueKind.Boolean && e.Type.Enum is null)
@@ -690,14 +700,14 @@ internal sealed class FilterParser
             return new LikeExpr(kind, args[0], lit);
         }
 
-        // A canonical function with a null argument is null.
+        // A canonical function with a null argument is null (a typed cast(null, T) is still type-checked).
         if (args.Exists(a => a is LiteralExpr { IsNull: true }))
         {
-            foreach (var a in args)
+            for (var i = 0; i < args.Count; i++)
             {
-                if (a is not LiteralExpr { IsNull: true })
+                if (args[i] is not LiteralExpr { IsNull: true, NullOf: null })
                 {
-                    CheckArgument(fn, definition.Arguments, args.IndexOf(a), a);
+                    CheckArgument(fn, definition.Arguments, i, args[i]);
                 }
             }
 
@@ -849,6 +859,7 @@ internal sealed class FilterParser
         // As Edm.Single only when a float holds it exactly (at most 24 significant bits); the value is then a floating
         // point literal, so arithmetic on it isn't integer arithmetic (cast(1,Edm.Single) div 2 is 0.5).
         (ValueKind.Int64, ValueKind.Single) => FloatHolds(v.I64) ? SqlValue.Of((double)v.I64) : null,
+        (ValueKind.Double, ValueKind.Single) => float.IsFinite((float)v.Dbl) && (double)(float)v.Dbl == v.Dbl ? v : null,
         (ValueKind.Decimal, ValueKind.Double) => SqlValue.Of((double)v.Dec),
         (ValueKind.Decimal, ValueKind.Decimal) or (ValueKind.Double, ValueKind.Double) or (ValueKind.String, ValueKind.String)
             or (ValueKind.Boolean, ValueKind.Boolean) or (ValueKind.Guid, ValueKind.Guid) or (ValueKind.DateOnly, ValueKind.DateOnly)
@@ -858,6 +869,11 @@ internal sealed class FilterParser
 
     private void RequireString(string fn, Expr e)
     {
+        if (e is LiteralExpr { IsNull: true, NullOf: { } nullOf } && nullOf != ValueKind.String)
+        {
+            throw _lx.Error("TypeError", $"{fn} expects a string, not a null {EdmTypes.Of(nullOf)}");
+        }
+
         if (!e.Type.IsString && e is not LiteralExpr { IsNull: true })
         {
             throw _lx.Error("TypeError", $"{fn} expects a string, not {e.Type.Describe()}");
@@ -867,7 +883,9 @@ internal sealed class FilterParser
     /// <summary>Checks one argument of a value function; integer literals are narrowed to Edm.Int32 where expected.</summary>
     private Expr CheckArgument(string fn, Arguments rule, int index, Expr arg)
     {
-        var t = arg.Type;
+        var t = arg is LiteralExpr { IsNull: true, NullOf: { } nullOf }
+            ? new ExprType(false, nullOf, null, false, true)
+            : arg.Type;
         switch (rule)
         {
             case Arguments.Strings:

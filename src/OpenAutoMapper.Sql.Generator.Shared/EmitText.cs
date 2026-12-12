@@ -171,14 +171,75 @@ internal static class EmitText
         }
 
         var body = new StringBuilder();
-        body.Append($"if (__r is null) {{ throw global::OpenAutoMapper.Sql.SqlJson.NullRow(\"{parameterName}\"); }} __w.WriteStartObject(); ");
+        body.Append($"if (__r is null) {{ throw global::OpenAutoMapper.Sql.SqlJson.NullRow({Literal(parameterName)}); }} __w.WriteStartObject(); ");
         foreach (var m in json.Members)
         {
-            body.Append($"__w.WritePropertyName({Literal(keyOf(m))}); ").Append(JsonValue("__r." + Identifier(m.Name), m.Kind, m.IsNullable || !m.NullableKnown && m.Kind == ClrKind.String, milliseconds(m), utc?.Invoke(m) ?? false)).Append(' ');
+            var prop = Utf8Literal(keyOf(m));
+            body.Append(JsonProperty(prop, "__r." + Identifier(m.Name), m.Kind, m.IsNullable || !m.NullableKnown && m.Kind == ClrKind.String, milliseconds(m), utc?.Invoke(m) ?? false)).Append(' ');
         }
 
         body.Append("__w.WriteEndObject();");
         return $"static (__w, __r) => {{ {body} }}";
+    }
+
+    /// <summary>A UTF-8 string literal (<c>"..."u8</c>) so JSON property names need no per-row UTF-16 transcoding.</summary>
+    private static string Utf8Literal(string value)
+    {
+        var sb = new StringBuilder(value.Length + 4);
+        sb.Append('"');
+        foreach (var ch in value)
+        {
+            switch (ch)
+            {
+                case '\\':
+                    sb.Append(@"\\");
+                    break;
+                case '"':
+                    sb.Append("\\\"");
+                    break;
+                case '\r':
+                    sb.Append(@"\r");
+                    break;
+                case '\n':
+                    sb.Append(@"\n");
+                    break;
+                case '\t':
+                    sb.Append(@"\t");
+                    break;
+                case '\0':
+                    sb.Append(@"\0");
+                    break;
+                case < ' ':
+                    sb.Append("\\u").Append(((int)ch).ToString("x4", System.Globalization.CultureInfo.InvariantCulture));
+                    break;
+                default:
+                    sb.Append(ch);
+                    break;
+            }
+        }
+
+        sb.Append("\"u8");
+        return sb.ToString();
+    }
+
+    private static string JsonProperty(string utf8Prop, string value, ClrKind kind, bool nullable, bool milliseconds, bool utc = false)
+    {
+        string Write(string v) => kind switch
+        {
+            ClrKind.String => $"__w.WriteString({utf8Prop}, {v});",
+            ClrKind.Guid => $"__w.WriteString({utf8Prop}, {v});",
+            ClrKind.DateTime when utc => $"__w.WritePropertyName({utf8Prop}); global::OpenAutoMapper.Sql.SqlJson.WriteDateTimeUtc(__w, {v});",
+            ClrKind.DateTime => $"__w.WritePropertyName({utf8Prop}); global::OpenAutoMapper.Sql.SqlJson.WriteDateTime(__w, {v}, {(milliseconds ? "true" : "false")});",
+            ClrKind.DateOnly => $"__w.WritePropertyName({utf8Prop}); global::OpenAutoMapper.Sql.SqlJson.WriteDateOnly(__w, {v});",
+            _ => $"__w.WriteNumber({utf8Prop}, {v});",
+        };
+
+        if (kind == ClrKind.String)
+        {
+            return Write(value);   // WriteString(ReadOnlySpan<byte>, string?) writes null for null
+        }
+
+        return nullable ? $"{{ if ({value} is {{ }} __x) {{ {Write("__x")} }} else {{ __w.WriteNull({utf8Prop}); }} }}" : Write(value);
     }
 
     private static string JsonValue(string value, ClrKind kind, bool nullable, bool milliseconds, bool utc = false)

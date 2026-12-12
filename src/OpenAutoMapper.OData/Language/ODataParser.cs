@@ -103,7 +103,8 @@ internal static class ODataParser
         ODataRequestKind kind,
         string? key,
         ODataLimits limits,
-        ODataTimeZone? zone = null)
+        ODataTimeZone? zone = null,
+        bool preserveSelectOrder = false)
     {
         var root = Scope.Of(type);
         var budget = new ExpressionBudget(limits) { DateTimeZone = zone };
@@ -148,7 +149,7 @@ internal static class ODataParser
             throw ODataException.NotSupported("$expand together with $apply", "$expand");
         }
 
-        var o = ParseOptions(Get, apply?.Output ?? root, "", budget, aliases, depth: 1, defaultTop: null);
+        var o = ParseOptions(Get, apply?.Output ?? root, "", budget, aliases, depth: 1, defaultTop: null, preserveSelectOrder);
         var filter = o.Filter;
         if (applyFilter is not null)
         {
@@ -162,6 +163,7 @@ internal static class ODataParser
             Kind = kind,
             Apply = apply,
             Select = o.Select,
+            SelectOrder = o.SelectOrder,
             SelectExplicit = o.SelectExplicit,
             Filter = filter,
             OrderBy = o.OrderBy,
@@ -181,16 +183,17 @@ internal static class ODataParser
     /// (<c>"$expand(Lines)/"</c>, which also names the option in errors), over <paramref name="scope"/>.
     /// </summary>
     private static QueryOptions ParseOptions(Func<string, string?> get, Scope scope, string prefix, ExpressionBudget budget,
-        IReadOnlyDictionary<string, string> aliases, int depth, int? defaultTop)
+        IReadOnlyDictionary<string, string> aliases, int depth, int? defaultTop, bool preserveSelectOrder = false)
     {
         var limits = budget.Limits;
         var filter = get("filter") is { } f ? ParseFilter(f, scope, prefix + "$filter", budget, aliases) : null;
         var orderBy = get("orderby") is { } ob ? ParseOrderBy(ob, scope, prefix + "$orderby", budget) : [];
         var expand = get("expand") is { } ex ? ParseExpand(ex, scope.Entity!, budget, aliases, depth) : [];
-        var (select, explicitSelect) = get("select") is { } s ? ParseSelect(s, scope, expand, prefix + "$select") : (scope.Members, false);
+        var (select, selectOrder, explicitSelect) = get("select") is { } s ? ParseSelect(s, scope, expand, prefix + "$select", preserveSelectOrder) : (scope.Members, null, false);
         return new QueryOptions
         {
             Select = select,
+            SelectOrder = selectOrder,
             SelectExplicit = explicitSelect,
             Filter = filter,
             OrderBy = orderBy,
@@ -271,11 +274,12 @@ internal static class ODataParser
 
     // ---------------- $select ----------------
 
-    private static (ODataMember[], bool) ParseSelect(string text, Scope scope, ExpandSpec[] expand, string target)
+    private static (ODataMember[] Select, ODataMember[]? SelectOrder, bool Explicit) ParseSelect(string text, Scope scope, ExpandSpec[] expand, string target, bool preserveOrder)
     {
         var lx = new Lexer(text, target);
         var members = scope.Members;
         Span<bool> selected = members.Length <= 64 ? stackalloc bool[members.Length] : new bool[members.Length];
+        List<ODataMember>? listed = preserveOrder ? new List<ODataMember>() : null;
         var count = 0;
         var star = false;
         while (true)
@@ -294,6 +298,7 @@ internal static class ODataParser
                     {
                         selected[m.Index] = true;
                         count++;
+                        listed?.Add(m);
                     }
                 }
                 else if (scope.Entity?.FindNavigation(name) is { } nav)
@@ -325,7 +330,7 @@ internal static class ODataParser
         lx.ExpectEnd();
         if (star)
         {
-            return (members, true);
+            return (members, null, true);
         }
 
         // Members keep declaration order in the payload whatever order $select lists them in.
@@ -339,7 +344,7 @@ internal static class ODataParser
             }
         }
 
-        return (result, true);
+        return (result, listed is null ? null : [.. listed], true);
     }
 
     // ---------------- $orderby ----------------

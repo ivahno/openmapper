@@ -31,6 +31,7 @@ public static class ODataQuery
         where T : IODataEntity<T>
     {
         ArgumentNullException.ThrowIfNull(query);
+        var (limits, zone) = (options ?? ODataServiceOptions.Default).Resolve(nameof(options));
         var raw = new List<KeyValuePair<string, string>>(query.Count);
         var length = 0;
         foreach (var (name, values) in query)
@@ -46,11 +47,28 @@ public static class ODataQuery
             // The query string, with its '?', as a client that percent-encodes spaces and reserved characters sends it (the
             // service checks the raw one, which a client may have encoded otherwise: '+' for a space, %27 for a quote).
             length += EncodedLength(name) + EncodedLength(value) + 2;
+            if (length > limits.MaxQueryLength)
+            {
+                throw QueryTooLong(limits.MaxQueryLength);
+            }
+
             raw.Add(new(name, value));
         }
 
-        return ODataQuery<T>.Create(raw, length, options);
+        return ODataQuery<T>.Create(raw, limits, zone);
     }
+
+    /// <summary>
+    /// Parses a request's raw query string (<c>httpContext.Request.QueryString</c>), preserving the exact percent-encoded
+    /// length for <see cref="ODataLimits.MaxQueryLength"/>.
+    /// </summary>
+    /// <exception cref="ODataException">A client mistake (400), as the service would answer it.</exception>
+    public static ODataQuery<T> Parse<T>(QueryString queryString, ODataServiceOptions? options = null)
+        where T : IODataEntity<T> =>
+        Parse<T>(queryString.Value ?? "", options);
+
+    private static ODataException QueryTooLong(int max) =>
+        ODataException.BadRequest("LimitExceeded", $"The query string is longer than {max.ToString(CultureInfo.InvariantCulture)} characters.");
 
     /// <summary>The length of a name or value as a client sends it: a character it leaves raw counts one, any other the
     /// three of each UTF-8 byte's %XX.</summary>
@@ -77,6 +95,8 @@ public static class ODataQuery
     {
         ArgumentNullException.ThrowIfNull(queryText);
 
+        var (limits, zone) = (options ?? ODataServiceOptions.Default).Resolve(nameof(options));
+
         // A URL (a scheme) or a path (a leading '/'): what follows a '#' is a fragment, and the query starts after the first
         // '?' before it, which a path can't hold unencoded. Anything else is the query string itself, with or without a
         // leading '?'.
@@ -93,6 +113,13 @@ public static class ODataQuery
             var hash = queryText.IndexOf('#', StringComparison.Ordinal);
             query = hash < 0 ? queryText : queryText[..hash];
             query = query.StartsWith('?') ? query[1..] : query;
+        }
+
+        // MaxQueryLength as the service applies it: checked before QueryHelpers.ParseQuery allocates decoded strings.
+        var encodedLength = query.Length == 0 ? 0 : query.Length + 1;
+        if (encodedLength > limits.MaxQueryLength)
+        {
+            throw QueryTooLong(limits.MaxQueryLength);
         }
 
         var parsed = QueryHelpers.ParseQuery("?" + query);
@@ -115,8 +142,7 @@ public static class ODataQuery
             raw.Add(new(name, values.ToString()));
         }
 
-        // MaxQueryLength as the service applies it: to the query string as sent, encoded, with its '?'.
-        return ODataQuery<T>.Create(raw, query.Length == 0 ? 0 : query.Length + 1, options);
+        return ODataQuery<T>.Create(raw, limits, zone);
     }
 }
 
@@ -125,6 +151,31 @@ file static class QueryText
 {
     public static bool Raw(char c) => c is (>= 'a' and <= 'z') or (>= 'A' and <= 'Z') or (>= '0' and <= '9')
         or '-' or '.' or '_' or '~' or '!' or '$' or '\'' or '(' or ')' or '*' or ',' or ';' or ':' or '@' or '/' or '?';
+}
+
+/// <summary>
+/// Opens a source's connection when closed and closes it on disposal, recording whether a running statement may be
+/// cancelled: only on a connection this call opened itself, outside an ambient transaction (one already open may hold
+/// a transaction a cancellation would abort: PostgreSQL 25P02, SQL Server with XACT_ABORT ON). The ambient transaction
+/// is read before the open (the provider enlists when the open starts, and a non-flowing scope isn't visible after an
+/// async open), and only when closed (a completed scope throws when read).
+/// </summary>
+file readonly struct ODataConnectionLease(DbConnection connection, bool opened, bool mayCancel) : IAsyncDisposable
+{
+    public bool MayCancel => mayCancel;
+
+    public CancellationToken ProviderToken(CancellationToken cancellationToken) =>
+        mayCancel ? cancellationToken : CancellationToken.None;
+
+    public static async ValueTask<ODataConnectionLease> OpenAsync(SqlSource source, CancellationToken cancellationToken)
+    {
+        var connection = source.Session.Connection;
+        var ambient = connection.State != ConnectionState.Open && System.Transactions.Transaction.Current is not null;
+        var opened = await ODataExecution.OpenAsync(source.Dialect, connection, cancellationToken).ConfigureAwait(false);
+        return new ODataConnectionLease(connection, opened, opened && !ambient);
+    }
+
+    public ValueTask DisposeAsync() => opened ? new ValueTask(connection.CloseAsync()) : ValueTask.CompletedTask;
 }
 
 /// <summary>How <see cref="ODataQuery{T}"/> pages what it reads.</summary>
@@ -199,17 +250,8 @@ public sealed class ODataQuery<T>
 
     internal ODataQueryPlan Plan => _plan;
 
-    internal static ODataQuery<T> Create(List<KeyValuePair<string, string>> raw, int length, ODataServiceOptions? options)
+    internal static ODataQuery<T> Create(List<KeyValuePair<string, string>> raw, ODataLimits limits, ODataTimeZone? zone)
     {
-        options ??= new ODataServiceOptions();
-        var limits = options.Limits ?? throw new ArgumentException("The options' Limits are null.", nameof(options));
-        limits.Validate();
-        var zone = ODataTimeZone.From(options.DateTimeZone ?? throw new ArgumentException("The options' DateTimeZone is null.", nameof(options)), nameof(options));
-        if (length > limits.MaxQueryLength)
-        {
-            throw ODataException.BadRequest("LimitExceeded", $"The query string is longer than {limits.MaxQueryLength.ToString(CultureInfo.InvariantCulture)} characters.");
-        }
-
         var (parsed, aliases) = ODataParser.Collect(raw);
         if (parsed.ContainsKey("expand"))
         {
@@ -221,39 +263,13 @@ public sealed class ODataQuery<T>
             throw ODataException.NotSupported("$apply in a query without HTTP", "$apply");
         }
 
-        var plan = ODataParser.Parse(T.EntityType, parsed, aliases, ODataRequestKind.Collection, null, limits, zone);
+        var plan = ODataParser.Parse(T.EntityType, parsed, aliases, ODataRequestKind.Collection, null, limits, zone, preserveSelectOrder: true);
         if (plan.UsesNavigations)
         {
             throw ODataException.NotSupported("any/all in a query without HTTP (a navigation reads the entity set the service maps for its target)", "$filter");
         }
 
-        return new ODataQuery<T>(plan, Order(plan, parsed.TryGetValue("select", out var select) ? select : null));
-    }
-
-    /// <summary>The selected members in the order <c>$select</c> lists them (the parser keeps declaration order).</summary>
-    private static ODataMember[] Order(ODataQueryPlan plan, string? select)
-    {
-        if (select is null || !plan.SelectExplicit)
-        {
-            return plan.Select;
-        }
-
-        var listed = new List<ODataMember>(plan.Select.Length);
-        foreach (var part in select.Split(','))
-        {
-            var name = part.Trim();
-            if (name == "*")
-            {
-                return plan.Select;
-            }
-
-            if (plan.Root.Find(name) is { } m && !listed.Contains(m))
-            {
-                listed.Add(m);
-            }
-        }
-
-        return [.. listed];
+        return new ODataQuery<T>(plan, plan.SelectOrder ?? plan.Select);
     }
 
     /// <summary>
@@ -265,31 +281,13 @@ public sealed class ODataQuery<T>
     {
         ArgumentNullException.ThrowIfNull(source);
         var batch = Compose(source, _plan.WithPaging(null, 0, count: true), take: 0, fetchOneMore: false, cancellationToken);
-        var connection = source.Session.Connection;
-        // A running statement may be cancelled only on a connection this call opens, outside an ambient transaction: one
-        // already open may hold a transaction the session doesn't know of, and a cancellation would abort it (PostgreSQL:
-        // 25P02, the commit then saves nothing; SQL Server with XACT_ABORT ON: rolled back). The ambient transaction is
-        // read before the open (the provider enlists the connection when the open starts, and a scope that doesn't flow
-        // isn't visible after an asynchronous open), and only then (a completed scope throws when read).
-        var ambient = connection.State != ConnectionState.Open && System.Transactions.Transaction.Current is not null;
-        var opened = await ODataExecution.OpenAsync(source.Dialect, connection, cancellationToken).ConfigureAwait(false);
-        try
+        await using var lease = await ODataConnectionLease.OpenAsync(source, cancellationToken).ConfigureAwait(false);
+        var provider = lease.ProviderToken(cancellationToken);
+        var composed = await ExecuteAsync(source, batch, CommandBehavior.SingleResult | CommandBehavior.SingleRow, provider, cancellationToken).ConfigureAwait(false);
+        await using (composed.ConfigureAwait(false))
         {
-            var mayCancel = opened && !ambient;
-            var provider = mayCancel ? cancellationToken : CancellationToken.None;
-            var composed = await ExecuteAsync(source, batch, CommandBehavior.SingleResult | CommandBehavior.SingleRow, provider, cancellationToken).ConfigureAwait(false);
-            await using (composed.ConfigureAwait(false))
-            {
-                await ReadAsync(source, composed.Reader, provider, cancellationToken).ConfigureAwait(false);
-                return composed.Reader.GetInt64(0);
-            }
-        }
-        finally
-        {
-            if (opened)
-            {
-                await connection.CloseAsync().ConfigureAwait(false);
-            }
+            await ReadAsync(source, composed.Reader, provider, cancellationToken).ConfigureAwait(false);
+            return composed.Reader.GetInt64(0);
         }
     }
 
@@ -324,73 +322,55 @@ public sealed class ODataQuery<T>
             yield break;   // $top=0
         }
 
-        var connection = source.Session.Connection;
-        // A running statement may be cancelled only on a connection this call opens, outside an ambient transaction: one
-        // already open may hold a transaction the session doesn't know of, and a cancellation would abort it (PostgreSQL:
-        // 25P02, the commit then saves nothing; SQL Server with XACT_ABORT ON: rolled back). The ambient transaction is
-        // read before the open (the provider enlists the connection when the open starts, and a scope that doesn't flow
-        // isn't visible after an asynchronous open), and only then (a completed scope throws when read).
-        var ambient = connection.State != ConnectionState.Open && System.Transactions.Transaction.Current is not null;
-        var opened = await ODataExecution.OpenAsync(source.Dialect, connection, cancellationToken).ConfigureAwait(false);
+        await using var lease = await ODataConnectionLease.OpenAsync(source, cancellationToken).ConfigureAwait(false);
+        var provider = lease.ProviderToken(cancellationToken);
+        var composed = await ExecuteAsync(source, batch, CommandBehavior.SingleResult, provider, cancellationToken).ConfigureAwait(false);
+        var completed = false;
+        var faulted = false;
         try
         {
-            var mayCancel = opened && !ambient;
-            var provider = mayCancel ? cancellationToken : CancellationToken.None;
-            var composed = await ExecuteAsync(source, batch, CommandBehavior.SingleResult, provider, cancellationToken).ConfigureAwait(false);
-            var completed = false;
-            var faulted = false;
-            try
+            var reader = composed.Reader;
+            var ordinals = new int[_columns.Length];
+            for (var i = 0; i < ordinals.Length; i++)
             {
-                var reader = composed.Reader;
-                var ordinals = new int[_columns.Length];
-                for (var i = 0; i < ordinals.Length; i++)
-                {
-                    ordinals[i] = batch.Page.Ordinals[_columns[i].Index];
-                }
+                ordinals[i] = batch.Page.Ordinals[_columns[i].Index];
+            }
 
-                var row = new ODataRow(reader, _columns, ordinals);
-                long rows = 0;
-                while (true)
+            var row = new ODataRow(reader, _columns, ordinals);
+            long rows = 0;
+            while (true)
+            {
+                // The read's own errors (a data error, a timeout, the token, a 413) are told from the caller leaving,
+                // whose drain may meet an error the caller must hear of (see CloseAsync).
+                try
                 {
-                    // The read's own errors (a data error, a timeout, the token, a 413) are told from the caller leaving,
-                    // whose drain may meet an error the caller must hear of (see CloseAsync).
-                    try
+                    if (!await ReadAsync(source, reader, provider, cancellationToken).ConfigureAwait(false))
                     {
-                        if (!await ReadAsync(source, reader, provider, cancellationToken).ConfigureAwait(false))
-                        {
-                            break;
-                        }
-
-                        // Npgsql checks the token only when it reads from the network, after many buffered rows.
-                        cancellationToken.ThrowIfCancellationRequested();
-                        if (++rows > take)
-                        {
-                            // The row past the cap, read to know the cap was passed (fetchOneMore).
-                            throw fetchOneMore ? TooManyRows(read.MaxRows!.Value) : new InvalidOperationException("The reader returned more rows than the statement's limit.");
-                        }
-                    }
-                    catch
-                    {
-                        faulted = true;
-                        throw;
+                        break;
                     }
 
-                    yield return row;
+                    // Npgsql checks the token only when it reads from the network, after many buffered rows.
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (++rows > take)
+                    {
+                        // The row past the cap, read to know the cap was passed (fetchOneMore).
+                        throw fetchOneMore ? TooManyRows(read.MaxRows!.Value) : new InvalidOperationException("The reader returned more rows than the statement's limit.");
+                    }
+                }
+                catch
+                {
+                    faulted = true;
+                    throw;
                 }
 
-                completed = true;
+                yield return row;
             }
-            finally
-            {
-                await CloseAsync(source, composed, completed, mayCancel, faulted).ConfigureAwait(false);
-            }
+
+            completed = true;
         }
         finally
         {
-            if (opened)
-            {
-                await connection.CloseAsync().ConfigureAwait(false);
-            }
+            await CloseAsync(source, composed, completed, lease.MayCancel, faulted).ConfigureAwait(false);
         }
     }
 
@@ -498,68 +478,52 @@ public sealed class ODataQuery<T>
             return;
         }
 
-        var connection = source.Session.Connection;
-        // A running statement may be cancelled only on a connection this call opens, outside an ambient transaction: one
-        // already open may hold a transaction the session doesn't know of, and a cancellation would abort it (PostgreSQL:
-        // 25P02, the commit then saves nothing; SQL Server with XACT_ABORT ON: rolled back). The ambient transaction is
-        // read before the open (the provider enlists the connection when the open starts, and a scope that doesn't flow
-        // isn't visible after an asynchronous open), and only then (a completed scope throws when read).
-        var ambient = connection.State != ConnectionState.Open && System.Transactions.Transaction.Current is not null;
-        var opened = await ODataExecution.OpenAsync(source.Dialect, connection, cancellationToken).ConfigureAwait(false);
+        await using var lease = await ODataConnectionLease.OpenAsync(source, cancellationToken).ConfigureAwait(false);
+        var provider = lease.ProviderToken(cancellationToken);
+        var behavior = batch.HasCount ? CommandBehavior.SequentialAccess : CommandBehavior.SingleResult | CommandBehavior.SequentialAccess;
+        var composed = await ExecuteAsync(source, batch, behavior, provider, cancellationToken).ConfigureAwait(false);
+        var completed = false;
         try
         {
-            var mayCancel = opened && !ambient;
-            var provider = mayCancel ? cancellationToken : CancellationToken.None;
-            var composed = await ExecuteAsync(source, batch, CommandBehavior.Default, provider, cancellationToken).ConfigureAwait(false);
-            var completed = false;
-            try
+            var reader = composed.Reader;
+            if (batch.HasCount)
             {
-                var reader = composed.Reader;
-                if (batch.HasCount)
+                await ReadAsync(source, reader, provider, cancellationToken).ConfigureAwait(false);
+                w.WriteNumber(ODataJson.Count, reader.GetInt64(0));
+                if (batch.HasPage && !await NextResultAsync(source, reader, provider, cancellationToken).ConfigureAwait(false))
                 {
-                    await ReadAsync(source, reader, provider, cancellationToken).ConfigureAwait(false);
-                    w.WriteNumber(ODataJson.Count, reader.GetInt64(0));
-                    if (batch.HasPage && !await NextResultAsync(source, reader, provider, cancellationToken).ConfigureAwait(false))
-                    {
-                        throw new InvalidOperationException("Missing result set.");
-                    }
+                    throw new InvalidOperationException("Missing result set.");
+                }
+            }
+
+            w.WriteStartArray(ODataJson.Value);
+            var zoned = batch.HasPage ? ODataJson.SelectForZone<T>(batch.Page.Ordinals, _plan.DateTimeZone) : null;
+            long rows = 0;
+            while (batch.HasPage && await ReadAsync(source, reader, provider, cancellationToken).ConfigureAwait(false))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (++rows > take)
+                {
+                    throw fetchOneMore ? TooManyRows(read.MaxRows!.Value) : new InvalidOperationException("The reader returned more rows than the statement's limit.");
                 }
 
-                w.WriteStartArray(ODataJson.Value);
-                long rows = 0;
-                while (batch.HasPage && await ReadAsync(source, reader, provider, cancellationToken).ConfigureAwait(false))
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    if (++rows > take)
-                    {
-                        throw fetchOneMore ? TooManyRows(read.MaxRows!.Value) : new InvalidOperationException("The reader returned more rows than the statement's limit.");
-                    }
-
-                    w.WriteStartObject();
-                    ODataJson.WriteSelected<T>(w, reader, batch.Page.Ordinals, _plan.DateTimeZone);
-                    w.WriteEndObject();
-                    if (w.BytesPending > 16 * 1024)
-                    {
-                        await w.FlushAsync(cancellationToken).ConfigureAwait(false);
-                    }
-                }
-
-                w.WriteEndArray();
+                w.WriteStartObject();
+                ODataJson.WriteSelected<T>(w, reader, batch.Page.Ordinals, zoned, _plan.DateTimeZone);
                 w.WriteEndObject();
-                await w.FlushAsync(cancellationToken).ConfigureAwait(false);
-                completed = true;
+                if (w.BytesPending > 16 * 1024)
+                {
+                    await w.FlushAsync(cancellationToken).ConfigureAwait(false);
+                }
             }
-            finally
-            {
-                await CloseAsync(source, composed, completed, mayCancel, faulted: true).ConfigureAwait(false);
-            }
+
+            w.WriteEndArray();
+            w.WriteEndObject();
+            await w.FlushAsync(cancellationToken).ConfigureAwait(false);
+            completed = true;
         }
         finally
         {
-            if (opened)
-            {
-                await connection.CloseAsync().ConfigureAwait(false);
-            }
+            await CloseAsync(source, composed, completed, lease.MayCancel, faulted: true).ConfigureAwait(false);
         }
     }
 

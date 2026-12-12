@@ -632,7 +632,7 @@ the query then runs over any base query of `T` on the caller's session (the call
 transaction). Nothing constructs `T`: a row holds the selected members' values.
 
 ```csharp
-var query = ODataQuery.Parse<OrderDto>(httpContext.Request.Query, options);   // or ODataQuery.Parse<OrderDto>("$filter=…&$orderby=…", options)
+var query = ODataQuery.Parse<OrderDto>(httpContext.Request.QueryString, options);   // or Request.Query, or "$filter=…&$orderby=…"
 long total = await query.CountAsync(OrderData.Orders(session, tenantId), ct);
 await foreach (ODataRow row in query.ReadRowsAsync(OrderData.Orders(session, tenantId),
                    new ODataReadOptions { Paging = ODataPaging.None, MaxRows = 1_000_000 }, ct))
@@ -650,9 +650,10 @@ await foreach (ODataRow row in query.ReadRowsAsync(OrderData.Orders(session, ten
   `/`, or an absolute URL (what follows a `#` and precedes the `?` is ignored), percent-encoded as in a URL: a `+` is a
   space, so send a plus as `%2B`, and a `#` starts a fragment, so send one as `%23`. `MaxQueryLength` counts the query string with its `?`, as the service does; from an
   `IQueryCollection` the encoding is no longer known, so it counts what a client that percent-encodes spaces and
-  reserved characters would send (pass `Request.QueryString.Value` for the exact count).
-  `options` (an `ODataServiceOptions`, optional) gives the limits and the time zone, which converts literals and `now()`
-  compared with `DateTime` members as the service does.
+  reserved characters would send (pass `Request.QueryString` for the exact count).
+  `options` (an `ODataServiceOptions`, optional — register one singleton and share it between `MapODataService` and
+  `ODataQuery.Parse` so exports stay in sync with the service) gives the limits and the time zone, which converts
+  literals and `now()` compared with `DateTime` members as the service does.
 - **Columns:** `query.Columns`, in the order `$select` lists them, else in member order, with their OData names.
 - **Rows** stream from one reader in `$orderby` order, then by the key: an export reads every row in one statement,
   with no `OFFSET` paging that could skip or repeat rows between pages. An `ODataRow` is valid until the next row is
@@ -667,7 +668,8 @@ await foreach (ODataRow row in query.ReadRowsAsync(OrderData.Orders(session, ten
   PostgreSQL would then commit as nothing without an error. When the read ended by its own error (a 400, 413, 503 or
   the token), that one is thrown. Values are as stored: a `DateTime` isn't moved to the service's time zone, an enum
   is its number (`GetString` gives its member names, as the service writes them). The typed getters read their own
-  type only (`GetInt32` of an `Int32` member); `GetValue` reads any column, `GetFieldType` says which type it returns.
+  type only (`GetInt32` of an `Int32` member); `GetValue` reads any column, `GetFieldType` says which type it returns,
+  and `GetOrdinal(name)` looks up a selected column by OData name.
 - **Paging** (`ODataReadOptions.Paging`): `ODataPaging.Query` (the default) takes `$top` and `$skip` as given, without a
   page size; `ODataPaging.None` reads every matching row and ignores `$top`, `$skip` and `$count` (the grid's URL as it
   is, for an export); `ODataPaging.Server` reads what the service's first page would hold.

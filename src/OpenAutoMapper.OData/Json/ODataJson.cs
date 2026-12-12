@@ -92,25 +92,67 @@ internal static class ODataJson
     }
 
     /// <summary>
-    /// Writes the selected members of a row: the generated <c>WriteSelected</c>, unless the service has a time zone and
-    /// the type has DateTime members; then member by member in the same order with the same writers, DateTime in the zone.
+    /// Precomputes the selected members in declaration order when a non-UTC time zone applies and at least one selected
+    /// member is a DateTime; returns null otherwise so callers stay on the generated <c>T.WriteSelected</c> fast path.
     /// </summary>
-    public static void WriteSelected<T>(Utf8JsonWriter w, DbDataReader r, ReadOnlySpan<int> ordinals, ODataTimeZone? zone)
+    public static (int Ordinal, ODataMember Member)[]? SelectForZone<T>(ReadOnlySpan<int> ordinals, ODataTimeZone? zone)
         where T : IODataEntity<T>
     {
         if (zone is null || !T.EntityType.HasDateTimeMember)
+        {
+            return null;
+        }
+
+        var members = T.EntityType.Members;
+        var count = 0;
+        var hasSelectedDateTime = false;
+        for (var i = 0; i < members.Length; i++)
+        {
+            if (ordinals[i] >= 0)
+            {
+                count++;
+                if (members[i].Kind == ValueKind.DateTime && members[i].Enum is null)
+                {
+                    hasSelectedDateTime = true;
+                }
+            }
+        }
+
+        if (!hasSelectedDateTime)
+        {
+            return null;
+        }
+
+        var selected = new (int Ordinal, ODataMember Member)[count];
+        var pos = 0;
+        for (var i = 0; i < members.Length; i++)
+        {
+            if (ordinals[i] >= 0)
+            {
+                selected[pos++] = (ordinals[i], members[i]);
+            }
+        }
+
+        return selected;
+    }
+
+    /// <summary>
+    /// Writes the selected members of a row: the generated <c>WriteSelected</c>, unless <paramref name="zoned"/> holds
+    /// the precomputed selected members for a non-UTC time zone with a selected DateTime member.
+    /// </summary>
+    public static void WriteSelected<T>(Utf8JsonWriter w, DbDataReader r, ReadOnlySpan<int> ordinals, (int Ordinal, ODataMember Member)[]? zoned, ODataTimeZone? zone)
+        where T : IODataEntity<T>
+    {
+        if (zoned is null)
         {
             T.WriteSelected(w, r, ordinals);
             return;
         }
 
-        var members = T.EntityType.Members;
-        for (var i = 0; i < members.Length; i++)
+        for (var i = 0; i < zoned.Length; i++)
         {
-            if (ordinals[i] >= 0)
-            {
-                WriteMember(w, r, ordinals[i], members[i], zone);
-            }
+            var (ordinal, member) = zoned[i];
+            WriteMember(w, r, ordinal, member, zone);
         }
     }
 

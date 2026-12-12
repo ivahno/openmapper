@@ -43,6 +43,9 @@ public sealed class CastTests
     [InlineData("Ratio eq cast(1,Edm.Single) div 2 and Big eq cast(5,Edm.Single) div 2", "Ratio eq 1e0 div 2 and Big eq 5e0 div 2")]
     [InlineData("Big eq cast(-9223372036854775808,Edm.Single) or Big eq cast(4611686018427387904,Edm.Single)", "Big eq -9223372036854775808e0 or Big eq 4611686018427387904e0")]
     [InlineData("Id eq cast(-(-(5)),Edm.Int64)", "Id eq 5")]
+    [InlineData("Score eq cast(cast(1,Edm.Single),Edm.Single)", "Score eq 1e0")]
+    [InlineData("cast(null,Edm.Boolean)", "null")]
+    [InlineData("year(cast(null,Edm.DateTimeOffset)) eq 2026", "null eq 2026")]
     [InlineData("cast(null,Edm.DateTimeOffset) eq null and Note eq cast(null,Edm.String)", "null eq null and Note eq null")]
     public void A_literal_cast_composes_as_the_plain_literal(string withCast, string plain)
     {
@@ -75,6 +78,12 @@ public sealed class CastTests
     [InlineData("Stamp ge cast(2026-12-11T00:00:00Z,Edm.Duration)", "cast to 'Edm.Duration': not a type this service casts literals to")]
     [InlineData("Big eq cast(16777217,Edm.Single)", "cast(Edm.Int64 literal, Edm.Single) is not supported: 16777217 isn't exactly an Edm.Single")]
     [InlineData("Big eq cast(9223372036854775807,Edm.Single)", "9223372036854775807 isn't exactly an Edm.Single")]
+    [InlineData("Score eq cast(0.1e0,Edm.Single)", "cast(Edm.Double literal, Edm.Single) is not supported")]
+    [InlineData("cast(null,Edm.Int32)", "Expected a boolean expression, not a null Edm.Int32")]
+    [InlineData("cast(null,Edm.String) and Id eq 1", "Expected a boolean expression, not a null Edm.String")]
+    [InlineData("year(cast(null,Edm.String)) eq 2026", "year expects an Edm.DateTimeOffset or Edm.Date value, not Edm.String")]
+    [InlineData("tolower(cast(null,Edm.Int32)) eq 'a'", "tolower expects a string, not a null Edm.Int32")]
+    [InlineData("contains(cast(null,Edm.Int32),'a')", "contains expects a string, not a null Edm.Int32")]
     [InlineData("cast(null,Edm.String) eq 5", "Cannot compare Edm.Int64 with a null Edm.String")]
     [InlineData("contains(Name,cast(null,Edm.Int32))", "contains expects a string as its second argument")]
     [InlineData("Id add cast(null,Edm.String) eq 1", "'add' needs numeric operands, not a null Edm.String")]

@@ -110,6 +110,10 @@ public sealed class QueryWithoutHttpTests
         await foreach (var row in query.ReadRowsAsync(sources.Orders()))
         {
             row.GetName(0).Should().Be("Stamp");
+            row.GetOrdinal("Stamp").Should().Be(0);
+            row.GetOrdinal("stamp").Should().Be(0);
+            row.GetOrdinal("Id").Should().Be(1);
+            Assert.Throws<ArgumentException>(() => row.GetOrdinal("Name"));
             row.GetFieldType(0).Should().Be(typeof(DateTime));
             row.GetFieldType(2).Should().Be(typeof(long));
             row.GetDateTime(0).Should().Be(new DateTime(2026, 12, 11, 23, 30, 0), "values are as stored, not moved to the service's zone");
@@ -265,6 +269,17 @@ public sealed class QueryWithoutHttpTests
         var raw = new QueryCollection(new Dictionary<string, StringValues> { ["$filter"] = "(Id eq 1)" });
         ODataQuery.Parse<TOrder>(raw, new ODataServiceOptions { Limits = new ODataLimits { MaxQueryLength = 22 } }).Should().NotBeNull();
         Assert.Throws<ODataException>(() => ODataQuery.Parse<TOrder>(raw, new ODataServiceOptions { Limits = new ODataLimits { MaxQueryLength = 21 } }));
+
+        // QueryString overload keeps exact percent-encoded length, and MaxQueryLength is rejected before parsing query options.
+        ODataQuery.Parse<TOrder>(new QueryString("?$top=10"), new ODataServiceOptions { Limits = new ODataLimits { MaxQueryLength = 8 } }).Plan.Top.Should().Be(10);
+        ODataQuery.Parse<TOrder>(QueryString.Empty).Plan.Top.Should().BeNull();
+        Assert.Throws<ODataException>(() => ODataQuery.Parse<TOrder>(new QueryString("?$top=10"), new ODataServiceOptions { Limits = new ODataLimits { MaxQueryLength = 7 } })).Code.Should().Be("LimitExceeded");
+        Assert.Throws<ODataException>(() => ODataQuery.Parse<TOrder>("$filter=Id eq 1&$filter=Id eq 2", new ODataServiceOptions { Limits = new ODataLimits { MaxQueryLength = 10 } })).Code.Should().Be("LimitExceeded");
+
+        // Reusing one ODataServiceOptions instance resolves limits and DateTimeZone once and stays consistent.
+        var shared = new ODataServiceOptions { DateTimeZone = _la, Limits = new ODataLimits { MaxQueryLength = 128 } };
+        ODataQuery.Parse<TOrder>("$filter=Stamp ge 2026-12-11T00:00:00-08:00", shared).Plan.DateTimeZone.Should().NotBeNull();
+        ODataQuery.Parse<TOrder>("$select=Id", shared).Plan.DateTimeZone.Should().NotBeNull();
     }
 
     [Fact]

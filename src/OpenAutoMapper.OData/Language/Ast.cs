@@ -295,9 +295,12 @@ internal sealed record AggregateSpec(AggregateKind Kind, ODataMember? Source, OD
 internal sealed record ApplySpec(Expr? PreFilter, ODataMember[] GroupBy, AggregateSpec[] Aggregates, Scope Output);
 
 /// <summary>The options a request and each of its <c>$expand</c> items take: <c>$select $filter $orderby $top $skip $count $expand</c>.</summary>
-internal class QueryOptions
+internal record QueryOptions
 {
     public required ODataMember[] Select { get; init; }
+
+    /// <summary>Selected members in the order <c>$select</c> listed them (populated only when requested, e.g. <see cref="ODataQuery{T}"/>).</summary>
+    public ODataMember[]? SelectOrder { get; init; }
 
     public bool SelectExplicit { get; init; }
 
@@ -315,7 +318,7 @@ internal class QueryOptions
     public required ExpandSpec[] Expand { get; init; }
 }
 
-internal sealed class ExpandSpec : QueryOptions
+internal sealed record ExpandSpec : QueryOptions
 {
     public required ODataNavigation Navigation { get; init; }
 
@@ -333,7 +336,7 @@ internal enum ODataRequestKind
 }
 
 /// <summary>The query plan of one request.</summary>
-internal sealed class ODataQueryPlan : QueryOptions
+internal sealed record ODataQueryPlan : QueryOptions
 {
     public required ODataEntityType EntityType { get; init; }
 
@@ -359,23 +362,6 @@ internal sealed class ODataQueryPlan : QueryOptions
     public bool UsesNavigations { get; init; }
 
     /// <summary>The same request with other paging: <c>$top</c>, <c>$skip</c> and <c>$count</c> as given.</summary>
-    public ODataQueryPlan WithPaging(int? top, int skip, bool count) => new()
-    {
-        EntityType = EntityType,
-        Root = Root,
-        Kind = Kind,
-        Apply = Apply,
-        Select = Select,
-        SelectExplicit = SelectExplicit,
-        Filter = Filter,
-        OrderBy = OrderBy,
-        Top = top,
-        Skip = skip,
-        Count = count,
-        Expand = Expand,
-        Key = Key,
-        Limits = Limits,
-        DateTimeZone = DateTimeZone,
-        UsesNavigations = UsesNavigations,
-    };
+    public ODataQueryPlan WithPaging(int? top, int skip, bool count) =>
+        this with { Top = top, Skip = skip, Count = count };
 }

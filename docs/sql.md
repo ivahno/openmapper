@@ -114,7 +114,7 @@ transaction and an optional timeout in seconds. You own the connection: open it,
 ## What the build checks
 
 For each `[Sql]` method the generator parses the SQL and checks it against the metadata. A mistake is a build error
-(OMSQL001–OMSQL025, all errors but the warning OMSQL021, and the info OMSQL026, off by default; see
+(OMSQL001–OMSQL028, all errors except warnings OMSQL021 and OMSQL028 and info OMSQL026, off by default; see
 [Diagnostics](diagnostics.md#sql-diagnostics-omsql)),
 reported on the attribute:
 
@@ -172,9 +172,11 @@ error OMSQL025; use `[ODataIgnore]`. A member typed as an `[ODataEntity]`, or a 
 `CustomerDto`), is a navigation: it binds to no column, and OData fills it from the entity set mapped for its type.
 PostgreSQL nests `WITH` CTEs inside the derived table as written.
 
-A column read through a derived table has no store type at build time on SQL Server. On PostgreSQL the columns come from
-`oam sql prepare`, as for any query; until a source is described it builds with OMSQL021, and calling it throws
-`InvalidOperationException` (its entity set answers 500).
+On SQL Server, a `SqlSource<T>` column keeps its store type through derived tables (plain column references, any depth)
+and `UNION` branches that agree; computed expressions and untyped sources trigger warning OMSQL028 for string and
+`DateTime` members, which `[SqlStoreType("...")]` on the view-model member settles (see [OData](odata.md)). On
+PostgreSQL the columns come from `oam sql prepare`, as for any query; until a source is described it builds with
+OMSQL021, and calling it throws `InvalidOperationException` (its entity set answers 500).
 
 ```csharp
 [Sql("""

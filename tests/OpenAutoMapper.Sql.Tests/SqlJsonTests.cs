@@ -61,8 +61,26 @@ public sealed class SqlJsonTests
     public void An_empty_list_is_an_empty_array_and_null_is_an_ArgumentNullException_naming_the_parameter()
     {
         SqlJson.Array(Array.Empty<int>(), static (w, v) => w.WriteNumberValue(v), "ids").Should().Be("[]");
+        SqlJson.Array(new List<int>(), static (w, v) => w.WriteNumberValue(v), "ids").Should().Be("[]");
+        SqlJson.Array(System.Linq.Enumerable.Empty<int>(), static (w, v) => w.WriteNumberValue(v), "ids").Should().Be("[]");
         Assert.Throws<ArgumentNullException>(() => SqlJson.Array<int>(null!, static (w, v) => w.WriteNumberValue(v), "ids")).ParamName.Should().Be("ids");
         SqlJson.NullRow("rows").ParamName.Should().Be("rows");
+    }
+
+    [Fact]
+    public void List_fast_path_and_large_payload_growing_pooled_buffer_round_trip()
+    {
+        var list = new List<string>(5_000);
+        for (var i = 0; i < 5_000; i++)
+        {
+            list.Add($"item-{i:D5}-é\"\\");
+        }
+
+        var json = SqlJson.Array(list, static (w, v) => w.WriteStringValue(v), "items");
+        using var doc = JsonDocument.Parse(json);
+        doc.RootElement.GetArrayLength().Should().Be(5_000);
+        doc.RootElement[0].GetString().Should().Be("item-00000-é\"\\");
+        doc.RootElement[4999].GetString().Should().Be("item-04999-é\"\\");
     }
 
     [Fact]

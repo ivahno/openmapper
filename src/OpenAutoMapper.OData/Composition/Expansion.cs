@@ -328,6 +328,7 @@ internal sealed class CollectionBuffer<TChild>(ExpandNode node, ChildLayout layo
     where TChild : IODataEntity<TChild>
 {
     private readonly Dictionary<RowKey, Slice> _byKey = [];
+    private readonly (int Ordinal, ODataMember Member)[]? _zoned = ODataJson.SelectForZone<TChild>(layout.Ordinals, layout.DateTimeZone);
     private PooledSlabBuffer? _slab;
     private Dictionary<RowKey, ArrayBufferWriter<byte>>? _nonContiguous;
 
@@ -413,7 +414,7 @@ internal sealed class CollectionBuffer<TChild>(ExpandNode node, ChildLayout layo
             }
 
             w.WriteStartObject();
-            ODataJson.WriteSelected<TChild>(w, reader, layout.Ordinals, layout.DateTimeZone);
+            ODataJson.WriteSelected<TChild>(w, reader, layout.Ordinals, _zoned, layout.DateTimeZone);
             for (var i = 0; i < nested.Length; i++)
             {
                 nested[i].WriteFor(w, reader, layout.NestedKeyOrdinals[i]);
@@ -468,7 +469,7 @@ internal sealed class CollectionBuffer<TChild>(ExpandNode node, ChildLayout layo
         var before = extra.WrittenCount;
         using var w = new Utf8JsonWriter(extra);
         w.WriteStartObject();
-        ODataJson.WriteSelected<TChild>(w, reader, layout.Ordinals, layout.DateTimeZone);
+        ODataJson.WriteSelected<TChild>(w, reader, layout.Ordinals, _zoned, layout.DateTimeZone);
         for (var i = 0; i < nested.Length; i++)
         {
             nested[i].WriteFor(w, reader, layout.NestedKeyOrdinals[i]);
@@ -525,6 +526,7 @@ internal sealed class SingleBuffer<TChild>(ExpandNode node, ChildLayout layout, 
     where TChild : IODataEntity<TChild>
 {
     private readonly Dictionary<RowKey, (byte[] Buffer, int Offset, int Length)> _byKey = [];
+    private readonly (int Ordinal, ODataMember Member)[]? _zoned = ODataJson.SelectForZone<TChild>(layout.Ordinals, layout.DateTimeZone);
     private PooledSlabBuffer? _slab;
 
     public override async Task ReadAsync(DbDataReader reader, ResponseBudget budget, CancellationToken cancellationToken)
@@ -543,7 +545,7 @@ internal sealed class SingleBuffer<TChild>(ExpandNode node, ChildLayout layout, 
             slab.BeginSlice();
             w.Reset(slab);
             w.WriteStartObject();
-            ODataJson.WriteSelected<TChild>(w, reader, layout.Ordinals, layout.DateTimeZone);
+            ODataJson.WriteSelected<TChild>(w, reader, layout.Ordinals, _zoned, layout.DateTimeZone);
             for (var i = 0; i < nested.Length; i++)
             {
                 nested[i].WriteFor(w, reader, layout.NestedKeyOrdinals[i]);

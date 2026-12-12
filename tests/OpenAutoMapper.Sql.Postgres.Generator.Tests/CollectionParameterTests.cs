@@ -34,8 +34,8 @@ public sealed class CollectionParameterTests
         run.CompilationErrors.Should().BeEmpty();
         var code = run.GeneratedSources.Single();
         code.Should().Contain("new global::Npgsql.NpgsqlParameter<string> { NpgsqlDbType = global::NpgsqlTypes.NpgsqlDbType.Jsonb, TypedValue = global::OpenAutoMapper.Sql.SqlJson.Array(rows, static (__w, __r) =>")
-            .And.Contain("__w.WritePropertyName(@\"item_id\"); __w.WriteNumberValue(__r.ItemId);", "jsonb_to_recordset matches keys exactly: item_id, not ItemId")
-            .And.Contain("__w.WritePropertyName(@\"Body\"); __w.WriteStringValue(__r.Body);", "a quoted column keeps its case")
+            .And.Contain("__w.WriteNumber(\"item_id\"u8, __r.ItemId);", "jsonb_to_recordset matches keys exactly: item_id, not ItemId")
+            .And.Contain("__w.WriteString(\"Body\"u8, __r.Body);", "a quoted column keeps its case")
             .And.Contain("jsonb_to_recordset($1)");
     }
 
@@ -62,6 +62,16 @@ public sealed class CollectionParameterTests
                 public static partial Task<long> CountAsync(this ISqlSession session, IReadOnlyList<NewNote> rows, CancellationToken cancellationToken);
             """);
         Errors(run).Should().Contain("OMSQL027 List parameter 'rows' of 'Shop.Q.CountAsync' " + reason);
+    }
+
+    [Fact]
+    public void A_SqlParam_on_a_row_list_is_OMSQL027()
+    {
+        var run = RunQueries("""
+                [Sql("select count(*) from jsonb_to_recordset(@rows) as r(item_id bigint, body text)")]
+                public static partial Task<long> CountAsync(this ISqlSession session, [SqlParam("jsonb")] IReadOnlyList<NewNote> rows, CancellationToken cancellationToken);
+            """);
+        Errors(run).Should().Contain("OMSQL027 List parameter 'rows' of 'Shop.Q.CountAsync' has [SqlParam(…)], which doesn't apply to a list of rows sent as jsonb; remove it");
     }
 
     [Fact]

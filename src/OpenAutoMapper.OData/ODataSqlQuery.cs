@@ -96,7 +96,7 @@ internal sealed class ODataSqlQuery<T>
             if (batch.Statements.Count == 0)
             {
                 // $top=0 without $count: nothing to ask the database.
-                await WriteCollectionAsync(body, null, null, batch, [], budget, cancellationToken).ConfigureAwait(false);
+                await WriteCollectionAsync(body, null, null, batch, [], null, budget, cancellationToken).ConfigureAwait(false);
                 return new ODataResponse(ODataJson.ContentType, body) { Keys = _keys };
             }
 
@@ -215,6 +215,7 @@ internal sealed class ODataSqlQuery<T>
                 }
             }
 
+            var zoned = plan.Apply is null ? ODataJson.SelectForZone<T>(batch.Page.Ordinals, plan.DateTimeZone) : null;
             if (plan.Kind == ODataRequestKind.Entity)
             {
                 if (!batch.HasPage || !await r.ReadAsync(ct).ConfigureAwait(false))
@@ -226,14 +227,14 @@ internal sealed class ODataSqlQuery<T>
                 using var w = new Utf8JsonWriter(body);
                 w.WriteStartObject();
                 WriteContext(w, entity: true);
-                WriteRow(w, r, batch, roots);
+                WriteRow(w, r, batch, roots, zoned);
                 w.WriteEndObject();
                 w.Flush();
                 budget.Bytes(body.TotalBytes);
                 return new ODataResponse(ODataJson.ContentType, body) { Keys = _keys };
             }
 
-            await WriteCollectionAsync(body, batch.HasPage ? r : null, count, batch, roots, budget, ct).ConfigureAwait(false);
+            await WriteCollectionAsync(body, batch.HasPage ? r : null, count, batch, roots, zoned, budget, ct).ConfigureAwait(false);
             return new ODataResponse(ODataJson.ContentType, body) { Keys = _keys };
         }
         finally
@@ -248,7 +249,7 @@ internal sealed class ODataSqlQuery<T>
         }
     }
 
-    private async Task WriteCollectionAsync(PooledBufferWriter body, DbDataReader? r, long? count, ComposedBatch batch, ChildBuffer[] roots, ResponseBudget budget, CancellationToken ct)
+    private async Task WriteCollectionAsync(PooledBufferWriter body, DbDataReader? r, long? count, ComposedBatch batch, ChildBuffer[] roots, (int Ordinal, ODataMember Member)[]? zoned, ResponseBudget budget, CancellationToken ct)
     {
         var plan = Plan;
         using var w = new Utf8JsonWriter(body);
@@ -274,7 +275,7 @@ internal sealed class ODataSqlQuery<T>
 
                 budget.Row(null);
                 w.WriteStartObject();
-                WriteRow(w, r, batch, roots);
+                WriteRow(w, r, batch, roots, zoned);
                 w.WriteEndObject();
                 written++;
                 budget.Bytes(w.BytesCommitted + w.BytesPending);
@@ -318,9 +319,9 @@ internal sealed class ODataSqlQuery<T>
         return true;
     }
 
-    private void WriteRow(Utf8JsonWriter w, DbDataReader r, ComposedBatch batch, ChildBuffer[] roots)
+    private void WriteRow(Utf8JsonWriter w, DbDataReader r, ComposedBatch batch, ChildBuffer[] roots, (int Ordinal, ODataMember Member)[]? zoned)
     {
-        WriteRowColumns(w, r, batch, roots);
+        WriteRowColumns(w, r, batch, roots, zoned);
         if (_keys is not null)
         {
             // After the row, so a key the query adds after the selected columns keeps the read in column order. A key
@@ -333,11 +334,11 @@ internal sealed class ODataSqlQuery<T>
                 values[i] = r.IsDBNull(key[i]) ? null : ODataRow.Read(r, key[i], members[i]);
             }
 
-            _keys.Add(new ODataKey(values));
+            _keys.Add(ODataKey.FromOwned(values));
         }
     }
 
-    private void WriteRowColumns(Utf8JsonWriter w, DbDataReader r, ComposedBatch batch, ChildBuffer[] roots)
+    private void WriteRowColumns(Utf8JsonWriter w, DbDataReader r, ComposedBatch batch, ChildBuffer[] roots, (int Ordinal, ODataMember Member)[]? zoned)
     {
         if (Plan.Apply is not null)
         {
@@ -349,7 +350,7 @@ internal sealed class ODataSqlQuery<T>
             return;
         }
 
-        ODataJson.WriteSelected<T>(w, r, batch.Page.Ordinals, Plan.DateTimeZone);
+        ODataJson.WriteSelected<T>(w, r, batch.Page.Ordinals, zoned, Plan.DateTimeZone);
         for (var i = 0; i < roots.Length; i++)
         {
             roots[i].WriteFor(w, r, batch.Page.ParentKeyOrdinals[i]);

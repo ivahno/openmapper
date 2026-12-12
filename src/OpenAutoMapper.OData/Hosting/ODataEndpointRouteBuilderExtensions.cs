@@ -103,9 +103,7 @@ public static class ODataEndpointRouteBuilderExtensions
         var serviceRoot = options.ServiceRoot;
         CheckServiceRoot(serviceRoot, optionsParameter);
 
-        var effectiveLimits = options.Limits ?? throw new ArgumentException("The options' Limits are null.", optionsParameter);
-        effectiveLimits.Validate();
-        var zone = ODataTimeZone.From(options.DateTimeZone ?? throw new ArgumentException("The options' DateTimeZone is null.", optionsParameter), optionsParameter);
+        var (effectiveLimits, zone) = options.Resolve(optionsParameter);
 
         var normalized = "/" + prefix.Trim('/');
         if (normalized == "/")

@@ -113,9 +113,9 @@ public sealed class CollectionParameterTests
             """);
         Clean(run);
         run.GeneratedSources.Single().Should().Contain(
-            "static (__w, __r) => { if (__r is null) { throw global::OpenAutoMapper.Sql.SqlJson.NullRow(\"rows\"); } __w.WriteStartObject(); "
-            + "__w.WritePropertyName(@\"ShipmentNo\"); __w.WriteStringValue(__r.ShipmentNo); __w.WritePropertyName(@\"ItemId\"); __w.WriteNumberValue(__r.ItemId); "
-            + "__w.WritePropertyName(@\"Quantity\"); __w.WriteNumberValue(__r.Quantity); __w.WriteEndObject(); }");
+            "static (__w, __r) => { if (__r is null) { throw global::OpenAutoMapper.Sql.SqlJson.NullRow(@\"rows\"); } __w.WriteStartObject(); "
+            + "__w.WriteString(\"ShipmentNo\"u8, __r.ShipmentNo); __w.WriteNumber(\"ItemId\"u8, __r.ItemId); "
+            + "__w.WriteNumber(\"Quantity\"u8, __r.Quantity); __w.WriteEndObject(); }");
 
         var wrongType = Run($$"""
             [Sql("{{insert.Replace("ShipmentNo varchar(8000)", "ShipmentNo nvarchar(4000)", StringComparison.Ordinal)}}")]

@@ -790,6 +790,7 @@ internal static class SqlBinder
         private readonly HashSet<VariableReference> _jsonArguments = new();
         private int _quiet;
         private readonly Dictionary<QuerySpecification, (JsonUse Use, string Column)?[]> _jsonSelects = new();
+        private readonly Dictionary<QueryExpression, List<DerivedColumn>?> _derivedCache = new();
         private bool _insertedNullable;
         private bool _deletedNullable;
 
@@ -1088,23 +1089,39 @@ internal static class SqlBinder
         /// </summary>
         private List<DerivedColumn>? DerivedColumnsOf(QueryExpression? query)
         {
+            if (query is null)
+            {
+                return null;
+            }
+
+            if (_derivedCache.TryGetValue(query, out var cached))
+            {
+                return cached;
+            }
+
+            List<DerivedColumn>? computed;
             switch (query)
             {
                 case QueryParenthesisExpression parenthesis:
-                    return DerivedColumnsOf(parenthesis.QueryExpression);
+                    computed = DerivedColumnsOf(parenthesis.QueryExpression);
+                    break;
                 case BinaryQueryExpression binary:
                     var first = DerivedColumnsOf(binary.FirstQueryExpression);
                     var second = DerivedColumnsOf(binary.SecondQueryExpression);
                     if (first is null || second is null || first.Count != second.Count)
                     {
-                        return first?.Select(c => c with { Type = null, Nullable = null }).ToList();
+                        computed = first?.Select(c => c with { Type = null, Nullable = null }).ToList();
+                    }
+                    else
+                    {
+                        computed = first.Select((c, i) => c with
+                        {
+                            Type = c.Type is not null && second[i].Type is not null && string.Equals(c.Type.Replace(" ", ""), second[i].Type!.Replace(" ", ""), StringComparison.OrdinalIgnoreCase) ? c.Type : null,
+                            Nullable = c.Nullable is null || second[i].Nullable is null ? null : c.Nullable.Value || second[i].Nullable!.Value,
+                        }).ToList();
                     }
 
-                    return first.Select((c, i) => c with
-                    {
-                        Type = c.Type is not null && second[i].Type is not null && string.Equals(c.Type.Replace(" ", ""), second[i].Type!.Replace(" ", ""), StringComparison.OrdinalIgnoreCase) ? c.Type : null,
-                        Nullable = c.Nullable is null || second[i].Nullable is null ? null : c.Nullable.Value || second[i].Nullable!.Value,
-                    }).ToList();
+                    break;
                 case QuerySpecification specification:
                     // ROLLUP, CUBE and GROUPING SETS add rows whose grouped columns are NULL: nullability unknown.
                     var regrouped = specification.GroupByClause is { } groupBy
@@ -1116,11 +1133,13 @@ internal static class SqlBinder
                     {
                         RegisterFrom(scope, specification.FromClause);
                         var columns = new List<DerivedColumn>();
+                        var hasStar = false;
                         foreach (var element in specification.SelectElements)
                         {
                             if (element is not SelectScalarExpression scalar)
                             {
-                                return null;
+                                hasStar = true;
+                                break;
                             }
 
                             var expression = Unwrap(scalar.Expression);
@@ -1135,7 +1154,7 @@ internal static class SqlBinder
                             });
                         }
 
-                        return regrouped ? columns.Select(c => c with { Nullable = null }).ToList() : columns;
+                        computed = hasStar ? null : (regrouped ? columns.Select(c => c with { Nullable = null }).ToList() : columns);
                     }
                     finally
                     {
@@ -1143,9 +1162,14 @@ internal static class SqlBinder
                         _quiet--;
                     }
 
+                    break;
                 default:
-                    return null;
+                    computed = null;
+                    break;
             }
+
+            _derivedCache[query] = computed;
+            return computed;
         }
 
         /// <summary>

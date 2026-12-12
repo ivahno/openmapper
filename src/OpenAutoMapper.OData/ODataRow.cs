@@ -28,6 +28,39 @@ public sealed class ODataRow
     public string GetName(int ordinal) => _columns[ordinal].Name;
 
     /// <summary>
+    /// The zero-based ordinal of the column named <paramref name="name"/> (exact match, else an unambiguous
+    /// case-insensitive match).
+    /// </summary>
+    /// <exception cref="ArgumentNullException"><paramref name="name"/> is null.</exception>
+    /// <exception cref="ArgumentException">No selected column has that name (or two match ignoring case).</exception>
+    public int GetOrdinal(string name)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        var match = -1;
+        for (var i = 0; i < _columns.Length; i++)
+        {
+            if (string.Equals(_columns[i].Name, name, StringComparison.Ordinal))
+            {
+                return i;
+            }
+
+            if (string.Equals(_columns[i].Name, name, StringComparison.OrdinalIgnoreCase))
+            {
+                match = match == -1 ? i : -2;
+            }
+        }
+
+        if (match >= 0)
+        {
+            return match;
+        }
+
+        throw new ArgumentException(match == -2
+            ? $"Column '{name}' is ambiguous ignoring case."
+            : $"Column '{name}' is not in this row.", nameof(name));
+    }
+
+    /// <summary>
     /// The CLR type <see cref="GetValue"/> returns for the column: the member's type without nullability, and
     /// <see cref="long"/> for an enum (its stored number).
     /// </summary>

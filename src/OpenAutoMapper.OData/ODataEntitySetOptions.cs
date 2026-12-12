@@ -51,20 +51,31 @@ public sealed class ODataPageContext
 /// </summary>
 public sealed class ODataKey : IEquatable<ODataKey>
 {
+    private readonly object?[] _values;
+    private ReadOnlyCollection<object?>? _readOnly;
+
     /// <summary>A key of these values: for testing a hook. <c>new ODataKey(null)</c> is a key of one null value.</summary>
     public ODataKey(params object?[]? values)
     {
-        Values = new ReadOnlyCollection<object?>(values is null ? [null] : (object?[])values.Clone());
+        _values = values is null ? [null] : (object?[])values.Clone();
     }
 
+    private ODataKey(object?[] ownedValues, bool _)
+    {
+        _values = ownedValues;
+    }
+
+    /// <summary>Wraps a freshly allocated array without cloning it.</summary>
+    internal static ODataKey FromOwned(object?[] values) => new(values, false);
+
     /// <summary>One value per key member.</summary>
-    public IReadOnlyList<object?> Values { get; }
+    public IReadOnlyList<object?> Values => _readOnly ??= Array.AsReadOnly(_values);
 
     /// <summary>The value of a key of one member (the usual case).</summary>
     /// <exception cref="InvalidOperationException">The key has more than one member.</exception>
-    public object? Value => Values.Count switch
+    public object? Value => _values.Length switch
     {
-        1 => Values[0],
+        1 => _values[0],
         0 => throw new InvalidOperationException("The key has no member."),
         _ => throw new InvalidOperationException("The key has more than one member; read Values."),
     };
@@ -72,14 +83,14 @@ public sealed class ODataKey : IEquatable<ODataKey>
     /// <inheritdoc/>
     public bool Equals(ODataKey? other)
     {
-        if (other is null || other.Values.Count != Values.Count)
+        if (other is null || other._values.Length != _values.Length)
         {
             return false;
         }
 
-        for (var i = 0; i < Values.Count; i++)
+        for (var i = 0; i < _values.Length; i++)
         {
-            if (!Equals(Values[i], other.Values[i]))
+            if (!Equals(_values[i], other._values[i]))
             {
                 return false;
             }
@@ -95,7 +106,7 @@ public sealed class ODataKey : IEquatable<ODataKey>
     public override int GetHashCode()
     {
         var hash = new HashCode();
-        foreach (var value in Values)
+        foreach (var value in _values)
         {
             hash.Add(value);
         }
@@ -104,5 +115,5 @@ public sealed class ODataKey : IEquatable<ODataKey>
     }
 
     /// <summary>The values, comma-separated, in invariant culture, for logs: not an identity (a value can hold a comma).</summary>
-    public override string ToString() => string.Join(",", Values.Select(v => Convert.ToString(v, CultureInfo.InvariantCulture)));
+    public override string ToString() => string.Join(",", _values.Select(v => Convert.ToString(v, CultureInfo.InvariantCulture)));
 }

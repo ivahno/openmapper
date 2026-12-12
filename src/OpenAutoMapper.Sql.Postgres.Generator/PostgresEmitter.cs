@@ -332,12 +332,19 @@ internal static class PostgresEmitter
             return null;
         }
 
+        if (parameter.SqlParamStoreType is not null)
+        {
+            Fail("has [SqlParam(…)], which doesn't apply to a list of rows sent as jsonb; remove it");
+            return null;
+        }
+
         var row = json.ElementTypeName.Replace("global::", "");
         var keys = new Dictionary<string, (string Key, bool Utc)>(StringComparer.Ordinal);
+        var comments = Comments(method.Sql);
         var ok = true;
         foreach (var placeholder in statements.SelectMany(s => s.Placeholders).Where(p => string.Equals(p.Name, parameter.Name, StringComparison.OrdinalIgnoreCase)))
         {
-            var columns = RecordsetColumns(method.Sql, placeholder.Start, placeholder.Name.Length + 1);
+            var columns = RecordsetColumns(method.Sql, placeholder.Start, placeholder.Name.Length + 1, comments);
             if (columns is null)
             {
                 Fail($"is sent as jsonb, so the SQL must read it with jsonb_to_recordset({placeholder.Prefix}{placeholder.Name}) AS r(<column> <type>, …) and use it nowhere else (json_to_recordset reads json)");
@@ -395,10 +402,12 @@ internal static class PostgresEmitter
     /// </summary>
     private static readonly char[] _whitespace = [' ', '\t', '\r', '\n'];
 
-    internal static List<(string Name, string Type)>? RecordsetColumns(string sql, int start, int length)
+    internal static List<(string Name, string Type)>? RecordsetColumns(string sql, int start, int length) =>
+        RecordsetColumns(sql, start, length, Comments(sql));
+
+    private static List<(string Name, string Type)>? RecordsetColumns(string sql, int start, int length, bool[] comments)
     {
         // Before the placeholder: "jsonb_to_recordset(" (json_to_recordset takes json; the list is sent as jsonb).
-        var comments = Comments(sql);
         var i = SkipBack(sql, start - 1, comments);
         if (i < 0 || sql[i] != '(')
         {

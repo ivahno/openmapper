@@ -45,10 +45,11 @@ internal sealed class ODataTimeZone
         if (value.Kind != DateTimeKind.Unspecified)
         {
             var utc = value.ToUniversalTime();
-            var shifted = utc.Ticks + Zone.GetUtcOffset(utc).Ticks;
+            var instantOffset = Zone.GetUtcOffset(utc);
+            var shifted = utc.Ticks + instantOffset.Ticks;
             return shifted < DateTime.MinValue.Ticks || shifted > DateTime.MaxValue.Ticks
                 ? new DateTimeOffset(utc, TimeSpan.Zero)
-                : TimeZoneInfo.ConvertTime(new DateTimeOffset(utc, TimeSpan.Zero), Zone);
+                : new DateTimeOffset(shifted, instantOffset);
         }
 
         var offset = Zone.GetUtcOffset(value);
