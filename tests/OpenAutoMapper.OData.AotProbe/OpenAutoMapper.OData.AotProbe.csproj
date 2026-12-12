@@ -1,7 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!-- Native AOT probe for the OData generator's code (ADR 0004 D11): two [ODataEntity] view models, written to JSON
-       from a fake DbDataReader through the IODataEntity<T> constraint. eng/odata-aot-probe.sh publishes
-       it (0 warnings of any kind), runs the native binary and compares its output with expected-output.txt. -->
+       from a fake DbDataReader through the IODataEntity<T> constraint, and a query without HTTP (ODataQuery: parse,
+       rows, count, JSON) over the PostgreSQL dialect answered with canned rows. eng/odata-aot-probe.sh publishes it
+       (0 warnings of any kind), runs the native binary and compares its output with expected-output.txt. -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <TargetFramework>net11.0</TargetFramework>
@@ -13,6 +14,7 @@
 
   <ItemGroup>
     <ProjectReference Include="../../src/OpenAutoMapper.OData/OpenAutoMapper.OData.csproj" />
+    <ProjectReference Include="../../src/OpenAutoMapper.Sql.Postgres/OpenAutoMapper.Sql.Postgres.csproj" />
     <ProjectReference Include="../../src/OpenAutoMapper.OData.Generator/OpenAutoMapper.OData.Generator.csproj"
                       OutputItemType="Analyzer"
                       ReferenceOutputAssembly="false" />

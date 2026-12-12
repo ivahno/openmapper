@@ -48,6 +48,15 @@ jobs:
           --collect:"XPlat Code Coverage"
           -- DataCollectionRunSettings.DataCollectors.DataCollector.Configuration.Format=cobertura
 
+      - name: OData no-change baseline under a host time zone with DST
+        # The runners' zone is UTC, where a writer that used the host's offset would still pass.
+        if: runner.os != 'Windows'
+        env:
+          TZ: America/Los_Angeles
+        run: >
+          dotnet test tests/OpenAutoMapper.OData.Tests --no-build -c Release
+          --filter "FullyQualifiedName~OpenAutoMapper.OData.Tests.BaselineTests"
+
       - name: Upload Test Results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -176,6 +185,44 @@ jobs:
       - name: Assert PostgreSQL integration tests ran
         run: python3 eng/assert-tests-ran.py TestResults/pg 2
 
+  odata-parity:
+    # The 1.3.2 parity suite: the same rows served by Microsoft.AspNetCore.OData (in memory, ODataOptions.TimeZone) and by
+    # MapODataService over SQL Server and PostgreSQL (ODataServiceOptions.DateTimeZone), one URL corpus, the JSON compared
+    # value by value, in four time zones. The comparison reports are uploaded.
+    name: OData Parity (Microsoft.AspNetCore.OData vs SQL Server and PostgreSQL containers)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+            11.0.x
+
+      - name: Build
+        run: dotnet build tests/OpenAutoMapper.OData.Parity.Tests -c Release
+
+      - name: Test (SQL Server 2022 and PostgreSQL 18 via Testcontainers)
+        env:
+          OAM_SQL_INTEGRATION: '1'
+          OAM_PARITY_REPORT: ${{ github.workspace }}/TestResults/parity-reports
+        run: >
+          dotnet test tests/OpenAutoMapper.OData.Parity.Tests --no-build -c Release
+          --logger trx --results-directory TestResults/parity
+
+      - name: Assert the parity tests ran
+        run: python3 eng/assert-tests-ran.py TestResults/parity 2
+
+      - name: Upload the parity reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: odata-parity-reports
+          path: TestResults/parity-reports/
+
   db-integration-windows:
     # The SQL Server and PostgreSQL suites on Windows (SqlClient's native SNI, Npgsql on Windows), against servers
     # installed on the runner: GitHub's Windows runners can't run the Linux containers the two jobs above use.
@@ -239,6 +286,21 @@ jobs:
       - name: Assert PostgreSQL integration tests ran
         if: ${{ !cancelled() }}
         run: python eng/assert-tests-ran.py TestResults/pg 2
+
+      # The OData parity suite on both installed servers (time zones by IANA id through ICU on Windows).
+      - name: Test the OData parity suite (installed SQL Server and PostgreSQL)
+        if: ${{ !cancelled() }}
+        env:
+          OAM_SQL_INTEGRATION: '1'
+          OAM_SQLSERVER_CONNECTION: Server=localhost;User Id=sa;Password=dbatools.I0;TrustServerCertificate=True
+          OAM_POSTGRES_CONNECTION: Host=localhost;Username=postgres;Password=root
+        run: |
+          dotnet build tests/OpenAutoMapper.OData.Parity.Tests -c Release
+          dotnet test tests/OpenAutoMapper.OData.Parity.Tests --no-build -c Release --logger trx --results-directory TestResults/parity
+
+      - name: Assert the parity tests ran
+        if: ${{ !cancelled() }}
+        run: python eng/assert-tests-ran.py TestResults/parity 2
 
   release-dry-run:
     name: Release Dry Run (pack + guards, no publish)

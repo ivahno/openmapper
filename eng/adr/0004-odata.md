@@ -358,6 +358,12 @@ The Npgsql 42601 result, OMSQL022 and the numbers come from the author's logs.
     an endpoint of one's own, was built and then dropped in review: it needed a generated reader (constructor
     selection, required members, the defaults instance) and a second set of rules for which members a source fills,
     and without navigations it served few cases. The library is one OData service on minimal APIs.
+    *Amended in 1.3.2:* it returns without the generated reader: `ODataQuery.Parse<T>` (the service's parser, limits and
+    errors; `$expand`, `$apply` and any/all are a 400 there) runs over a `SqlSource<T>` as `CountAsync`, `ReadRowsAsync`
+    (rows, not view models: the selected members' values, read by each member's kind from the member table the JSON
+    writer uses, no reflection, streamed from one reader; paging none, as the query, or as the service; a row cap that
+    throws a 413) and `WriteJsonAsync` (the service's collection body). Nothing constructs `T`, so the constructor,
+    required-member and defaults questions that sank the first version don't arise, and generated code doesn't change.
   - **Paging:** server-driven paging writes `@odata.nextLink`.
   - **URLs:** `@odata.context`, `@odata.nextLink` and the service document's URL are path-absolute
     (`/odata/$metadata#Orders`, which OData JSON 4.01 §4.3 and §4.5.1 allow), or start with the `serviceRoot` given to
@@ -382,6 +388,10 @@ The Npgsql 42601 result, OMSQL022 and the numbers come from the author's logs.
   - **Query option names:** case-insensitive, and the `$` prefix is optional (4.01).
   - **Non-goals for 1.3.0:** writes, `$batch`, `$search`, `$compute`, delta, `$ref`, derived types and casts, open
     types, `$levels`, functions and actions, geo types, ETags.
+  - *Amended in 1.3.2:* `cast(literal, Edm.Type)` is folded at parse time into the literal written in the target type
+    (identity casts, integers to the integer types that hold them and to Edm.Decimal/Double/Single, decimals to
+    Edm.Double, `cast(null, …)`), because grid clients write every date filter that way; other literal conversions are a
+    400 InvalidValue, and casts of members or expressions, of `$it` and to non-primitive types stay unsupported.
 - **D7 — OData's null rules, made explicit before translation.** From OData 4.0 errata03 and 4.01 Part 2
   §5.1.1.1–§5.1.2, and Part 1 §11.2.6.2 for `$orderby` (G6 checked the verbatim text):
   - **Comparisons:** `eq`/`ne` treat null as a value (`null eq null` is true; `Name ne 'x'` is true when `Name` is
@@ -464,6 +474,30 @@ The Npgsql 42601 result, OMSQL022 and the numbers come from the author's logs.
     SqlClient or System.Configuration.ConfigurationManager fails the build. A PostgreSQL-only app publishes with
     zero warnings.
   - The IQueryable path is documented as JIT when EF Core is the provider. *Deferred with D4.*
+- **D12 — `DateTime` members in a time zone.** *Added in 1.3.2.* A service may say which zone its `DateTime` columns
+  hold wall-clock time in (`ODataServiceOptions.DateTimeZone`, default UTC, which keeps 1.3.1's output byte for byte;
+  the no-change baseline in `tests/OpenAutoMapper.OData.Tests/Baseline` proves it). With another zone:
+  - values are written at the zone's offset for the stored time; a time a DST change skips or repeats takes
+    `TimeZoneInfo.GetUtcOffset`'s (standard) offset; a value of `Kind` `Utc` or `Local` is an instant shown in the zone.
+    Rows of a type with `DateTime` members are then written member by member through the runtime writer
+    (`ODataJson.WriteMember`) in declaration order, so generated code doesn't change and view models built by the 1.3.1
+    generator keep working;
+  - a `DateTimeOffset` literal compared with such a member becomes `TimeZoneInfo.ConvertTime(literal, zone).DateTime`,
+    a parameter of the column's type, so the column is compared as stored and its indexes serve;
+  - `now()` compared with one is the server's UTC clock plus the zone's offset at the time the request is composed
+    (`ScalarFunction.LocalNow`, an integer parameter). *Changed in review:* the first design sent the zone's Windows id
+    (SQL Server's `AT TIME ZONE`) or IANA id (PostgreSQL's), but .NET maps ids to names the databases don't all know
+    (`Asia/Calcutta` is missing from Debian's tzdata in the PostgreSQL 18 image, `British Columbia Standard Time` from
+    SQL Server 2022), and those failed only at request time. With the offset no id reaches the database, any zone works,
+    and the rules are .NET's everywhere;
+  - a member whose column holds instants (`timestamp with time zone`, `datetimeoffset` as its store type) is compared as
+    an instant, literals and `now()` as without a zone;
+  - date parts are those of the stored value; comparing the member with a `DateTimeOffset` member is a 400.
+  These are Microsoft.AspNetCore.OData's rules with `ODataOptions.TimeZone`, measured on 9.7.0 and pinned by
+  `tests/OpenAutoMapper.OData.Parity.Tests` (UTC, America/Los_Angeles, Europe/Berlin, Asia/Kolkata; rows at the DST
+  changes; both providers). Where Microsoft's in-memory binder fails (`in` over a `DateTime` property throws; its filter
+  compares a `Kind` `Utc` value as wall-clock time), the service follows the rules above, and the suite checks the rows
+  against the fixture's own data.
 
 ## Implementation results (2026-12-08, `feat/1.3.0-odata`)
 

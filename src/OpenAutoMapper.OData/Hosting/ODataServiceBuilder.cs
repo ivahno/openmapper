@@ -34,17 +34,19 @@ public sealed class ODataServiceBuilder<TSession> : IEndpointConventionBuilder
     private readonly RouteGroupBuilder _group;
     private readonly string _prefix;
     private readonly ODataLimits _limits;
+    private readonly ODataTimeZone? _zone;
     private readonly string? _serviceRootNormalized;
     private readonly ILogger _logger;
     private readonly List<EntitySet> _sets = [];
     private byte[]? _metadataUtf8;
     private byte[]? _serviceDocUtf8;
 
-    internal ODataServiceBuilder(IServiceProvider services, RouteGroupBuilder group, string prefix, ODataLimits limits, Uri? serviceRoot, bool deferValidation = true)
+    internal ODataServiceBuilder(IServiceProvider services, RouteGroupBuilder group, string prefix, ODataLimits limits, Uri? serviceRoot, ODataTimeZone? zone, bool deferValidation = true)
     {
         _group = group;
         _prefix = prefix;
         _limits = limits;
+        _zone = zone;
         _serviceRootNormalized = serviceRoot?.AbsoluteUri.TrimEnd('/');
         _logger = services.GetService<ILoggerFactory>()?.CreateLogger("OpenAutoMapper.OData") ?? NullLogger.Instance;
 
@@ -282,7 +284,7 @@ public sealed class ODataServiceBuilder<TSession> : IEndpointConventionBuilder
 
         var hasCustomPathBase = _serviceRootNormalized is null && request.PathBase.HasValue && request.PathBase.Value != "/";
         var root = Root(ctx);
-        return (ODataSqlQuery<T>.Parse(raw, kind, key, _limits), new ODataRequestInfo
+        return (ODataSqlQuery<T>.Parse(raw, kind, key, _limits, _zone), new ODataRequestInfo
         {
             ServiceRoot = root,
             EntitySet = entitySet,

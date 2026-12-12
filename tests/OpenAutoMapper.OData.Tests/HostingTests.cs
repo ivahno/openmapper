@@ -538,6 +538,57 @@ public sealed class HostingTests : IAsyncLifetime
         Assert.Throws<ArgumentOutOfRangeException>(() => app.MapODataService<FakeSession>("/bad4", new ODataLimits { MaxResponseBytes = 0 }));
     }
 
+    [Fact]
+    public async Task ODataServiceOptions_carry_the_limits_and_the_service_root()
+    {
+        await using var app = NewApp();
+        var options = new ODataServiceOptions { Limits = new ODataLimits { PageSize = 2 }, ServiceRoot = new Uri("https://api.example.com/v1/odata/") };
+        MapAll(app.MapODataService<FakeSession>("/opts", options));
+        app.MapODataService<FakeSession>("/opts-configured", options, odata => MapAll(odata));
+        await app.StartAsync();
+        using var client = app.GetTestClient();
+        foreach (var prefix in new[] { "/opts", "/opts-configured" })
+        {
+            _results = _ => [Page((1, "a"), (2, "b"), (3, "c"))];
+            var json = await client.GetStringAsync(new Uri(prefix + "/Orders?$select=Id,Name", UriKind.Relative));
+            json.Should().Be("""{"@odata.context":"https://api.example.com/v1/odata/$metadata#Orders(Id,Name)","value":[{"Id":1,"Name":"a"},{"Id":2,"Name":"b"}],"@odata.nextLink":"https://api.example.com/v1/odata/Orders?%24select=Id%2CName\u0026%24skip=2"}""");
+        }
+    }
+
+    [Fact]
+    public void ODataServiceOptions_are_checked_at_MapODataService()
+    {
+        using var app = NewApp();
+        Assert.Throws<ArgumentNullException>(() => app.MapODataService<FakeSession>("/o1", (ODataServiceOptions)null!));
+        Assert.Throws<ArgumentNullException>(() => app.MapODataService<FakeSession>("/o2", (ODataServiceOptions)null!, odata => MapAll(odata)));
+        Assert.Throws<ArgumentException>(() => app.MapODataService<FakeSession>("/o3", new ODataServiceOptions { Limits = null! })).ParamName.Should().Be("options");
+        Assert.Throws<ArgumentOutOfRangeException>(() => app.MapODataService<FakeSession>("/o4", new ODataServiceOptions { Limits = new ODataLimits { MaxTop = 0 } }));
+        var root = Assert.Throws<ArgumentException>(() => app.MapODataService<FakeSession>("/o5", new ODataServiceOptions { ServiceRoot = new Uri("https://user@example.com/odata") }));
+        root.Message.Should().StartWith("The service root must be an absolute http or https URL");
+        root.ParamName.Should().Be("options");
+        Assert.Throws<ArgumentException>(() => app.MapODataService<FakeSession>("/o5b", serviceRoot: new Uri("ftp://example.com/odata"))).ParamName.Should().Be("serviceRoot");
+        var ex = Assert.Throws<InvalidOperationException>(() => app.MapODataService<FakeSession>("/o6", new ODataServiceOptions(), odata => odata
+            .MapEntitySet("Orders", (s, user) => SourcesFor(s, user).Orders())));
+        ex.Message.Should().Contain("No entity set of the OData service at '/o6' maps");
+    }
+
+    [Fact]
+    public void Calls_written_against_1_3_1_bind_to_the_1_3_1_overloads()
+    {
+        // The forms whose arguments are all null or default ((p, null, null), (p, default, default)) also convert to the
+        // options overload, which needs no default argument and would win; its lower overload resolution priority keeps
+        // them on 1.3.1's (C# 13 and later; at C# 12 they are ambiguous, CS0121). The others never apply to it.
+        using var app = NewApp();
+        app.MapODataService<FakeSession>("/c1", odata => MapAll(odata), null);
+        app.MapODataService<FakeSession>("/c2", odata => MapAll(odata), default);
+        app.MapODataService<FakeSession>("/c3", null, null);
+        app.MapODataService<FakeSession>("/c4", default, default);
+        app.MapODataService<FakeSession>("/c5", limits: null);
+        app.MapODataService<FakeSession>("/c6", (ODataLimits?)null);
+        app.MapODataService<FakeSession>("/c7", odata => MapAll(odata), null, null);
+        app.MapODataService<FakeSession>("/c8", new ODataLimits(), null);
+    }
+
     private static WebApplication NewApp(List<(LogLevel Level, string Message, Exception? Exception)>? logs = null)
     {
         var builder = WebApplication.CreateSlimBuilder();
