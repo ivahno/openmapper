@@ -27,9 +27,13 @@ SEEDS = [
     ("$filter", "indexof(substring(Number,indexof(substring(Number,indexof(Number,'0')),'0')),'7') eq 3"),
     ("$filter", "Lines/any(a: a/Quantity gt 1 and Total gt 5) and Lines/all(b: b/Quantity ge 1)"),
     ("$expand", "Customer($expand=Orders($expand=Lines;$top=3)),Lines($expand=ProductDetails)"),
+    # Literal casts (1.3.2): grid clients' date filters, nested and aliased casts, the ones refused with a 400.
+    ("$filter", "(CreatedAt ge cast(2026-01-01T00:00:00-08:00,Edm.DateTimeOffset)) and (CreatedAt lt cast(2026-01-02T00:00:00-08:00,Edm.DateTimeOffset))"),
+    ("$filter", "not(ShippedAt ge cast(2026-01-01T00:00:00Z,'Edm.DateTimeOffset')) and Total gt cast(cast(5,Edm.Int64),Edm.Decimal)"),
+    ("$filter", "Id in (cast(1,Edm.Int32),2) and DueDate eq cast(2026-01-01,Edm.Date) and cast(Total,Edm.Double) gt 1"),
 ]
 ALPHABET = list("()',/:;$ =-+.0123456789abcdefgqxyzAZ\t\\%_[]*\"@") + ["é", "☃", "😀", "eq", "and", "null", "''", "any(", "Lines/", "add", "mod", "has",
-                                                                        "@a", "length(", "2026-01-01", "12:00:00", "1e9"]
+                                                                        "@a", "length(", "2026-01-01", "12:00:00", "1e9", "cast(", ",Edm.", "Edm.Int32", "Edm.DateTimeOffset)"]
 
 
 def mutate(s, rnd):
@@ -65,6 +69,8 @@ TEMPLATES = [
     ("$filter", "year({t}) eq {i}"), ("$filter", "day({date}) eq {i}"), ("$filter", "hour({t}) lt {i}"), ("$filter", "date({t}) eq DueDate"),
     ("$filter", "substring(Number,Id add {i}) eq '{s}'"), ("$filter", "substring(Number,{i} add {i},Id) eq '{s}'"), ("$filter", "Rating gt {d} or Rating lt {d}"),
     ("$filter", "indexof(substring(CustomerName,indexof(Number,'{s}')),'{s}') eq {i}"), ("$filter", "Lines/any(l: indexof(l/Product,'{s}') eq {i})"),
+    ("$filter", "CreatedAt ge cast({t},Edm.DateTimeOffset)"), ("$filter", "Total lt cast({d},Edm.Decimal)"), ("$filter", "Id eq cast({i},Edm.Int32)"),
+    ("$filter", "Number eq cast('{s}',Edm.String)"), ("$filter", "DueDate le cast({date},Edm.Date)"), ("$filter", "Id eq cast({i},Edm.Byte)"),
 ]
 ALIAS_TEMPLATES = ["Total gt @x", "Status eq @x", "Id in (@x,1)", "@x", "DueDate le @x", "contains(Note,@x)"]
 ALIAS_VALUES = ["1000", "'Paid'", "'Bogus'", "null", "2026-01-01", "Total gt 5", "@y", "'%_['", "9223372036854775808", "''"]

@@ -33,7 +33,11 @@ public sealed class ParityTests(ParityFixture db, ITestOutputHelper output)
     ];
 
     /// <summary>The corpus URLs both stacks must refuse (400); every other one must be a 200 on Microsoft's stack.</summary>
-    public static readonly string[] Refused = [];
+    public static readonly string[] Refused =
+    [
+        "$filter=Stamp ge cast(2026-12-11,Edm.DateTimeOffset)&$select=Id",
+        "$filter=Stamp ge cast(2026-12-11T00:00:00Z,Edm.Int32)&$select=Id",
+    ];
 
     /// <summary>What the stacks are asked, in every zone.</summary>
     public static readonly string[] Corpus =
@@ -92,6 +96,21 @@ public sealed class ParityTests(ParityFixture db, ITestOutputHelper output)
         "$count=true&$top=3&$skip=2&$orderby=Stamp&$select=Id,Stamp",
         "$top=2&$skip=12&$select=Id",
         "$count=true&$filter=Stamp ge 2026-12-11T00:00:00-08:00&$top=1&$select=Id",
+
+        // Literal casts as grid clients write every date filter (1.3.2 M2), with the identity and widening casts.
+        "$filter=(Stamp ge cast(2026-12-11T00:00:00-08:00,Edm.DateTimeOffset)) and (Stamp lt cast(2026-12-12T00:00:00-08:00,Edm.DateTimeOffset))&$select=Id",
+        "$filter=not((Stamp ge cast(2026-12-11T00:00:00-08:00,Edm.DateTimeOffset)) and (Stamp lt cast(2026-12-12T00:00:00-08:00,Edm.DateTimeOffset)))&$select=Id",
+        "$filter=Stamp lt cast(2026-12-11T00:00:00-08:00,Edm.DateTimeOffset)&$select=Id",
+        "$filter=Stamp ge cast(2026-12-11T00:00:00+05:30, 'Edm.DateTimeOffset')&$select=Id",
+        "$filter=Maybe ge cast(2026-12-11T00:00:00+01:00,Edm.DateTimeOffset) or Maybe eq null&$select=Id",
+        "$filter=Maybe eq cast(null,Edm.DateTimeOffset)&$select=Id",
+        "$filter=Created ge cast(2026-12-11T00:00:00-08:00,Edm.DateTimeOffset)&$select=Id",
+        "$filter=Stamp ge cast(cast(2026-11-01T09:30:00Z,Edm.DateTimeOffset),Edm.DateTimeOffset)&$select=Id",
+        "$filter=Qty eq cast(3,Edm.Int64) or Amount eq cast(2,Edm.Decimal) or Qty eq cast(5,Edm.Int32)&$select=Id",
+        "$filter=Name eq cast('o''brien',Edm.String)&$select=Id",
+        "$filter=Day eq cast(2026-12-11,Edm.Date)&$select=Id",
+        "$filter=Stamp ge cast(2026-12-11,Edm.DateTimeOffset)&$select=Id",
+        "$filter=Stamp ge cast(2026-12-11T00:00:00Z,Edm.Int32)&$select=Id",
 
         // Strings and numbers as grid clients filter them.
         "$filter=contains(Name,'''')&$select=Id",

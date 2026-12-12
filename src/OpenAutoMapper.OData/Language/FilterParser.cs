@@ -65,7 +65,7 @@ internal sealed class FilterParser
     private static readonly string[] _knownUnsupportedFunctions =
     [
         "matchesPattern", "fractionalseconds", "totalseconds", "totaloffsetminutes", "mindatetime", "maxdatetime",
-        "cast", "isof", "hassubset", "hassubsequence", "case", "geo.distance", "geo.intersects", "geo.length",
+        "isof", "hassubset", "hassubsequence", "case", "geo.distance", "geo.intersects", "geo.length",
     ];
 
     /// <summary>
@@ -611,6 +611,11 @@ internal sealed class FilterParser
 
     private Expr ParseCall(string fn, int pos)
     {
+        if (fn == "cast")
+        {
+            return ParseCast(pos);
+        }
+
         if (!_functions.TryGetValue(fn, out var definition))
         {
             if (Array.IndexOf(_knownUnsupportedFunctions, fn) >= 0 || fn.Contains('.', StringComparison.Ordinal))
@@ -667,7 +672,7 @@ internal sealed class FilterParser
         if (definition.Like is { } kind)
         {
             RequireString(fn, args[0]);
-            if (args[1] is not LiteralExpr lit || (!lit.IsNull && !lit.Type.IsString))
+            if (args[1] is not LiteralExpr lit || (!lit.IsNull && !lit.Type.IsString) || lit.NullOf is { } of && of != ValueKind.String)
             {
                 if (args[1].Type.IsString)
                 {
@@ -708,6 +713,148 @@ internal sealed class FilterParser
         var resultKind = definition.Result ?? args[0].Type.Kind;
         return new FuncExpr(definition.Function, [.. args], new ExprType(false, resultKind, null, false, nullable));
     }
+
+    /// <summary>The Edm primitive types a literal can be cast to, by name, with the kind of the literal the cast becomes.</summary>
+    private static readonly Dictionary<string, ValueKind> _castTargets = new(StringComparer.Ordinal)
+    {
+        ["Edm.Boolean"] = ValueKind.Boolean,
+        ["Edm.Byte"] = ValueKind.Byte,
+        ["Edm.Int16"] = ValueKind.Int16,
+        ["Edm.Int32"] = ValueKind.Int32,
+        ["Edm.Int64"] = ValueKind.Int64,
+        ["Edm.Single"] = ValueKind.Single,
+        ["Edm.Double"] = ValueKind.Double,
+        ["Edm.Decimal"] = ValueKind.Decimal,
+        ["Edm.String"] = ValueKind.String,
+        ["Edm.Guid"] = ValueKind.Guid,
+        ["Edm.Date"] = ValueKind.DateOnly,
+        ["Edm.TimeOfDay"] = ValueKind.TimeOnly,
+        ["Edm.DateTimeOffset"] = ValueKind.DateTimeOffset,
+    };
+
+    /// <summary>
+    /// <c>cast(literal, Edm.Type)</c>, folded here: no SQL CAST is written. The literal must already be of the type (the
+    /// identity cast grid clients write, <c>cast(2026-12-11T00:00:00-08:00,Edm.DateTimeOffset)</c>), or an integer that
+    /// fits an integer type or widens to Edm.Decimal, Edm.Double or Edm.Single, or a decimal that widens to Edm.Double;
+    /// <c>cast(null, Edm.Type)</c> is null. The result is the literal the client could have written in the target type,
+    /// so the comparison it takes part in treats it as one (a DateTimeOffset compared with a DateTime member is converted
+    /// with the service's zone). Any other conversion is a 400 InvalidValue naming the cast; a cast of a member or an
+    /// expression, the one-argument form (a cast of $it) and a cast to another type than an Edm primitive type are 400
+    /// NotSupported. The type may be written as an identifier or, as some clients send it, in quotes.
+    /// </summary>
+    private LiteralExpr ParseCast(int pos)
+    {
+        // Nested like any call (the argument may be a cast itself).
+        if (++_callDepth > MaxFunctionDepth)
+        {
+            throw _lx.Error("LimitExceeded", $"Function calls are nested more than {MaxFunctionDepth.ToString(CultureInfo.InvariantCulture)} levels deep");
+        }
+
+        Expr value;
+        string typeName;
+        try
+        {
+            _lx.Next();   // '('
+            value = ParseOr();
+            if (_lx.Kind == Tok.RParen)
+            {
+                throw ODataException.NotSupported("cast with one argument (a cast of $it)", _lx.Target);
+            }
+
+            _lx.Expect(Tok.Comma, "',' and a type name in cast");
+            if (_lx.Kind == Tok.Str)
+            {
+                typeName = _lx.Str;
+                _lx.Next();
+            }
+            else
+            {
+                typeName = _lx.TakeIdentifier("a type name in cast");
+            }
+
+            _lx.Expect(Tok.RParen, "')'");
+        }
+        finally
+        {
+            _callDepth--;
+        }
+
+        // -(5), -(-(5)): the negation of a number literal is that literal.
+        value = FoldNegation(value);
+
+        if (value is not LiteralExpr literal)
+        {
+            throw ODataException.NotSupported($"cast of a member or an expression to {typeName} (only a literal can be cast)", _lx.Target);
+        }
+
+        string At(string message) => $"{message} (position {pos.ToString(CultureInfo.InvariantCulture)}).";
+        if (!_castTargets.TryGetValue(typeName, out var target))
+        {
+            throw typeName.StartsWith("Edm.", StringComparison.Ordinal)
+                ? ODataException.BadRequest("InvalidValue", At($"cast to '{typeName}': not a type this service casts literals to"), _lx.Target)
+                : ODataException.NotSupported($"cast to the type '{typeName}' (only Edm primitive types)", _lx.Target);
+        }
+
+        if (literal.Value is not { } v)
+        {
+            return new LiteralExpr(null) { NullOf = target };   // cast(null, T) is a null of T
+        }
+
+        var folded = literal.EnumType is null ? CastLiteral(v, target) : null;
+        if (folded is { } result)
+        {
+            return new LiteralExpr(result);
+        }
+
+        var from = literal.EnumType?.FullName ?? EdmTypes.Of(v.Kind);
+        throw ODataException.BadRequest("InvalidValue", At(v.Kind == ValueKind.Int64 && target is ValueKind.Byte or ValueKind.Int16 or ValueKind.Int32 or ValueKind.Single
+            ? $"cast({from} literal, {typeName}) is not supported: {v.I64.ToString(CultureInfo.InvariantCulture)} isn't exactly an {typeName}"
+            : $"cast({from} literal, {typeName}) is not supported; write the value as an {typeName} literal"), _lx.Target);
+    }
+
+    private static Expr FoldNegation(Expr e) =>
+        e is ArithExpr { Op: ArithOp.Negate, Left: var inner } && FoldNegation(inner) is LiteralExpr { Value: { } n, EnumType: null } && Negated(n) is { } negated
+            ? new LiteralExpr(negated)
+            : e;
+
+    /// <summary>Whether a float holds the integer exactly: at most 24 significant bits.</summary>
+    private static bool FloatHolds(long n)
+    {
+        if (n == long.MinValue)
+        {
+            return true;   // -2^63
+        }
+
+        var a = (ulong)Math.Abs(n);
+        return a == 0 || 64 - System.Numerics.BitOperations.LeadingZeroCount(a) - System.Numerics.BitOperations.TrailingZeroCount(a) <= 24;
+    }
+
+    private static SqlValue? Negated(SqlValue v) => v.Kind switch
+    {
+        ValueKind.Int64 when v.I64 != long.MinValue => SqlValue.Of(-v.I64),
+        ValueKind.Decimal => SqlValue.Of(-v.Dec),
+        ValueKind.Double => SqlValue.Of(-v.Dbl),
+        _ => null,
+    };
+
+    /// <summary>
+    /// The literal a cast becomes, as the lexer would have read it written in the target type (integers stay Edm.Int64
+    /// literals once they fit, as an integer literal is), or null when the conversion isn't one of the supported ones.
+    /// </summary>
+    private static SqlValue? CastLiteral(SqlValue v, ValueKind target) => (v.Kind, target) switch
+    {
+        (ValueKind.Int64, ValueKind.Byte or ValueKind.Int16 or ValueKind.Int32 or ValueKind.Int64) => Integral(target, v.I64) is null ? null : v,
+        (ValueKind.Int64, ValueKind.Decimal) => SqlValue.Of((decimal)v.I64),
+        (ValueKind.Int64, ValueKind.Double) => SqlValue.Of((double)v.I64),
+        // As Edm.Single only when a float holds it exactly (at most 24 significant bits); the value is then a floating
+        // point literal, so arithmetic on it isn't integer arithmetic (cast(1,Edm.Single) div 2 is 0.5).
+        (ValueKind.Int64, ValueKind.Single) => FloatHolds(v.I64) ? SqlValue.Of((double)v.I64) : null,
+        (ValueKind.Decimal, ValueKind.Double) => SqlValue.Of((double)v.Dec),
+        (ValueKind.Decimal, ValueKind.Decimal) or (ValueKind.Double, ValueKind.Double) or (ValueKind.String, ValueKind.String)
+            or (ValueKind.Boolean, ValueKind.Boolean) or (ValueKind.Guid, ValueKind.Guid) or (ValueKind.DateOnly, ValueKind.DateOnly)
+            or (ValueKind.TimeOnly, ValueKind.TimeOnly) or (ValueKind.DateTimeOffset, ValueKind.DateTimeOffset) => v,
+        _ => null,
+    };
 
     private void RequireString(string fn, Expr e)
     {
@@ -823,6 +970,11 @@ internal sealed class FilterParser
 
         if (lit.IsNull)
         {
+            if (lit.NullOf is not null)
+            {
+                throw _lx.Error("TypeError", $"'has' needs a literal of enum type {enumType.FullName}");
+            }
+
             return new NullBoolLiteral();
         }
 
@@ -842,6 +994,11 @@ internal sealed class FilterParser
             if (side is not LiteralExpr { IsNull: true } && !side.Type.IsNumeric)
             {
                 throw _lx.Error("TypeError", $"'{name}' needs numeric operands, not {side.Type.Describe()}");
+            }
+
+            if (side is LiteralExpr { NullOf: { } of } && !Kinds.IsNumeric(of))
+            {
+                throw _lx.Error("TypeError", $"'{name}' needs numeric operands, not a null {EdmTypes.Of(of)}");
             }
         }
 
@@ -895,13 +1052,20 @@ internal sealed class FilterParser
 
         if (right is LiteralExpr lit)
         {
-            if (left is LiteralExpr { IsNull: true } && lit.IsNull)
+            if (left is LiteralExpr { IsNull: true } nullLeft && lit.IsNull)
             {
+                if (nullLeft.NullOf is { } a && lit.NullOf is { } b
+                    && !Compatible(new ExprType(false, a, null, false, true), new ExprType(false, b, null, false, true)))
+                {
+                    throw _lx.Error("TypeError", $"Cannot compare a null {EdmTypes.Of(a)} with a null {EdmTypes.Of(b)}");
+                }
+
                 return new CompareExpr(left, op, right);
             }
 
-            if (left is LiteralExpr { IsNull: true })
+            if (left is LiteralExpr { IsNull: true } typedNull)
             {
+                CheckNullOf(typedNull, lit.Type);
                 (left, right) = (right, left);
                 op = op switch { CmpOp.Gt => CmpOp.Lt, CmpOp.Ge => CmpOp.Le, CmpOp.Lt => CmpOp.Gt, CmpOp.Le => CmpOp.Ge, _ => op };
                 return new CompareExpr(left, op, right);
@@ -969,11 +1133,21 @@ internal sealed class FilterParser
         return a.Kind == b.Kind;
     }
 
+    /// <summary>cast(null, T) is a null of T: usable only where T is.</summary>
+    private void CheckNullOf(LiteralExpr literal, ExprType other)
+    {
+        if (literal.NullOf is { } of && !Compatible(other, new ExprType(false, of, null, false, true)))
+        {
+            throw _lx.Error("TypeError", $"Cannot compare {other.Describe()} with a null {EdmTypes.Of(of)}");
+        }
+    }
+
     /// <summary>Converts a literal to the other operand's type when that is lossless, so the parameter matches the column.</summary>
     private LiteralExpr Coerce(LiteralExpr lit, ExprType target)
     {
         if (lit.Value is not { } v)
         {
+            CheckNullOf(lit, target);
             return lit;   // null
         }
 

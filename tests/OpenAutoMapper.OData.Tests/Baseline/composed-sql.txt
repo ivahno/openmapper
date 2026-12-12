@@ -621,16 +621,28 @@ SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.
 -- @tenantId=base, @p1=101:Int32 int
 
 ## $filter=cast(2026-12-11T00:00:00Z,Edm.DateTimeOffset) le Stamp
-[pg] error 400 NotSupported: Function 'cast' is not supported by this service. [$filter]
-[ms] error 400 NotSupported: Function 'cast' is not supported by this service. [$filter]
+[pg] SELECT q."id", q."name", q."total", q."status", q."flags", q."note", q."created_at", q."day", q."at_time", q."ratio", q."score", q."uid", q."active", q."stamp", q."small", q."big", q."customer_id" FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1
+) AS q WHERE (q."stamp" IS NOT NULL AND q."stamp" >= $2) ORDER BY q."id" LIMIT $3
+-- $1=base, $2=2026-12-11T00:00:00:DateTime timestamp without time zone, $3=101:Int32
+[ms] SELECT q.[id], q.[name], q.[total], q.[status], q.[flags], q.[note], q.[created_at], q.[day], q.[at_time], q.[ratio], q.[score], q.[uid], q.[active], q.[stamp], q.[small], q.[big], q.[customer_id] FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM dbo.orders o WHERE o.tenant_id = @tenantId
+) AS q WHERE (q.[stamp] IS NOT NULL AND q.[stamp] >= @p1) ORDER BY q.[id] OFFSET 0 ROWS FETCH NEXT @p2 ROWS ONLY
+-- @tenantId=base, @p1=2026-12-11T00:00:00:DateTime datetime2(7), @p2=101:Int32 int
 
 ## $filter=Stamp ge cast(2026-12-11T00:00:00-08:00,Edm.DateTimeOffset)
-[pg] error 400 NotSupported: Function 'cast' is not supported by this service. [$filter]
-[ms] error 400 NotSupported: Function 'cast' is not supported by this service. [$filter]
+[pg] SELECT q."id", q."name", q."total", q."status", q."flags", q."note", q."created_at", q."day", q."at_time", q."ratio", q."score", q."uid", q."active", q."stamp", q."small", q."big", q."customer_id" FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1
+) AS q WHERE (q."stamp" IS NOT NULL AND q."stamp" >= $2) ORDER BY q."id" LIMIT $3
+-- $1=base, $2=2026-12-11T08:00:00:DateTime timestamp without time zone, $3=101:Int32
+[ms] SELECT q.[id], q.[name], q.[total], q.[status], q.[flags], q.[note], q.[created_at], q.[day], q.[at_time], q.[ratio], q.[score], q.[uid], q.[active], q.[stamp], q.[small], q.[big], q.[customer_id] FROM (
+SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM dbo.orders o WHERE o.tenant_id = @tenantId
+) AS q WHERE (q.[stamp] IS NOT NULL AND q.[stamp] >= @p1) ORDER BY q.[id] OFFSET 0 ROWS FETCH NEXT @p2 ROWS ONLY
+-- @tenantId=base, @p1=2026-12-11T08:00:00:DateTime datetime2(7), @p2=101:Int32 int
 
 ## $filter=cast(Stamp,Edm.DateTimeOffset) le 2026-12-11T00:00:00Z
-[pg] error 400 NotSupported: Function 'cast' is not supported by this service. [$filter]
-[ms] error 400 NotSupported: Function 'cast' is not supported by this service. [$filter]
+[pg] error 400 NotSupported: cast of a member or an expression to Edm.DateTimeOffset (only a literal can be cast) is not supported by this service. [$filter]
+[ms] error 400 NotSupported: cast of a member or an expression to Edm.DateTimeOffset (only a literal can be cast) is not supported by this service. [$filter]
 
 ## $filter=Stamp ge 2026-12-11
 [pg] error 400 TypeError: Cannot compare Edm.DateTimeOffset with an Edm.Date literal; use a DateTimeOffset such as 2026-12-11T00:00:00Z (position 19). [$filter]

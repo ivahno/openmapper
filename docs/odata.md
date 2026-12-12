@@ -405,6 +405,24 @@ A Boolean member is a condition on its own: `$filter=IsGift`, `$filter=not IsGif
 | Date and time | `year`, `month`, `day` (of a date or a date-time), `hour`, `minute`, `second` (of a time or a date-time), `date`, `time` (of a date-time), `now()` |
 | Math | `round`, `floor`, `ceiling` |
 | Collections | `Nav/any(x: …)`, `Nav/any()`, `Nav/all(x: …)` over a collection navigation. Inside, `x/Member` is the child's member and a bare name is the parent's. Nested at most 2 deep. |
+| Type | `cast(literal, Edm.Type)` of a literal (below) |
+
+**`cast` of a literal.** Grid clients write every date filter as
+`(CreatedAt ge cast(2026-12-11T00:00:00-08:00,Edm.DateTimeOffset)) and (CreatedAt lt cast(…))`. The service folds such a
+cast while it parses the request (no SQL `CAST`): the result is the literal written in the target type, and the filter
+is composed exactly as with that literal, including the conversion of a `DateTimeOffset` literal to a `DateTime`
+member's time zone. Supported: the identity cast of any literal (`cast(2026-12-11T00:00:00Z,Edm.DateTimeOffset)`,
+`cast('x',Edm.String)`, `cast(2026-12-11,Edm.Date)`, `cast(-(5),Edm.Int32)`, …), an integer to `Edm.Byte`, `Edm.Int16`,
+`Edm.Int32` or `Edm.Int64` when it fits, an integer to `Edm.Decimal` or `Edm.Double`, an integer a float holds exactly to
+`Edm.Single`, a decimal to `Edm.Double`, and `cast(null, Edm.Type)` (a null of that type, compared only with what the
+type compares with). The type name may be quoted (`'Edm.DateTimeOffset'`), casts nest, and a cast can stand in an `in`
+list or an alias's value; each counts toward `MaxNodeCount` and the call depth like a function. Any other conversion of
+a literal (`cast(2026-12-11,Edm.DateTimeOffset)`, `cast('5',Edm.Int32)`, `cast(300,Edm.Byte)`, `cast(2.5,Edm.Int32)`)
+is a 400 `InvalidValue` that names the cast, where OData's rules would make it null and Microsoft.AspNetCore.OData
+truncates some of them; a cast of a member or an expression, `cast(Edm.Type)` (a cast of `$it`) and a cast to a type
+other than an Edm primitive type are 400 `NotSupported`. Two differences from Microsoft.AspNetCore.OData 9.7.0: it
+refuses casts in `in` lists, and it rounds `cast(0.1,Edm.Double)` through a float, so `Ratio eq cast(0.1,Edm.Double)`
+finds no row stored as 0.1 there; here a cast keeps the literal's value.
 
 **Literals:**
 
@@ -754,7 +772,7 @@ PostgreSQL, OMSQL021 (not described yet). See [Diagnostics](diagnostics.md#sql-d
 - In `$select` and `$orderby`: paths and expressions. In `$expand`: `*`, paths, `$ref`, `/$count`, and `$apply` or
   `$format` inside. `$expand` together with `$apply`.
 - In `$filter`: paths through a single-valued navigation (`Customer/Name`), `Nav/$count`, `$it`, `$root` and `$this`,
-  `isof`, `cast`, `divby`, comparisons between Boolean expressions, `in` with a non-literal, `has` with a non-literal,
+  `isof`, `cast` of anything but a literal, `divby`, comparisons between Boolean expressions, `in` with a non-literal, `has` with a non-literal,
   a non-literal second argument to `contains`, `startswith` or `endswith`, the `INF` and `NaN` literals, and the
   functions `matchesPattern`, `fractionalseconds`, `totalseconds`, `totaloffsetminutes`, `mindatetime`, `maxdatetime`,
   `hassubset`, `hassubsequence`, `case` and `geo.*`.

@@ -81,6 +81,24 @@ public sealed class KnownDifferenceTests(ParityFixture db)
         }
     }
 
+    [ParityFact]
+    public async Task A_cast_of_a_member_is_a_400_where_Microsoft_casts_it()
+    {
+        // Out of scope for 1.3.2 (grid clients cast literals only); Microsoft.AspNetCore.OData evaluates it.
+        await using var microsoft = await ParityHosts.MicrosoftAsync(db.Rows, TimeZoneInfo.Utc);
+        await using var ours = await ParityHosts.OursAsync(db, ParityTests.Zones);
+        using var ms = microsoft.GetTestClient();
+        using var us = ours.GetTestClient();
+        const string query = "$filter=cast(Stamp,Edm.DateTimeOffset) ge 2026-12-11T00:00:00Z&$select=Id";
+        (await IdsAsync(ms, "/odata/Rows?" + query)).Should().NotBeEmpty();
+        foreach (var provider in new[] { "ms", "pg" })
+        {
+            using var response = await us.GetAsync(Url($"/ours/{provider}/0/Rows?{query}"));
+            response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+            (await response.Content.ReadAsStringAsync()).Should().Contain("cast of a member or an expression");
+        }
+    }
+
     private static Uri Url(string url) => new(url.Replace(" ", "%20", StringComparison.Ordinal).Replace("+", "%2B", StringComparison.Ordinal), UriKind.Relative);
 
     private static async Task<int[]> IdsAsync(HttpClient client, string url)

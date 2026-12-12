@@ -382,6 +382,10 @@ The Npgsql 42601 result, OMSQL022 and the numbers come from the author's logs.
   - **Query option names:** case-insensitive, and the `$` prefix is optional (4.01).
   - **Non-goals for 1.3.0:** writes, `$batch`, `$search`, `$compute`, delta, `$ref`, derived types and casts, open
     types, `$levels`, functions and actions, geo types, ETags.
+  - *Amended in 1.3.2:* `cast(literal, Edm.Type)` is folded at parse time into the literal written in the target type
+    (identity casts, integers to the integer types that hold them and to Edm.Decimal/Double/Single, decimals to
+    Edm.Double, `cast(null, …)`), because grid clients write every date filter that way; other literal conversions are a
+    400 InvalidValue, and casts of members or expressions, of `$it` and to non-primitive types stay unsupported.
 - **D7 — OData's null rules, made explicit before translation.** From OData 4.0 errata03 and 4.01 Part 2
   §5.1.1.1–§5.1.2, and Part 1 §11.2.6.2 for `$orderby` (G6 checked the verbatim text):
   - **Comparisons:** `eq`/`ne` treat null as a value (`null eq null` is true; `Name ne 'x'` is true when `Name` is

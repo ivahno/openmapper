@@ -153,6 +153,9 @@ internal sealed class LiteralExpr(SqlValue? value, ODataEnumType? enumType = nul
 
     public ODataEnumType? EnumType { get; } = enumType;
 
+    /// <summary>For <c>cast(null, T)</c>: the null's type, which a comparison checks.</summary>
+    public ValueKind? NullOf { get; init; }
+
     /// <summary>
     /// For a DateTimeOffset literal converted to a time zone's wall-clock time (compared with a DateTime member): the
     /// instant it was, for a column that holds instants rather than wall-clock time.

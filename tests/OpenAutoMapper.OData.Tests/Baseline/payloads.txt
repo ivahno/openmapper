@@ -87,8 +87,10 @@
 -- $1=base, $2=2:Int32
 
 ## /odata/Orders?$filter=cast(2026-12-11T00:00:00Z,Edm.DateTimeOffset) le Stamp
-400 application/json; odata.metadata=minimal OData-Version: 4.0
-{"error":{"code":"NotSupported","message":"Function \u0027cast\u0027 is not supported by this service.","target":"$filter"}}
+200 application/json; odata.metadata=minimal; odata.streaming=true OData-Version: 4.0
+{"@odata.context":"/odata/$metadata#Orders","value":[{"Id":1,"Name":"Ann \u0022A\u0022 \u003Cb\u003E","Total":12.50,"Status":"Paid","Flags":"Gift,Express","Note":null,"Created":"2026-12-11T08:00:00-08:00","Day":"2026-12-11","At":"01:02:03.4","Ratio":0.5,"Score":1.25,"Uid":"01234567-89ab-cdef-0123-456789abcdef","Active":true,"Stamp":"2026-12-11T23:30:00+00:00","Small":7,"Big":9007199254740993,"CustomerId":5},{"Id":2,"Name":"Bob","Total":-0.01,"Status":"Shipped","Flags":"None","Note":"n","Created":"2026-03-29T01:30:00.123+01:00","Day":null,"At":null,"Ratio":"NaN","Score":"INF","Uid":"00000000-0000-0000-0000-000000000000","Active":null,"Stamp":"2026-11-01T01:30:00.5+00:00","Small":0,"Big":-1,"CustomerId":5},{"Id":3,"Name":"","Total":0,"Status":"99","Flags":"16","Note":"\u00E9\u2028","Created":"2026-06-01T12:00:00+05:30","Day":"0001-01-01","At":"23:59:59.999","Ratio":null,"Score":null,"Uid":"00000000-0000-0000-0000-000000000000","Active":false,"Stamp":null,"Small":255,"Big":9223372036854775807,"CustomerId":null}]}
+-- SELECT q."id", q."name", q."total", q."status", q."flags", q."note", q."created_at", q."day", q."at_time", q."ratio", q."score", q."uid", q."active", q."stamp", q."small", q."big", q."customer_id" FROM ( SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1 ) AS q WHERE (q."stamp" IS NOT NULL AND q."stamp" >= $2) ORDER BY q."id" LIMIT $3
+-- $1=base, $2=2026-12-11T00:00:00:DateTime timestamp without time zone, $3=101:Int32
 
 ## /odata/Orders?$filter=Stamp eq 1
 400 application/json; odata.metadata=minimal OData-Version: 4.0
