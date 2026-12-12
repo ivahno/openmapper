@@ -48,6 +48,15 @@ jobs:
           --collect:"XPlat Code Coverage"
           -- DataCollectionRunSettings.DataCollectors.DataCollector.Configuration.Format=cobertura
 
+      - name: OData no-change baseline under a host time zone with DST
+        # The runners' zone is UTC, where a writer that used the host's offset would still pass.
+        if: runner.os != 'Windows'
+        env:
+          TZ: America/Los_Angeles
+        run: >
+          dotnet test tests/OpenAutoMapper.OData.Tests --no-build -c Release
+          --filter "FullyQualifiedName~OpenAutoMapper.OData.Tests.BaselineTests"
+
       - name: Upload Test Results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

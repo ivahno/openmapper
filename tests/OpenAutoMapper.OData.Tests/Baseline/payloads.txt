@@ -1,0 +1,206 @@
+## /odata
+200 application/json; odata.metadata=minimal OData-Version: 4.0
+{"@odata.context":"/odata/$metadata","value":[{"name":"Orders","kind":"EntitySet","url":"Orders"},{"name":"Lines","kind":"EntitySet","url":"Lines"},{"name":"Products","kind":"EntitySet","url":"Products"},{"name":"Customers","kind":"EntitySet","url":"Customers"}]}
+
+## /odata/Orders
+200 application/json; odata.metadata=minimal; odata.streaming=true OData-Version: 4.0
+{"@odata.context":"/odata/$metadata#Orders","value":[{"Id":1,"Name":"Ann \u0022A\u0022 \u003Cb\u003E","Total":12.50,"Status":"Paid","Flags":"Gift,Express","Note":null,"Created":"2026-12-11T08:00:00-08:00","Day":"2026-12-11","At":"01:02:03.4","Ratio":0.5,"Score":1.25,"Uid":"01234567-89ab-cdef-0123-456789abcdef","Active":true,"Stamp":"2026-12-11T23:30:00+00:00","Small":7,"Big":9007199254740993,"CustomerId":5},{"Id":2,"Name":"Bob","Total":-0.01,"Status":"Shipped","Flags":"None","Note":"n","Created":"2026-03-29T01:30:00.123+01:00","Day":null,"At":null,"Ratio":"NaN","Score":"INF","Uid":"00000000-0000-0000-0000-000000000000","Active":null,"Stamp":"2026-11-01T01:30:00.5+00:00","Small":0,"Big":-1,"CustomerId":5},{"Id":3,"Name":"","Total":0,"Status":"99","Flags":"16","Note":"\u00E9\u2028","Created":"2026-06-01T12:00:00+05:30","Day":"0001-01-01","At":"23:59:59.999","Ratio":null,"Score":null,"Uid":"00000000-0000-0000-0000-000000000000","Active":false,"Stamp":null,"Small":255,"Big":9223372036854775807,"CustomerId":null}]}
+-- SELECT q."id", q."name", q."total", q."status", q."flags", q."note", q."created_at", q."day", q."at_time", q."ratio", q."score", q."uid", q."active", q."stamp", q."small", q."big", q."customer_id" FROM ( SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1 ) AS q ORDER BY q."id" LIMIT $2
+-- $1=base, $2=101:Int32
+
+## /odata/Orders?$select=Id,Stamp,Created,Day,At
+200 application/json; odata.metadata=minimal; odata.streaming=true OData-Version: 4.0
+{"@odata.context":"/odata/$metadata#Orders(Id,Created,Day,At,Stamp)","value":[{"Id":1,"Created":"2026-12-11T08:00:00-08:00","Day":"2026-12-11","At":"01:02:03.4","Stamp":"2026-12-11T23:30:00+00:00"},{"Id":2,"Created":"2026-03-29T01:30:00.123+01:00","Day":null,"At":null,"Stamp":"2026-11-01T01:30:00.5+00:00"},{"Id":3,"Created":"2026-06-01T12:00:00+05:30","Day":"0001-01-01","At":"23:59:59.999","Stamp":null}]}
+-- SELECT q."id", q."created_at", q."day", q."at_time", q."stamp" FROM ( SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1 ) AS q ORDER BY q."id" LIMIT $2
+-- $1=base, $2=101:Int32
+
+## /odata/Orders?$count=true&$top=2
+200 application/json; odata.metadata=minimal; odata.streaming=true OData-Version: 4.0
+{"@odata.context":"/odata/$metadata#Orders","@odata.count":3,"value":[{"Id":1,"Name":"Ann \u0022A\u0022 \u003Cb\u003E","Total":12.50,"Status":"Paid","Flags":"Gift,Express","Note":null,"Created":"2026-12-11T08:00:00-08:00","Day":"2026-12-11","At":"01:02:03.4","Ratio":0.5,"Score":1.25,"Uid":"01234567-89ab-cdef-0123-456789abcdef","Active":true,"Stamp":"2026-12-11T23:30:00+00:00","Small":7,"Big":9007199254740993,"CustomerId":5},{"Id":2,"Name":"Bob","Total":-0.01,"Status":"Shipped","Flags":"None","Note":"n","Created":"2026-03-29T01:30:00.123+01:00","Day":null,"At":null,"Ratio":"NaN","Score":"INF","Uid":"00000000-0000-0000-0000-000000000000","Active":null,"Stamp":"2026-11-01T01:30:00.5+00:00","Small":0,"Big":-1,"CustomerId":5}],"@odata.nextLink":"/odata/Orders?%24count=true\u0026%24top=0\u0026%24skip=2"}
+-- SELECT COUNT(*) FROM ( SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1 ) AS q
+-- $1=base
+-- SELECT q."id", q."name", q."total", q."status", q."flags", q."note", q."created_at", q."day", q."at_time", q."ratio", q."score", q."uid", q."active", q."stamp", q."small", q."big", q."customer_id" FROM ( SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1 ) AS q ORDER BY q."id" LIMIT $2
+-- $1=base, $2=2:Int32
+
+## /odata/Orders?$select=Id,Name&$top=5&$skip=4 | odata.maxpagesize=2
+200 application/json; odata.metadata=minimal; odata.streaming=true OData-Version: 4.0 Preference-Applied: odata.maxpagesize=2
+{"@odata.context":"/odata/$metadata#Orders(Id,Name)","value":[{"Id":1,"Name":"Ann \u0022A\u0022 \u003Cb\u003E"},{"Id":2,"Name":"Bob"}],"@odata.nextLink":"/odata/Orders?%24select=Id%2CName\u0026%24top=3\u0026%24skip=6"}
+-- SELECT q."id", q."name" FROM ( SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1 ) AS q ORDER BY q."id" LIMIT $2 OFFSET $3
+-- $1=base, $2=3:Int32, $3=4:Int32
+
+## /odata/Orders?$filter=Stamp ge 2026-12-11T00:00:00-08:00&$select=Id,Stamp
+200 application/json; odata.metadata=minimal; odata.streaming=true OData-Version: 4.0
+{"@odata.context":"/odata/$metadata#Orders(Id,Stamp)","value":[{"Id":1,"Stamp":"2026-12-11T23:30:00+00:00"},{"Id":2,"Stamp":"2026-11-01T01:30:00.5+00:00"},{"Id":3,"Stamp":null}]}
+-- SELECT q."id", q."stamp" FROM ( SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1 ) AS q WHERE (q."stamp" IS NOT NULL AND q."stamp" >= $2) ORDER BY q."id" LIMIT $3
+-- $1=base, $2=2026-12-11T08:00:00:DateTime timestamp without time zone, $3=101:Int32
+
+## /odata/Orders(1)
+200 application/json; odata.metadata=minimal; odata.streaming=true OData-Version: 4.0
+{"@odata.context":"/odata/$metadata#Orders/$entity","Id":1,"Name":"Ann \u0022A\u0022 \u003Cb\u003E","Total":12.50,"Status":"Paid","Flags":"Gift,Express","Note":null,"Created":"2026-12-11T08:00:00-08:00","Day":"2026-12-11","At":"01:02:03.4","Ratio":0.5,"Score":1.25,"Uid":"01234567-89ab-cdef-0123-456789abcdef","Active":true,"Stamp":"2026-12-11T23:30:00+00:00","Small":7,"Big":9007199254740993,"CustomerId":5}
+-- SELECT q."id", q."name", q."total", q."status", q."flags", q."note", q."created_at", q."day", q."at_time", q."ratio", q."score", q."uid", q."active", q."stamp", q."small", q."big", q."customer_id" FROM ( SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1 ) AS q WHERE q."id" = $2 ORDER BY q."id" LIMIT $3
+-- $1=base, $2=1:Int32 integer, $3=1:Int32
+
+## /odata/Orders(1)?$select=Stamp
+200 application/json; odata.metadata=minimal; odata.streaming=true OData-Version: 4.0
+{"@odata.context":"/odata/$metadata#Orders(Stamp)/$entity","Stamp":"2026-12-11T23:30:00+00:00"}
+-- SELECT q."stamp" FROM ( SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1 ) AS q WHERE q."id" = $2 ORDER BY q."id" LIMIT $3
+-- $1=base, $2=1:Int32 integer, $3=1:Int32
+
+## /odata/Orders/$count
+200 text/plain OData-Version: 4.0
+3
+-- SELECT COUNT(*) FROM ( SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1 ) AS q
+-- $1=base
+
+## /odata/Orders?$select=Id&$expand=Lines($select=Id,Qty;$expand=Product),Customer
+200 application/json; odata.metadata=minimal; odata.streaming=true OData-Version: 4.0
+{"@odata.context":"/odata/$metadata#Orders(Id,Lines(Id,Qty,Product(Id,Name)),Customer(Id,Name))","value":[{"Id":1,"Lines":[{"Id":11,"Qty":2,"Product":{"Id":100,"Name":"Widget"}},{"Id":12,"Qty":1,"Product":{"Id":101,"Name":"Gadget \\ \u0022q\u0022"}}],"Customer":{"Id":5,"Name":"Acme"}},{"Id":2,"Lines":[{"Id":21,"Qty":5,"Product":{"Id":100,"Name":"Widget"}}],"Customer":{"Id":5,"Name":"Acme"}},{"Id":3,"Lines":[],"Customer":null}]}
+-- SELECT c2."id", c2."name" FROM ( SELECT p.id, p.name FROM products p ) AS c2 WHERE c2."id" IN (SELECT c1p."product_id" FROM (SELECT c1."product_id", c1."order_id", ROW_NUMBER() OVER (PARTITION BY c1."order_id" ORDER BY c1."id") AS "oa_rn" FROM ( SELECT l.id, l.order_id, l.qty, l.product_id FROM lines l WHERE l.tenant_id = $2 ) AS c1 WHERE c1."order_id" IN (SELECT q."id" FROM ( SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1 ) AS q ORDER BY q."id" LIMIT $3)) AS c1p WHERE c1p."oa_rn" <= $4) LIMIT $5
+-- $1=base, $2=base, $3=100:Int32, $4=100:Int64, $5=25001:Int64
+-- SELECT c1p."id", c1p."qty", c1p."order_id", c1p."product_id", c1p."oa_rn" FROM (SELECT c1."id", c1."qty", c1."order_id", c1."product_id", ROW_NUMBER() OVER (PARTITION BY c1."order_id" ORDER BY c1."id") AS "oa_rn" FROM ( SELECT l.id, l.order_id, l.qty, l.product_id FROM lines l WHERE l.tenant_id = $2 ) AS c1 WHERE c1."order_id" IN (SELECT q."id" FROM ( SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1 ) AS q ORDER BY q."id" LIMIT $3)) AS c1p WHERE c1p."oa_rn" <= $4 ORDER BY c1p."order_id", c1p."oa_rn" LIMIT $5
+-- $1=base, $2=base, $3=100:Int32, $4=100:Int64, $5=25001:Int64
+-- SELECT c3."id", c3."name" FROM ( SELECT c.id, c.name FROM customers c WHERE c.tenant_id = $2 ) AS c3 WHERE c3."id" IN (SELECT q."customer_id" FROM ( SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1 ) AS q ORDER BY q."id" LIMIT $3) LIMIT $4
+-- $1=base, $2=base, $3=100:Int32, $4=25001:Int64
+-- SELECT q."id", q."customer_id" FROM ( SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1 ) AS q ORDER BY q."id" LIMIT $2
+-- $1=base, $2=101:Int32
+
+## /odata/Customers?$expand=Orders($select=Id,Stamp,Created)
+200 application/json; odata.metadata=minimal; odata.streaming=true OData-Version: 4.0
+{"@odata.context":"/odata/$metadata#Customers(Id,Name,Orders(Id,Created,Stamp))","value":[{"Id":5,"Name":"Acme","Orders":[{"Id":1,"Created":"2026-12-11T08:00:00-08:00","Stamp":"2026-12-11T23:30:00+00:00"},{"Id":2,"Created":"2026-03-29T01:30:00.123+01:00","Stamp":"2026-11-01T01:30:00.5+00:00"}]},{"Id":9,"Name":"Zed","Orders":[]}]}
+-- SELECT c1p."id", c1p."created_at", c1p."stamp", c1p."customer_id", c1p."oa_rn" FROM (SELECT c1."id", c1."created_at", c1."stamp", c1."customer_id", ROW_NUMBER() OVER (PARTITION BY c1."customer_id" ORDER BY c1."id") AS "oa_rn" FROM ( SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $2 ) AS c1 WHERE c1."customer_id" IN (SELECT q."id" FROM ( SELECT c.id, c.name FROM customers c WHERE c.tenant_id = $1 ) AS q ORDER BY q."id" LIMIT $3)) AS c1p WHERE c1p."oa_rn" <= $4 ORDER BY c1p."customer_id", c1p."oa_rn" LIMIT $5
+-- $1=base, $2=base, $3=100:Int32, $4=100:Int64, $5=25001:Int64
+-- SELECT q."id", q."name" FROM ( SELECT c.id, c.name FROM customers c WHERE c.tenant_id = $1 ) AS q ORDER BY q."id" LIMIT $2
+-- $1=base, $2=101:Int32
+
+## /odata/Customers?$expand=Orders($select=Id,Stamp;$top=1;$count=true)
+200 application/json; odata.metadata=minimal; odata.streaming=true OData-Version: 4.0
+{"@odata.context":"/odata/$metadata#Customers(Id,Name,Orders(Id,Stamp))","value":[{"Id":5,"Name":"Acme","Orders@odata.count":2,"Orders":[{"Id":1,"Stamp":"2026-12-11T23:30:00+00:00"}]},{"Id":9,"Name":"Zed","Orders@odata.count":0,"Orders":[]}]}
+-- SELECT c1p."id", c1p."stamp", c1p."customer_id", c1p."oa_rn", c1p."oa_cnt" FROM (SELECT c1."id", c1."stamp", c1."customer_id", ROW_NUMBER() OVER (PARTITION BY c1."customer_id" ORDER BY c1."id") AS "oa_rn", COUNT(*) OVER (PARTITION BY c1."customer_id") AS "oa_cnt" FROM ( SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $2 ) AS c1 WHERE c1."customer_id" IN (SELECT q."id" FROM ( SELECT c.id, c.name FROM customers c WHERE c.tenant_id = $1 ) AS q ORDER BY q."id" LIMIT $3)) AS c1p WHERE (c1p."oa_rn" <= $4 OR c1p."oa_rn" = 1) ORDER BY c1p."customer_id", c1p."oa_rn" LIMIT $5
+-- $1=base, $2=base, $3=100:Int32, $4=1:Int64, $5=25001:Int64
+-- SELECT q."id", q."name" FROM ( SELECT c.id, c.name FROM customers c WHERE c.tenant_id = $1 ) AS q ORDER BY q."id" LIMIT $2
+-- $1=base, $2=101:Int32
+
+## /rooted/Orders?$select=Id,Stamp | odata.maxpagesize=1
+200 application/json; odata.metadata=minimal; odata.streaming=true OData-Version: 4.0 Preference-Applied: odata.maxpagesize=1
+{"@odata.context":"https://api.example.com/v1/odata/$metadata#Orders(Id,Stamp)","value":[{"Id":1,"Stamp":"2026-12-11T23:30:00+00:00"}],"@odata.nextLink":"https://api.example.com/v1/odata/Orders?%24select=Id%2CStamp\u0026%24skip=1"}
+-- SELECT q."id", q."stamp" FROM ( SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1 ) AS q ORDER BY q."id" LIMIT $2
+-- $1=base, $2=2:Int32
+
+## /odata/Orders?$filter=cast(2026-12-11T00:00:00Z,Edm.DateTimeOffset) le Stamp
+400 application/json; odata.metadata=minimal OData-Version: 4.0
+{"error":{"code":"NotSupported","message":"Function \u0027cast\u0027 is not supported by this service.","target":"$filter"}}
+
+## /odata/Orders?$filter=Stamp eq 1
+400 application/json; odata.metadata=minimal OData-Version: 4.0
+{"error":{"code":"TypeError","message":"Cannot compare Edm.DateTimeOffset with an Edm.Int64 literal (position 10).","target":"$filter"}}
+
+## /odata/Orders?$top=101
+400 application/json; odata.metadata=minimal OData-Version: 4.0
+{"error":{"code":"LimitExceeded","message":"$top must not exceed 100.","target":"$top"}}
+
+## /odata/Orders?$filter=Stamp eq null&$select=Id,Stamp
+200 application/json; odata.metadata=minimal; odata.streaming=true OData-Version: 4.0
+{"@odata.context":"/odata/$metadata#Orders(Id,Stamp)","value":[{"Id":1,"Stamp":"2026-12-11T23:30:00+00:00"},{"Id":2,"Stamp":"2026-11-01T01:30:00.5+00:00"},{"Id":3,"Stamp":null}]}
+-- SELECT q."id", q."stamp" FROM ( SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1 ) AS q WHERE q."stamp" IS NULL ORDER BY q."id" LIMIT $2
+-- $1=base, $2=101:Int32
+
+## /odata/Orders?$filter=Stamp ge 2026-12-11T00:00:00-08:00&$select=Id,Stamp | odata.maxpagesize=1
+200 application/json; odata.metadata=minimal; odata.streaming=true OData-Version: 4.0 Preference-Applied: odata.maxpagesize=1
+{"@odata.context":"/odata/$metadata#Orders(Id,Stamp)","value":[{"Id":1,"Stamp":"2026-12-11T23:30:00+00:00"}],"@odata.nextLink":"/odata/Orders?%24filter=Stamp%20ge%202026-12-11T00%3A00%3A00-08%3A00\u0026%24select=Id%2CStamp\u0026%24skip=1"}
+-- SELECT q."id", q."stamp" FROM ( SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1 ) AS q WHERE (q."stamp" IS NOT NULL AND q."stamp" >= $2) ORDER BY q."id" LIMIT $3
+-- $1=base, $2=2026-12-11T08:00:00:DateTime timestamp without time zone, $3=2:Int32
+
+## /odata/Orders(1)?$select=Id,Stamp&$expand=Customer
+200 application/json; odata.metadata=minimal; odata.streaming=true OData-Version: 4.0
+{"@odata.context":"/odata/$metadata#Orders(Id,Stamp,Customer(Id,Name))/$entity","Id":1,"Stamp":"2026-12-11T23:30:00+00:00","Customer":{"Id":5,"Name":"Acme"}}
+-- SELECT c1."id", c1."name" FROM ( SELECT c.id, c.name FROM customers c WHERE c.tenant_id = $2 ) AS c1 WHERE c1."id" IN (SELECT q."customer_id" FROM ( SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1 ) AS q WHERE q."id" = $3 ORDER BY q."id" LIMIT $4) LIMIT $5
+-- $1=base, $2=base, $3=1:Int32 integer, $4=1:Int32, $5=25001:Int64
+-- SELECT q."id", q."stamp", q."customer_id" FROM ( SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1 ) AS q WHERE q."id" = $2 ORDER BY q."id" LIMIT $3
+-- $1=base, $2=1:Int32 integer, $3=1:Int32
+
+## /odata/Customers?$expand=Orders($select=Id,Stamp;$filter=Stamp lt 2026-12-12T00:00:00-08:00)
+200 application/json; odata.metadata=minimal; odata.streaming=true OData-Version: 4.0
+{"@odata.context":"/odata/$metadata#Customers(Id,Name,Orders(Id,Stamp))","value":[{"Id":5,"Name":"Acme","Orders":[{"Id":1,"Stamp":"2026-12-11T23:30:00+00:00"},{"Id":2,"Stamp":"2026-11-01T01:30:00.5+00:00"}]},{"Id":9,"Name":"Zed","Orders":[]}]}
+-- SELECT c1p."id", c1p."stamp", c1p."customer_id", c1p."oa_rn" FROM (SELECT c1."id", c1."stamp", c1."customer_id", ROW_NUMBER() OVER (PARTITION BY c1."customer_id" ORDER BY c1."id") AS "oa_rn" FROM ( SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $2 ) AS c1 WHERE c1."customer_id" IN (SELECT q."id" FROM ( SELECT c.id, c.name FROM customers c WHERE c.tenant_id = $1 ) AS q ORDER BY q."id" LIMIT $3) AND (c1."stamp" IS NOT NULL AND c1."stamp" < $4)) AS c1p WHERE c1p."oa_rn" <= $5 ORDER BY c1p."customer_id", c1p."oa_rn" LIMIT $6
+-- $1=base, $2=base, $3=100:Int32, $4=2026-12-12T08:00:00:DateTime timestamp without time zone, $5=100:Int64, $6=25001:Int64
+-- SELECT q."id", q."name" FROM ( SELECT c.id, c.name FROM customers c WHERE c.tenant_id = $1 ) AS q ORDER BY q."id" LIMIT $2
+-- $1=base, $2=101:Int32
+
+## /odata/Orders?$apply=groupby((Status),aggregate(Total with sum as Sum,$count as N))
+200 application/json; odata.metadata=minimal; odata.streaming=true OData-Version: 4.0
+{"@odata.context":"/odata/$metadata#Orders(Status,Sum,N)","value":[{"Status":"Paid","Sum":12.50,"N":3}]}
+-- SELECT q."g0", q."a0", q."a1" FROM (SELECT b."status" AS "g0", SUM(b."total") AS "a0", COUNT(*) AS "a1" FROM ( SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1 ) AS b GROUP BY b."status") AS q ORDER BY q."g0" LIMIT $2
+-- $1=base, $2=101:Int32
+
+## /odata/Orders?$apply=aggregate(Stamp with max as Last,Stamp with min as First,Created with max as LastCreated)
+200 application/json; odata.metadata=minimal; odata.streaming=true OData-Version: 4.0
+{"@odata.context":"/odata/$metadata#Orders(Last,First,LastCreated)","value":[{"Last":"2026-12-11T23:30:00+00:00","First":"2026-12-11T23:30:00+00:00","LastCreated":"2026-12-11T08:00:00-08:00"}]}
+-- SELECT q."a0", q."a1", q."a2" FROM (SELECT MAX(b."stamp") AS "a0", MIN(b."stamp") AS "a1", MAX(b."created_at") AS "a2" FROM ( SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1 ) AS b) AS q LIMIT $2
+-- $1=base, $2=101:Int32
+
+## /odata/Orders?$apply=filter(Stamp ge 2026-12-11T00:00:00Z)/groupby((Day),aggregate(Stamp with max as Last,Total with average as Avg))
+200 application/json; odata.metadata=minimal; odata.streaming=true OData-Version: 4.0
+{"@odata.context":"/odata/$metadata#Orders(Day,Last,Avg)","value":[{"Day":"2026-12-11","Last":"2026-12-11T23:30:00+00:00","Avg":12.50}]}
+-- SELECT q."g0", q."a0", q."a1" FROM (SELECT b."day" AS "g0", MAX(b."stamp") AS "a0", AVG(b."total") AS "a1" FROM ( SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1 ) AS b WHERE (b."stamp" IS NOT NULL AND b."stamp" >= $2) GROUP BY b."day") AS q ORDER BY q."g0" NULLS FIRST LIMIT $3
+-- $1=base, $2=2026-12-11T00:00:00:DateTime timestamp without time zone, $3=101:Int32
+
+## /odata/Orders?$filter=Stamp ge @d and Name ne @n&@d=2026-12-11T00:00:00-08:00&@n='x'&$select=Id,Stamp | odata.maxpagesize=1
+200 application/json; odata.metadata=minimal; odata.streaming=true OData-Version: 4.0 Preference-Applied: odata.maxpagesize=1
+{"@odata.context":"/odata/$metadata#Orders(Id,Stamp)","value":[{"Id":1,"Stamp":"2026-12-11T23:30:00+00:00"}],"@odata.nextLink":"/odata/Orders?%24filter=Stamp%20ge%20%40d%20and%20Name%20ne%20%40n\u0026%40d=2026-12-11T00%3A00%3A00-08%3A00\u0026%40n=%27x%27\u0026%24select=Id%2CStamp\u0026%24skip=1"}
+-- SELECT q."id", q."stamp" FROM ( SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1 ) AS q WHERE (q."stamp" IS NOT NULL AND q."stamp" >= $2 AND q."name" <> $3) ORDER BY q."id" LIMIT $4
+-- $1=base, $2=2026-12-11T08:00:00:DateTime timestamp without time zone, $3='x':String character varying, $4=2:Int32
+
+## /utc-kind/Orders?$select=Id,Stamp
+200 application/json; odata.metadata=minimal; odata.streaming=true OData-Version: 4.0
+{"@odata.context":"/utc-kind/$metadata#Orders(Id,Stamp)","value":[{"Id":1,"Stamp":"2026-12-11T23:30:00+00:00"},{"Id":2,"Stamp":"2026-11-01T01:30:00.5+00:00"},{"Id":3,"Stamp":null}]}
+-- SELECT q."id", q."stamp" FROM ( SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1 ) AS q ORDER BY q."id" LIMIT $2
+-- $1=base, $2=101:Int32
+
+## /utc-kind/Orders?$apply=aggregate(Stamp with max as Last)
+200 application/json; odata.metadata=minimal; odata.streaming=true OData-Version: 4.0
+{"@odata.context":"/utc-kind/$metadata#Orders(Last)","value":[{"Last":"2026-12-11T23:30:00+00:00"}]}
+-- SELECT q."a0" FROM (SELECT MAX(b."stamp") AS "a0" FROM ( SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1 ) AS b) AS q LIMIT $2
+-- $1=base, $2=101:Int32
+
+## /local-kind/Orders?$select=Id,Stamp
+200 application/json; odata.metadata=minimal; odata.streaming=true OData-Version: 4.0
+{"@odata.context":"/local-kind/$metadata#Orders(Id,Stamp)","value":[{"Id":1,"Stamp":"2026-12-11T23:30:00+00:00"},{"Id":2,"Stamp":"2026-11-01T01:30:00.5+00:00"},{"Id":3,"Stamp":null}]}
+-- SELECT q."id", q."stamp" FROM ( SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1 ) AS q ORDER BY q."id" LIMIT $2
+-- $1=base, $2=101:Int32
+
+## /local-kind/Orders?$apply=aggregate(Stamp with max as Last)
+200 application/json; odata.metadata=minimal; odata.streaming=true OData-Version: 4.0
+{"@odata.context":"/local-kind/$metadata#Orders(Last)","value":[{"Last":"2026-12-11T23:30:00+00:00"}]}
+-- SELECT q."a0" FROM (SELECT MAX(b."stamp") AS "a0" FROM ( SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $1 ) AS b) AS q LIMIT $2
+-- $1=base, $2=101:Int32
+
+## /local-kind/Customers?$expand=Orders($select=Id,Stamp)
+200 application/json; odata.metadata=minimal; odata.streaming=true OData-Version: 4.0
+{"@odata.context":"/local-kind/$metadata#Customers(Id,Name,Orders(Id,Stamp))","value":[{"Id":5,"Name":"Acme","Orders":[{"Id":1,"Stamp":"2026-12-11T23:30:00+00:00"},{"Id":2,"Stamp":"2026-11-01T01:30:00.5+00:00"}]},{"Id":9,"Name":"Zed","Orders":[]}]}
+-- SELECT c1p."id", c1p."stamp", c1p."customer_id", c1p."oa_rn" FROM (SELECT c1."id", c1."stamp", c1."customer_id", ROW_NUMBER() OVER (PARTITION BY c1."customer_id" ORDER BY c1."id") AS "oa_rn" FROM ( SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM orders o WHERE o.tenant_id = $2 ) AS c1 WHERE c1."customer_id" IN (SELECT q."id" FROM ( SELECT c.id, c.name FROM customers c WHERE c.tenant_id = $1 ) AS q ORDER BY q."id" LIMIT $3)) AS c1p WHERE c1p."oa_rn" <= $4 ORDER BY c1p."customer_id", c1p."oa_rn" LIMIT $5
+-- $1=base, $2=base, $3=100:Int32, $4=100:Int64, $5=25001:Int64
+-- SELECT q."id", q."name" FROM ( SELECT c.id, c.name FROM customers c WHERE c.tenant_id = $1 ) AS q ORDER BY q."id" LIMIT $2
+-- $1=base, $2=101:Int32
+
+## /odata-ms/Orders(1)?$select=Id,Stamp
+200 application/json; odata.metadata=minimal; odata.streaming=true OData-Version: 4.0
+{"@odata.context":"/odata-ms/$metadata#Orders(Id,Stamp)/$entity","Id":1,"Stamp":"2026-12-11T23:30:00+00:00"}
+-- SELECT q.[id], q.[stamp] FROM ( SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM dbo.orders o WHERE o.tenant_id = @tenantId ) AS q WHERE q.[id] = @p1 ORDER BY q.[id] OFFSET 0 ROWS FETCH NEXT @p2 ROWS ONLY
+-- @tenantId=base, @p1=1:Int32 int, @p2=1:Int32 int
+
+## /odata-ms/Orders?$select=Id,Stamp&$top=2&$skip=1&$count=true
+200 application/json; odata.metadata=minimal; odata.streaming=true OData-Version: 4.0
+{"@odata.context":"/odata-ms/$metadata#Orders(Id,Stamp)","@odata.count":3,"value":[{"Id":1,"Stamp":"2026-12-11T23:30:00+00:00"},{"Id":2,"Stamp":"2026-11-01T01:30:00.5+00:00"}],"@odata.nextLink":"/odata-ms/Orders?%24select=Id%2CStamp\u0026%24count=true\u0026%24top=0\u0026%24skip=3"}
+-- SELECT COUNT_BIG(*) FROM ( SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM dbo.orders o WHERE o.tenant_id = @tenantId ) AS q
+-- @tenantId=base, @p1=1:Int32 int, @p2=2:Int32 int
+-- SELECT q.[id], q.[stamp] FROM ( SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM dbo.orders o WHERE o.tenant_id = @tenantId ) AS q ORDER BY q.[id] OFFSET @p1 ROWS FETCH NEXT @p2 ROWS ONLY
+-- @tenantId=base, @p1=1:Int32 int, @p2=2:Int32 int
+
+## /odata-ms/Customers?$expand=Orders($select=Id,Stamp;$top=1;$count=true)
+200 application/json; odata.metadata=minimal; odata.streaming=true OData-Version: 4.0
+{"@odata.context":"/odata-ms/$metadata#Customers(Id,Name,Orders(Id,Stamp))","value":[{"Id":5,"Name":"Acme","Orders@odata.count":2,"Orders":[{"Id":1,"Stamp":"2026-12-11T23:30:00+00:00"}]},{"Id":9,"Name":"Zed","Orders@odata.count":0,"Orders":[]}]}
+-- SELECT c1p.[id], c1p.[stamp], c1p.[customer_id], c1p.[oa_rn], c1p.[oa_cnt] FROM (SELECT c1.[id], c1.[stamp], c1.[customer_id], ROW_NUMBER() OVER (PARTITION BY c1.[customer_id] ORDER BY c1.[id]) AS [oa_rn], COUNT_BIG(*) OVER (PARTITION BY c1.[customer_id]) AS [oa_cnt] FROM ( SELECT o.id, o.name, o.total, o.status, o.flags, o.note, o.created_at, o.day, o.at_time, o.ratio, o.score, o.uid, o.active, o.stamp, o.small, o.big, o.customer_id FROM dbo.orders o WHERE o.tenant_id = @tenantId2 ) AS c1 WHERE c1.[customer_id] IN (SELECT q.[id] FROM ( SELECT c.id, c.name FROM dbo.customers c WHERE c.tenant_id = @tenantId ) AS q ORDER BY q.[id] OFFSET 0 ROWS FETCH NEXT @p1 ROWS ONLY)) AS c1p WHERE (c1p.[oa_rn] <= @p2 OR c1p.[oa_rn] = 1) ORDER BY c1p.[customer_id], c1p.[oa_rn] OFFSET 0 ROWS FETCH NEXT @p3 ROWS ONLY
+-- @tenantId=base, @tenantId2=base, @p1=100:Int32 int, @p2=1:Int64 bigint, @p3=25001:Int64 bigint, @p4=101:Int32 int
+-- SELECT q.[id], q.[name] FROM ( SELECT c.id, c.name FROM dbo.customers c WHERE c.tenant_id = @tenantId ) AS q ORDER BY q.[id] OFFSET 0 ROWS FETCH NEXT @p4 ROWS ONLY
+-- @tenantId=base, @tenantId2=base, @p1=100:Int32 int, @p2=1:Int64 bigint, @p3=25001:Int64 bigint, @p4=101:Int32 int
+

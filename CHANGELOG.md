@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `MapODataService(prefix, ODataServiceOptions options, configure?)`: the options carry the service's `Limits` and `ServiceRoot`; with `configure` the entity sets are mapped and their navigations validated before it returns, as with the configure overload. `new ODataServiceOptions()` behaves as no options. The overloads taking `limits` and `serviceRoot` stay and behave as before: the new one has a lower overload resolution priority, so every call that compiled against 1.3.1 binds as it did (C# 13 and later). C# 12, the net8.0 default, ignores the priority, and a call whose second and third arguments are both `null` or `default` (`MapODataService<S>(prefix, null, null)`, `(prefix, default, default)`, the mixed forms, or the static call) becomes ambiguous (CS0121): a compile error, never a different binding; name the arguments or leave them out.
+- A no-change baseline for the OData service (`tests/OpenAutoMapper.OData.Tests/Baseline`): what 1.3.1 writes for a corpus of requests, namely the composed SQL and parameters on both dialects, the errors, the JSON payloads (with `$expand`, `$apply`, key lookups and paging) with the statements each request ran, and `$metadata`. A service mapped without the new options, or with `new ODataServiceOptions()`, must write exactly the same; CI also checks it under a host time zone with DST.
+
 ### Changed
 
 - Pull requests pass a SAST check (`.github/workflows/sast.yml`): Semgrep Community Edition over every tracked file (the C# sources, tests and samples, the workflows, the scripts, committed secrets), with the registry rule sets `p/default`, `p/csharp`, `p/github-actions`, `p/python` and `p/secrets`. A Medium, High or Critical finding, or a suppression comment without a rule id and a reason, fails the check unless a maintainer adds the `sast-override` label to the pull request. The ruleset on `dev` requires the check. Pushes and a weekly run report the same findings without failing. Run it locally with `eng/sast.sh <out-dir>`; CONTRIBUTING.md describes suppressions.
