@@ -284,15 +284,23 @@ internal static class EmitText
 
     public static string Sanitize(string value) => new string(value.Select(c => char.IsLetterOrDigit(c) ? c : '_').ToArray());
 
+    /// <summary>Whether a member matches a SQL result column: exact (case-insensitive) when [SqlColumnName]/[Column] is set, else <see cref="SqlColumnNames.Match"/>.</summary>
+    public static bool MatchesColumn(MemberModel member, string columnName) =>
+        member.ColumnName is { } explicitName
+            ? string.Equals(columnName, explicitName, StringComparison.OrdinalIgnoreCase)
+            : SqlColumnNames.Match(columnName, member.Name);
+
     /// <summary>Provider-specific strings that <see cref="RenderMethod"/> stamps into the generated method.</summary>
     public readonly struct ProviderEmit
     {
-        public ProviderEmit(string generatedCode, string commandType, string rowCountCall, string registryExtra = "")
+        public ProviderEmit(string generatedCode, string commandType, string rowCountCall, string registryExtra = "", string executionClass = Execution, string rowCountValueTaskCall = "")
         {
             GeneratedCode = generatedCode;
             CommandType = commandType;
             RowCountCall = rowCountCall;
             RegistryExtra = registryExtra;
+            ExecutionClass = executionClass;
+            RowCountValueTaskCall = rowCountValueTaskCall.Length > 0 ? rowCountValueTaskCall : rowCountCall;
         }
 
         public string GeneratedCode { get; }
@@ -302,11 +310,15 @@ internal static class EmitText
         public string RowCountCall { get; }
 
         public string RegistryExtra { get; }
+
+        public string ExecutionClass { get; }
+
+        public string RowCountValueTaskCall { get; }
     }
 
     /// <summary>A generated [Sql] method: header, registry entry (not for a [SqlReader]), the expected-columns field, and the body
-    /// that creates the command, binds the parameters and calls SqlExecution.</summary>
-    public static string RenderMethod(MethodModel method, ProviderEmit provider, string sql, string commandSql, List<string> parameters, IReadOnlyList<RegistryParameter> registryParameters, List<string> columns, IReadOnlyList<RegistryColumn> registryColumns, string? reader, ReturnKind mode)
+    /// that creates the command, binds the parameters and calls SqlExecution (or provider-typed execution).</summary>
+    public static string RenderMethod(MethodModel method, ProviderEmit provider, string sql, string commandSql, List<string> parameters, IReadOnlyList<RegistryParameter> registryParameters, List<string> columns, IReadOnlyList<RegistryColumn> registryColumns, string? reader, ReturnKind mode, bool byName = false)
     {
         var sb = new StringBuilder();
         Header(sb, method);
@@ -328,9 +340,11 @@ internal static class EmitText
         Line(sb, $"{indent}{method.Signature}");
         Line(sb, $"{indent}{{");
         var body = indent + "    ";
+        var exec = method.IsReader ? Execution : provider.ExecutionClass;
+        var needTypedCommand = !method.IsReader && (parameters.Count > 0 || exec != Execution);
         Line(sb, method.IsReader
             ? $"{body}var __command = {Identifier(method.SessionParameter)};"
-            : parameters.Count > 0
+            : needTypedCommand
                 ? $"{body}var __command = ({provider.CommandType}){Identifier(method.SessionParameter)}.CreateCommand({Literal(commandSql)});"
                 : $"{body}var __command = {Identifier(method.SessionParameter)}.CreateCommand({Literal(commandSql)});");
         foreach (var line in parameters)
@@ -341,17 +355,24 @@ internal static class EmitText
         var ct = Identifier(method.CancellationParameter);
         var name = Literal(method.QueryName);
         var hasColumns = columns.Count > 0;
+        var columnsArg = hasColumns && !byName && !method.IsReader
+            ? $"{Identifier(method.SessionParameter)}.VerifyShape ? {columnsField} : global::System.Array.Empty<string>()"
+            : columnsField;
+        var executeMethod = method.IsValueTask ? "ExecuteValueTaskAsync" : "ExecuteAsync";
+        var firstMethod = method.IsValueTask ? "QueryFirstOrDefaultValueTaskAsync" : "QueryFirstOrDefaultAsync";
+        var listMethod = method.IsValueTask ? "QueryListValueTaskAsync" : "QueryListAsync";
+        var rowCountMethod = method.IsValueTask ? provider.RowCountValueTaskCall : provider.RowCountCall;
         var call = mode switch
         {
-            ReturnKind.Execute => $"{Execution}.ExecuteAsync(__command, {ct})",
-            ReturnKind.Scalar => $"{Execution}.QueryFirstOrDefaultAsync<{method.ElementType}>(__command, {reader}, {ct})",
-            ReturnKind.RowCount => $"{Execution}.{provider.RowCountCall}(__command, {ct})",
+            ReturnKind.Execute => $"{exec}.{executeMethod}(__command, {ct})",
+            ReturnKind.Scalar => $"{exec}.{firstMethod}<{method.ElementType}>(__command, {reader}, {ct})",
+            ReturnKind.RowCount => $"{exec}.{rowCountMethod}(__command, {ct})",
             ReturnKind.FirstOrDefault => hasColumns
-                ? $"{Execution}.QueryFirstOrDefaultAsync<{method.ElementType}>(__command, {columnsField}, {name}, {reader}, {ct})"
-                : $"{Execution}.QueryFirstOrDefaultAsync<{method.ElementType}>(__command, {reader}, {ct})",
+                ? $"{exec}.{firstMethod}<{method.ElementType}>(__command, {columnsArg}, {name}, {reader}, {ct})"
+                : $"{exec}.{firstMethod}<{method.ElementType}>(__command, {reader}, {ct})",
             ReturnKind.List => hasColumns
-                ? $"{Execution}.QueryListAsync<{method.ElementType}>(__command, {columnsField}, {name}, {reader}, {ct})"
-                : $"{Execution}.QueryListAsync<{method.ElementType}>(__command, {reader}, {ct})",
+                ? $"{exec}.{listMethod}<{method.ElementType}>(__command, {columnsArg}, {name}, {reader}, {ct})"
+                : $"{exec}.{listMethod}<{method.ElementType}>(__command, {reader}, {ct})",
             _ => "throw new global::System.NotSupportedException()",
         };
         Line(sb, $"{body}return {call};");

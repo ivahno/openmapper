@@ -32,6 +32,26 @@ public sealed class PostgresSession : ISqlSession
     /// <inheritdoc />
     public int? CommandTimeout { get; }
 
+    /// <inheritdoc />
+    public bool VerifyShape { get; init; } = true;
+
+    /// <summary>Creates a <see cref="PostgresSession"/> from a <see cref="DbConnection"/> (validating that it is an <see cref="NpgsqlConnection"/>).</summary>
+    public static PostgresSession From(DbConnection connection, DbTransaction? transaction = null, int? commandTimeout = null)
+    {
+        ArgumentNullException.ThrowIfNull(connection);
+        if (connection is not NpgsqlConnection npgsql)
+        {
+            throw new ArgumentException($"Expected an NpgsqlConnection, got {connection.GetType().Name}.", nameof(connection));
+        }
+
+        if (transaction is not null and not NpgsqlTransaction)
+        {
+            throw new ArgumentException($"Expected an NpgsqlTransaction, got {transaction.GetType().Name}.", nameof(transaction));
+        }
+
+        return new PostgresSession(npgsql, (NpgsqlTransaction?)transaction, commandTimeout);
+    }
+
     DbConnection ISqlSession.Connection => Connection;
 
     DbTransaction? ISqlSession.Transaction => Transaction;
@@ -57,6 +77,10 @@ public static class PostgresSessionExtensions
     /// <summary>Wraps an open <see cref="NpgsqlConnection"/> in a <see cref="PostgresSession"/>.</summary>
     public static PostgresSession AsSession(this NpgsqlConnection connection, NpgsqlTransaction? transaction = null, int? commandTimeout = null) =>
         new(connection, transaction, commandTimeout);
+
+    /// <summary>Wraps a <see cref="DbConnection"/> in a <see cref="PostgresSession"/> (validating that it is an <see cref="NpgsqlConnection"/>).</summary>
+    public static PostgresSession AsPostgresSession(this DbConnection connection, DbTransaction? transaction = null, int? commandTimeout = null) =>
+        PostgresSession.From(connection, transaction, commandTimeout);
 
     /// <summary>Opens a connection from <paramref name="dataSource"/>, runs <paramref name="work"/> with a <see cref="PostgresSession"/>, and disposes the connection.</summary>
     public static Task<T> WithSessionAsync<T>(this NpgsqlDataSource dataSource, Func<PostgresSession, CancellationToken, Task<T>> work, CancellationToken cancellationToken = default) =>

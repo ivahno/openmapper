@@ -143,6 +143,48 @@ public sealed class GeneratedCodeTests
         run.GeneratedSources.Single(s => s.Contains("BySkuAsync(", System.StringComparison.Ordinal)).Should().Contain("SizeFor(sku, 20, -1)");
     }
 
+    [Fact]
+    public void ValueTask_and_SqlColumnName_generate_cleanly_on_SqlServer()
+    {
+        const string source = """
+            using System.Collections.Generic;
+            using System.ComponentModel.DataAnnotations.Schema;
+            using System.Threading;
+            using System.Threading.Tasks;
+            using OpenAutoMapper.Sql;
+
+            namespace Shop;
+
+            public sealed record MappedItem(
+                [SqlColumnName("ItemId")] int Key,
+                [property: Column("Sku")] string Code);
+
+            public static partial class FastQueries
+            {
+                [Sql("SELECT ItemId, Sku FROM dbo.Item WHERE Sku = @sku;")]
+                public static partial ValueTask<MappedItem?> FindAsync(this ISqlSession session, string sku, CancellationToken ct);
+
+                [Sql("UPDATE dbo.Item SET Name = @name WHERE ItemId = @id;")]
+                public static partial ValueTask<int> RenameAsync(this ISqlSession session, string name, int id, CancellationToken ct);
+
+                [Sql("DELETE FROM dbo.Item WHERE ItemId = @id;")]
+                public static partial ValueTask DeleteAsync(this ISqlSession session, int id, CancellationToken ct);
+            }
+            """;
+
+        var run = GeneratorHarness.Run(GeneratorHarness.Metadata, source);
+
+        run.GeneratorDiagnostics.Should().BeEmpty();
+        run.CompilationErrors.Should().BeEmpty();
+        run.GeneratedSources.Single(s => s.Contains("FindAsync(", System.StringComparison.Ordinal))
+            .Should().Contain("QueryFirstOrDefaultValueTaskAsync<global::Shop.MappedItem>(__command, session.VerifyShape ?")
+            .And.Contain("new global::Shop.MappedItem(__reader.GetInt32(0), __reader.GetString(1))");
+        run.GeneratedSources.Single(s => s.Contains("RenameAsync(", System.StringComparison.Ordinal))
+            .Should().Contain("SqlExecution.ScalarValueTaskAsync<int>(");
+        run.GeneratedSources.Single(s => s.Contains("DeleteAsync(", System.StringComparison.Ordinal))
+            .Should().Contain("SqlExecution.ExecuteValueTaskAsync(");
+    }
+
     private static string Generated(string method) =>
         GeneratorHarness.Run(GeneratorHarness.Metadata, Queries).GeneratedSources
             .Single(s => s.Contains($" {method}(", System.StringComparison.Ordinal));

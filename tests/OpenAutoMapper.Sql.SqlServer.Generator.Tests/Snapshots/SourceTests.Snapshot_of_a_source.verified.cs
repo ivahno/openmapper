@@ -21,7 +21,7 @@ WHERE i.WarehouseCode = ", @" AND (i.Grade >= ", @" OR i.Sku = ", @") AND i.Item
                 new global::OpenAutoMapper.Sql.Composition.SqlSourceColumn(@"Grade", @"Grade", @"tinyint", false),
             });
 
-        [global::System.CodeDom.Compiler.GeneratedCode("OpenAutoMapper.Sql.SqlServer.Generator", "1.1.0")]
+        [global::System.CodeDom.Compiler.GeneratedCode("OpenAutoMapper.Sql.SqlServer.Generator", "1.4.1")]
         public static partial global::OpenAutoMapper.Sql.SqlSource<global::Shop.ItemDto> Items(global::OpenAutoMapper.Sql.SqlServer.SqlServerSession session, string warehouse, global::Shop.Grade grade, global::System.Collections.Generic.IEnumerable<int> ids)
         {
             return new global::OpenAutoMapper.Sql.SqlSource<global::Shop.ItemDto>(session, global::OpenAutoMapper.Sql.SqlServer.SqlServerDialect.Instance, __oam_source_Shop_ItemData_Items_4244efad_g_cs, new global::OpenAutoMapper.Sql.Composition.SqlParam[]

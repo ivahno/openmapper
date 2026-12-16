@@ -106,6 +106,19 @@ public class SqlServerParametersTests
         SqlServerParameters.SizeFor(longer, 25, -1).Should().Be(25);
     }
 
+    [Fact]
+    public void SqlServerSession_From_validates_DbConnection_and_supports_VerifyShape()
+    {
+        using var conn = new Microsoft.Data.SqlClient.SqlConnection();
+        System.Data.Common.DbConnection dbConn = conn;
+        var session = dbConn.AsSqlServerSession();
+        session.Connection.Should().BeSameAs(conn);
+        session.VerifyShape.Should().BeTrue();
+        var fast = new SqlServerSession(conn) { VerifyShape = false };
+        fast.VerifyShape.Should().BeFalse();
+        ((ISqlSession)fast).VerifyShape.Should().BeFalse();
+    }
+
     private static void Check(SqlParameter p, SqlDbType type, int size, object value)
     {
         p.SqlDbType.Should().Be(type);

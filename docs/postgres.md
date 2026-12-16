@@ -95,10 +95,18 @@ var item2 = await connection.AsSession().FindAsync("SKU-1", cancellationToken);
 ```
 
 `PostgresSession(connection, transaction, commandTimeout)` binds every command to the connection, an optional
-transaction and an optional timeout in seconds. You own the connection.
+transaction and an optional timeout in seconds. You own the connection. If your code holds an abstract `DbConnection`,
+use `PostgresSession.From(connection)` or `connection.AsPostgresSession()`. Set `VerifyShape = false` on a session
+when CI schema checks already guard against drift and you want to skip per-execution column-name verification on hot
+described queries.
 
 Snake_case columns map to PascalCase members: `item_id` reads into `ItemId` (names are compared ignoring case, then
-also ignoring underscores), so no aliases are needed.
+also ignoring underscores), so no aliases are needed. For columns whose names differ from the C# member, mark the
+property or positional record parameter with `[SqlColumnName("expires_at")]` (or standard `[Column("expires_at")]`).
+
+Methods may return `ValueTask` / `ValueTask<T>` as well as `Task` / `Task<T>` to avoid `Task` state-machine allocations
+when Npgsql completes small reads synchronously from its socket buffer. Generated PostgreSQL methods read directly from
+sealed `NpgsqlDataReader` with `CommandBehavior.SingleRow` on single-row and scalar queries.
 
 A `byte` member reads a `smallint` column (PostgreSQL has no one-byte integer). The read is checked, as for an enum:
 a value outside 0–255 throws instead of wrapping.
@@ -115,6 +123,10 @@ oam sql prepare --project . --connection-env CI_PG --check   # exit 1 when a des
 
 `oam sql verify` and `OpenAutoMapper.Sql.Testing` check the queries against a database as for SQL Server (see
 [Schema checks](sql.md#schema-checks)); for the describer use `new PostgresSchemaDescriber(new PostgresSession(connection))`.
+Note that for PostgreSQL, a clean build with `OMSQL021` treated as an error plus `oam sql prepare --check` already
+verifies end-to-end schema agreement (C# types checked against `SqlDescriptions.cs` at build time, `SqlDescriptions.cs`
+checked against PostgreSQL by `--check`). When also running `SchemaVerifier` tests across many queries, share one open
+connection and one `PostgresSchemaDescriber` instance (e.g. via an xUnit class fixture) so its catalog cache is reused.
 
 Projects with `TreatWarningsAsErrors` turn OMSQL021 into an error, which is a reasonable gate in CI; `oam sql prepare`
 builds with OMSQL021 kept a warning (every other warning stays an error), so it can describe what doesn't build yet.

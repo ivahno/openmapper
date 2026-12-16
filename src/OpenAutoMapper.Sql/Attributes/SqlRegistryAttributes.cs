@@ -14,6 +14,18 @@ public sealed class SqlIgnoreAttribute : Attribute
 }
 
 /// <summary>
+/// Maps a member of a result type (or a positional constructor parameter) to a specific SQL result column name,
+/// bypassing the default case/underscore-insensitive name match. Standard <c>[Column("name")]</c> from
+/// <c>System.ComponentModel.DataAnnotations.Schema</c> is also recognized; <c>[SqlColumnName]</c> takes precedence.
+/// </summary>
+[AttributeUsage(AttributeTargets.Property | AttributeTargets.Parameter, AllowMultiple = false)]
+public sealed class SqlColumnNameAttribute(string name) : Attribute
+{
+    /// <summary>The exact SQL column name (matched ignoring case).</summary>
+    public string Name { get; } = name ?? throw new ArgumentNullException(nameof(name));
+}
+
+/// <summary>
 /// The store type of a <c>SqlSource&lt;T&gt;</c> view-model member whose column the SQL Server generator can't type (a
 /// computed expression, a source it can't see through): filters on it then send parameters of this type, so an indexed
 /// <c>varchar</c> column isn't compared with <c>nvarchar(4000)</c> (1.4.0; settles warning OMSQL028). A column the

@@ -69,7 +69,7 @@ internal static class PostgresEmitter
             var readerColumns = new List<string>();
             var readerMode = method.ReturnKind;
             var reader = BuildReader(method, null, null, report, readerColumns, new List<RegistryColumn>(), ref readerMode);
-            return hasErrors() ? Stub(method) : Render(method, method.Sql, method.Sql, new List<string>(), new List<RegistryParameter>(), readerColumns, new List<RegistryColumn>(), reader, readerMode, "");
+            return hasErrors() ? Stub(method) : Render(method, method.Sql, method.Sql, new List<string>(), new List<RegistryParameter>(), readerColumns, new List<RegistryColumn>(), reader, readerMode, "", byName: true);
         }
 
         if (!method.SqlIsLiteral)
@@ -148,7 +148,7 @@ internal static class PostgresEmitter
             report(SqlDiagnostics.NotDescribed, new[] { method.QueryName, descriptions.Count == 0 ? "has no description" : "changed since it was described", "its result is mapped by name and checked when it runs" });
         }
 
-        return Render(method, method.Sql, commandSql, parameterCode, registryParameters, columns, registryColumns, readerCode, mode, key);
+        return Render(method, method.Sql, commandSql, parameterCode, registryParameters, columns, registryColumns, readerCode, mode, key, byName: described is null);
     }
 
     /// <summary>
@@ -353,7 +353,8 @@ internal static class PostgresEmitter
 
             foreach (var (name, type) in columns)
             {
-                var member = json.Members.FirstOrDefault(m => SqlColumnNames.Match(m.Name, name));
+                var member = json.Members.FirstOrDefault(m => m.ColumnName is { } cn && string.Equals(cn, name, StringComparison.OrdinalIgnoreCase))
+                    ?? json.Members.FirstOrDefault(m => m.ColumnName is null && SqlColumnNames.Match(m.Name, name));
                 if (member is null)
                 {
                     Fail($"is a list of {row}, which has no member for column '{name}' of jsonb_to_recordset");
@@ -868,12 +869,13 @@ internal static class PostgresEmitter
                     continue;
                 }
 
-                var member = bindable.FirstOrDefault(m => SqlColumnNames.Match(m.Name, column.Name));
+                var member = bindable.FirstOrDefault(m => m.ColumnName is { } cn && string.Equals(cn, column.Name, StringComparison.OrdinalIgnoreCase))
+                    ?? bindable.FirstOrDefault(m => m.ColumnName is null && SqlColumnNames.Match(m.Name, column.Name));
                 if (member is null)
                 {
                     // A column selected into a member left out as a navigation: its type doesn't fit (OMSQL012, as without
                     // the opt-in), not "no member".
-                    if (members.FirstOrDefault(m => m.IgnoredAsNavigation && SqlColumnNames.Match(m.Name, column.Name)) is { } navigation)
+                    if (members.FirstOrDefault(m => m.IgnoredAsNavigation && MatchesColumn(m, column.Name)) is { } navigation)
                     {
                         CheckColumn(method, column, navigation.Kind, navigation.ElementKind, navigation.TypeName, navigation.IsNullable, navigation.NullableKnown, navigation.Name, report);
                         continue;
@@ -892,7 +894,7 @@ internal static class PostgresEmitter
 
             foreach (var member in bindable)
             {
-                if (!described.Columns.Any(c => SqlColumnNames.Match(c.Name, member.Name)))
+                if (!described.Columns.Any(c => MatchesColumn(member, c.Name)))
                 {
                     report(SqlDiagnostics.MemberWithoutColumn, MemberWithoutColumnArguments(method, element, member));
                 }
@@ -909,9 +911,10 @@ internal static class PostgresEmitter
                     continue;
                 }
 
+                var expectedName = member.ColumnName ?? member.Name;
                 bindings.Add((member, columns.Count, null, null));
-                columns.Add(member.Name);
-                registry.Add(new RegistryColumn(member.Name, "", Target(member.Kind, member.IsNullable), ""));
+                columns.Add(expectedName);
+                registry.Add(new RegistryColumn(expectedName, "", Target(member.Kind, member.IsNullable), ""));
             }
         }
 
@@ -991,15 +994,15 @@ internal static class PostgresEmitter
         };
     }
 
-    private const string GeneratedCode = "[global::System.CodeDom.Compiler.GeneratedCode(\"OpenAutoMapper.Sql.Postgres.Generator\", \"1.2.0\")]";
+    private const string GeneratedCode = "[global::System.CodeDom.Compiler.GeneratedCode(\"OpenAutoMapper.Sql.Postgres.Generator\", \"1.4.1\")]";
 
     private static string Stub(MethodModel method) => EmitText.Stub(method, GeneratedCode);
 
-    private static string Render(MethodModel method, string sql, string commandSql, List<string> parameters, List<RegistryParameter> registryParameters, List<string> columns, List<RegistryColumn> registryColumns, string? reader, ReturnKind mode, string key) =>
-        RenderMethod(method, Provider(key), sql, commandSql, parameters, registryParameters, columns, registryColumns, reader, mode);
+    private static string Render(MethodModel method, string sql, string commandSql, List<string> parameters, List<RegistryParameter> registryParameters, List<string> columns, List<RegistryColumn> registryColumns, string? reader, ReturnKind mode, string key, bool byName) =>
+        RenderMethod(method, Provider(key), sql, commandSql, parameters, registryParameters, columns, registryColumns, reader, mode, byName);
 
     private static ProviderEmit Provider(string key) =>
-        new(GeneratedCode, "global::Npgsql.NpgsqlCommand", "ExecuteNonQueryAsync", $", Provider = \"postgres\", DescriptionKey = \"{key}\"");
+        new(GeneratedCode, "global::Npgsql.NpgsqlCommand", "ExecuteNonQueryAsync", $", Provider = \"postgres\", DescriptionKey = \"{key}\"", "global::OpenAutoMapper.Sql.Postgres.PostgresExecution", "ExecuteNonQueryValueTaskAsync");
 
     /// <summary>
     /// The key a description must carry to apply: a 64-bit FNV-1a hash of the SQL and of each parameter's name and the

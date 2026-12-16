@@ -45,6 +45,8 @@ internal static class SqlNames
     public const string SqlReaderAttribute = "OpenAutoMapper.Sql.SqlReaderAttribute";
     public const string SqlParamAttribute = "OpenAutoMapper.Sql.SqlParamAttribute";
     public const string SqlIgnoreAttribute = "OpenAutoMapper.Sql.SqlIgnoreAttribute";
+    public const string SqlColumnNameAttribute = "OpenAutoMapper.Sql.SqlColumnNameAttribute";
+    public const string DataAnnotationsColumnAttribute = "System.ComponentModel.DataAnnotations.Schema.ColumnAttribute";
     public const string SqlNavigationsAttribute = "OpenAutoMapper.Sql.SqlNavigationsAttribute";
     public const string SqlResultAttribute = "OpenAutoMapper.Sql.SqlResultAttribute";
     public const string SqlStoreTypeAttribute = "OpenAutoMapper.Sql.SqlStoreTypeAttribute";
@@ -172,7 +174,7 @@ internal static class MethodReader
         }
 
         var sqlIgnored = new List<string>();
-        var (kind, elementType, element, nullableRequired) = ReadReturn(method.ReturnType, rules, Shape, sqlIgnored);
+        var (kind, elementType, element, nullableRequired, isValueTask) = ReadReturn(method.ReturnType, rules, Shape, sqlIgnored);
         foreach (var member in sqlIgnored)
         {
             errors.Add(DiagnosticInfo.Create(SqlDiagnostics.SqlIgnoreOnSource, location, queryName, member, elementType!));
@@ -180,7 +182,7 @@ internal static class MethodReader
 
         if (isReader && kind is ReturnKind.Execute or ReturnKind.Source)
         {
-            Shape("a [SqlReader] method returns rows or a scalar: Task<T?>, Task<IReadOnlyList<T>> or Task<scalar>");
+            Shape("a [SqlReader] method returns rows or a scalar: Task/ValueTask of T?, IReadOnlyList<T> or scalar");
         }
 
         // ADR 0001 D5: always a body. With a shape error the body throws, when one can be written.
@@ -216,7 +218,8 @@ internal static class MethodReader
             isReader,
             sqlIsLiteral,
             canStub,
-            session);
+            session,
+            isValueTask);
     }
 
     private static bool IsGenerated(IMethodSymbol implementation) =>
@@ -321,7 +324,7 @@ internal static class MethodReader
                     continue;
                 }
 
-                var member = Member(property.Name, property.Type, rules);
+                var member = Member(property.Name, property.Type, rules, columnName: ColumnNameOf(property));
                 if (!IsJsonKind(member.Kind))
                 {
                     problem ??= $"member '{property.Name}' of '{row.Name}' is {property.Type.ToDisplayString()}; a row sent as JSON holds string, int, long, decimal, Guid, DateTime and DateOnly members (mark others [SqlIgnore])";
@@ -354,23 +357,24 @@ internal static class MethodReader
     private static bool IsSqlSource(ITypeSymbol type) =>
         type is INamedTypeSymbol { Name: "SqlSource", TypeArguments.Length: 1 } named && named.ContainingNamespace?.ToDisplayString() == "OpenAutoMapper.Sql";
 
-    private static (ReturnKind Kind, string? ElementType, ElementModel? Element, bool NullableRequired) ReadReturn(ITypeSymbol returnType, IProviderRules rules, Action<string> shape, List<string> sqlIgnored)
+    private static (ReturnKind Kind, string? ElementType, ElementModel? Element, bool NullableRequired, bool IsValueTask) ReadReturn(ITypeSymbol returnType, IProviderRules rules, Action<string> shape, List<string> sqlIgnored)
     {
         if (IsSqlSource(returnType))
         {
             var row = SourceRow(((INamedTypeSymbol)returnType).TypeArguments[0], rules, shape, sqlIgnored);
-            return row is null ? (ReturnKind.None, null, null, false) : (ReturnKind.Source, row.TypeName, row, false);
+            return row is null ? (ReturnKind.None, null, null, false, false) : (ReturnKind.Source, row.TypeName, row, false, false);
         }
 
-        if (returnType is not INamedTypeSymbol named || named.ContainingNamespace?.ToDisplayString() != "System.Threading.Tasks" || named.Name != "Task")
+        if (returnType is not INamedTypeSymbol named || named.ContainingNamespace?.ToDisplayString() != "System.Threading.Tasks" || named.Name is not ("Task" or "ValueTask"))
         {
-            shape("the return type must be Task, Task<T?>, Task<IReadOnlyList<T>> or Task<scalar>");
-            return (ReturnKind.None, null, null, false);
+            shape("the return type must be Task, ValueTask, Task/ValueTask<T?>, Task/ValueTask<IReadOnlyList<T>> or Task/ValueTask<scalar>");
+            return (ReturnKind.None, null, null, false, false);
         }
 
+        var isValueTask = named.Name == "ValueTask";
         if (named.TypeArguments.Length == 0)
         {
-            return (ReturnKind.Execute, null, null, false);
+            return (ReturnKind.Execute, null, null, false, isValueTask);
         }
 
         var argument = named.TypeArguments[0];
@@ -378,24 +382,24 @@ internal static class MethodReader
         {
             var elementSymbol = list.TypeArguments[0];
             var listElement = ReadElement(elementSymbol, rules, shape);
-            return (ReturnKind.List, elementSymbol.ToDisplayString(SqlNames.TypeFormat), listElement, false);
+            return (ReturnKind.List, elementSymbol.ToDisplayString(SqlNames.TypeFormat), listElement, false, isValueTask);
         }
 
         var element = ReadElement(argument, rules, shape);
         if (element is null)
         {
-            return (ReturnKind.None, null, null, false);
+            return (ReturnKind.None, null, null, false, isValueTask);
         }
 
         if (!element.IsRow)
         {
             // ExecuteScalar yields null for no rows: a reference-type scalar must say so.
             var scalarNullableRequired = argument.IsReferenceType && argument.NullableAnnotation == NullableAnnotation.NotAnnotated;
-            return (ReturnKind.Scalar, argument.ToDisplayString(SqlNames.TypeFormat), element, scalarNullableRequired);
+            return (ReturnKind.Scalar, argument.ToDisplayString(SqlNames.TypeFormat), element, scalarNullableRequired, isValueTask);
         }
 
         var nullableRequired = argument.NullableAnnotation == NullableAnnotation.NotAnnotated;
-        return (ReturnKind.FirstOrDefault, argument.WithNullableAnnotation(NullableAnnotation.NotAnnotated).ToDisplayString(SqlNames.TypeFormat), element, nullableRequired);
+        return (ReturnKind.FirstOrDefault, argument.WithNullableAnnotation(NullableAnnotation.NotAnnotated).ToDisplayString(SqlNames.TypeFormat), element, nullableRequired, isValueTask);
     }
 
     /// <summary>
@@ -426,7 +430,7 @@ internal static class MethodReader
             }
 
             var storeType = property.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == SqlNames.SqlStoreTypeAttribute)?.ConstructorArguments.FirstOrDefault().Value as string;
-            members.Add(Member(property.Name, property.Type, rules) with { IsComputed = property.SetMethod is null, StoreType = storeType });
+            members.Add(Member(property.Name, property.Type, rules, columnName: ColumnNameOf(property)) with { IsComputed = property.SetMethod is null, StoreType = storeType });
         }
 
         return new ElementModel(row.WithNullableAnnotation(NullableAnnotation.NotAnnotated).ToDisplayString(SqlNames.TypeFormat), true, false, EquatableArray<MemberModel>.From(members), ClrKind.Unsupported, false);
@@ -484,7 +488,7 @@ internal static class MethodReader
                         continue;
                     }
 
-                    members.Add(Member(property.Name, property.Type, rules) with { IsRequired = property.IsRequired && !setsRequired });
+                    members.Add(Member(property.Name, property.Type, rules, columnName: ColumnNameOf(property)) with { IsRequired = property.IsRequired && !setsRequired });
                 }
             }
 
@@ -516,16 +520,49 @@ internal static class MethodReader
             return null;
         }
 
+        var propertiesByName = new Dictionary<string, IPropertySymbol>(StringComparer.OrdinalIgnoreCase);
+        for (var current = row; current is not null && current.SpecialType != SpecialType.System_Object; current = current.BaseType)
+        {
+            foreach (var prop in current.GetMembers().OfType<IPropertySymbol>())
+            {
+                if (!prop.IsStatic && !prop.IsIndexer && !propertiesByName.ContainsKey(prop.Name))
+                {
+                    propertiesByName[prop.Name] = prop;
+                }
+            }
+        }
+
         foreach (var parameter in constructor.Parameters)
         {
-            var ignored = parameter.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == SqlNames.SqlIgnoreAttribute);
-            members.Add(Member(parameter.Name, parameter.Type, rules, ignored, parameter.HasExplicitDefaultValue));
+            propertiesByName.TryGetValue(parameter.Name, out var matchingProp);
+            var ignored = parameter.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == SqlNames.SqlIgnoreAttribute)
+                || matchingProp?.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == SqlNames.SqlIgnoreAttribute) == true;
+            members.Add(Member(parameter.Name, parameter.Type, rules, ignored, parameter.HasExplicitDefaultValue, ColumnNameOf(parameter, matchingProp)));
         }
 
         return new ElementModel(row.WithNullableAnnotation(NullableAnnotation.NotAnnotated).ToDisplayString(SqlNames.TypeFormat), true, true, EquatableArray<MemberModel>.From(members), ClrKind.Unsupported, false, navigations);
     }
 
-    private static MemberModel Member(string name, ITypeSymbol type, IProviderRules rules, bool isIgnored = false, bool hasDefaultValue = false)
+    private static string? ColumnNameOf(ISymbol primary, IPropertySymbol? fallback = null)
+    {
+        static string? Read(ISymbol? symbol, string attributeName)
+        {
+            if (symbol is null)
+            {
+                return null;
+            }
+
+            var attr = symbol.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == attributeName);
+            return attr?.ConstructorArguments.FirstOrDefault().Value is string name && name.Length > 0 ? name : null;
+        }
+
+        return Read(primary, SqlNames.SqlColumnNameAttribute)
+            ?? Read(fallback, SqlNames.SqlColumnNameAttribute)
+            ?? Read(primary, SqlNames.DataAnnotationsColumnAttribute)
+            ?? Read(fallback, SqlNames.DataAnnotationsColumnAttribute);
+    }
+
+    private static MemberModel Member(string name, ITypeSymbol type, IProviderRules rules, bool isIgnored = false, bool hasDefaultValue = false, string? columnName = null)
     {
         var (kind, typeName, nullable, known, _) = Classify(type, rules.UnsignedIntegers);
         var elementKind = ClrKind.Unsupported;
@@ -535,7 +572,7 @@ internal static class MethodReader
         }
 
         var isNavigation = kind == ClrKind.Unsupported && IsNavigationShaped(type, rules);
-        return new MemberModel(name, kind, typeName, nullable, known, isIgnored, hasDefaultValue, elementKind, IsNavigation: isNavigation);
+        return new MemberModel(name, kind, typeName, nullable, known, isIgnored, hasDefaultValue, elementKind, IsNavigation: isNavigation, ColumnName: columnName);
     }
 
     /// <summary>
