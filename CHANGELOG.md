@@ -5,6 +5,22 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.1] - 2026-12-15
+
+### Added
+
+- `ValueTask` / `ValueTask<T>` return types for `[Sql]` and `[SqlReader]` partial methods on both PostgreSQL and SQL Server, avoiding `Task` state-machine heap allocations when driver I/O completes synchronously.
+- `[SqlColumnName("column_name")]` attribute (and support for standard `System.ComponentModel.DataAnnotations.Schema.ColumnAttribute`) on result properties and positional record constructor parameters, mapping columns directly to differently named domain members without SQL aliases or intermediate DTO records.
+- `PostgresExecution`: Npgsql-typed execution helpers called by generated PostgreSQL `[Sql]` methods so column reads run directly on sealed `NpgsqlDataReader` (devirtualized, no `DbDataReader` base dispatch).
+- `ISqlSession.VerifyShape` (default `true`; init property on `PostgresSession` and `SqlServerSession`): set `VerifyShape = false` when CI schema checks (`oam sql prepare --check` / `oam sql verify`) already guard against schema drift to skip per-call `GetName` column verification on described/known-shape queries.
+- `PostgresSession.From(DbConnection, ...)` / `AsPostgresSession(...)` and `SqlServerSession.From(DbConnection, ...)` / `AsSqlServerSession(...)` convenience factories with clear validation errors.
+
+### Changed
+
+- `SqlExecution` and `PostgresExecution` now pass `CommandBehavior.SingleRow` on single-row (`QueryFirstOrDefault*`) and scalar queries.
+- Updated `[GeneratedCode]` version stamped by `OpenAutoMapper.Sql.Postgres.Generator` and `OpenAutoMapper.Sql.SqlServer.Generator` to `1.4.1`.
+- Clarified PostgreSQL CI verification guidance in `docs/postgres.md` (`dotnet build` with `OMSQL021` as error + `oam sql prepare --check`, plus reusing a single `PostgresSchemaDescriber` instance across `SchemaVerifier` tests).
+
 ## [1.4.0] - 2026-12-12
 
 ### Added
