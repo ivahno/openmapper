@@ -9,7 +9,7 @@ namespace Shop
 {
     partial class OrderData
     {
-        [global::System.CodeDom.Compiler.GeneratedCode("OpenAutoMapper.Sql.Postgres.Generator", "1.2.0")]
+        [global::System.CodeDom.Compiler.GeneratedCode("OpenAutoMapper.Sql.Postgres.Generator", "1.4.1")]
         public static partial global::OpenAutoMapper.Sql.SqlSource<global::Shop.OrderDto> Orders(global::OpenAutoMapper.Sql.Postgres.PostgresSession session, int tenantId, global::Shop.OrderStatus status, long[] excluded)
         {
             throw new global::System.InvalidOperationException("The SQL of Shop.OrderData.Orders has no current description (OMSQL021), so the columns OData composes over are not known; run 'oam sql prepare' and build again.");

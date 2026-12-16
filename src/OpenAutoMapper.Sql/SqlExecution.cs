@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Data;
 using System.Data.Common;
 using System.Threading;
 using System.Threading.Tasks;
@@ -21,13 +22,44 @@ public static class SqlExecution
     {
         await using (command.ConfigureAwait(false))
         {
-            await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            await using var reader = await command.ExecuteReaderAsync(CommandBehavior.SingleRow, cancellationToken).ConfigureAwait(false);
+            return await reader.ReadAsync(cancellationToken).ConfigureAwait(false) ? read(reader) : default;
+        }
+    }
+
+    /// <summary>ValueTask variant of <see cref="QueryFirstOrDefaultAsync{T}(DbCommand, Func{DbDataReader, T}, CancellationToken)"/>.</summary>
+    public static async ValueTask<T?> QueryFirstOrDefaultValueTaskAsync<T>(DbCommand command, Func<DbDataReader, T> read, CancellationToken cancellationToken)
+    {
+        await using (command.ConfigureAwait(false))
+        {
+            await using var reader = await command.ExecuteReaderAsync(CommandBehavior.SingleRow, cancellationToken).ConfigureAwait(false);
             return await reader.ReadAsync(cancellationToken).ConfigureAwait(false) ? read(reader) : default;
         }
     }
 
     /// <summary>All rows.</summary>
     public static async Task<IReadOnlyList<T>> QueryListAsync<T>(DbCommand command, Func<DbDataReader, T> read, CancellationToken cancellationToken)
+    {
+        await using (command.ConfigureAwait(false))
+        {
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                return Array.Empty<T>();
+            }
+
+            var rows = new List<T> { read(reader) };
+            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                rows.Add(read(reader));
+            }
+
+            return rows;
+        }
+    }
+
+    /// <summary>ValueTask variant of <see cref="QueryListAsync{T}(DbCommand, Func{DbDataReader, T}, CancellationToken)"/>.</summary>
+    public static async ValueTask<IReadOnlyList<T>> QueryListValueTaskAsync<T>(DbCommand command, Func<DbDataReader, T> read, CancellationToken cancellationToken)
     {
         await using (command.ConfigureAwait(false))
         {
@@ -55,24 +87,29 @@ public static class SqlExecution
     {
         await using (command.ConfigureAwait(false))
         {
-            await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            await using var reader = await command.ExecuteReaderAsync(CommandBehavior.SingleRow, cancellationToken).ConfigureAwait(false);
             if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
             {
                 return default;
             }
 
-            if (expectedColumns is string[] array)
+            VerifyExpected(reader, expectedColumns, query);
+            return read(reader);
+        }
+    }
+
+    /// <summary>ValueTask variant of <see cref="QueryFirstOrDefaultAsync{T}(DbCommand, IReadOnlyList{string}, string, Func{DbDataReader, T}, CancellationToken)"/>.</summary>
+    public static async ValueTask<T?> QueryFirstOrDefaultValueTaskAsync<T>(DbCommand command, IReadOnlyList<string> expectedColumns, string query, Func<DbDataReader, T> read, CancellationToken cancellationToken)
+    {
+        await using (command.ConfigureAwait(false))
+        {
+            await using var reader = await command.ExecuteReaderAsync(CommandBehavior.SingleRow, cancellationToken).ConfigureAwait(false);
+            if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
             {
-                if (array.Length > 0)
-                {
-                    SqlShape.VerifyArray(reader, array, query);
-                }
-            }
-            else if (expectedColumns.Count > 0)
-            {
-                SqlShape.Verify(reader, expectedColumns, query);
+                return default;
             }
 
+            VerifyExpected(reader, expectedColumns, query);
             return read(reader);
         }
     }
@@ -91,18 +128,29 @@ public static class SqlExecution
                 return Array.Empty<T>();
             }
 
-            if (expectedColumns is string[] array)
+            VerifyExpected(reader, expectedColumns, query);
+            var rows = new List<T> { read(reader) };
+            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
             {
-                if (array.Length > 0)
-                {
-                    SqlShape.VerifyArray(reader, array, query);
-                }
-            }
-            else if (expectedColumns.Count > 0)
-            {
-                SqlShape.Verify(reader, expectedColumns, query);
+                rows.Add(read(reader));
             }
 
+            return rows;
+        }
+    }
+
+    /// <summary>ValueTask variant of <see cref="QueryListAsync{T}(DbCommand, IReadOnlyList{string}, string, Func{DbDataReader, T}, CancellationToken)"/>.</summary>
+    public static async ValueTask<IReadOnlyList<T>> QueryListValueTaskAsync<T>(DbCommand command, IReadOnlyList<string> expectedColumns, string query, Func<DbDataReader, T> read, CancellationToken cancellationToken)
+    {
+        await using (command.ConfigureAwait(false))
+        {
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                return Array.Empty<T>();
+            }
+
+            VerifyExpected(reader, expectedColumns, query);
             var rows = new List<T> { read(reader) };
             while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
             {
@@ -121,7 +169,23 @@ public static class SqlExecution
     {
         await using (command.ConfigureAwait(false))
         {
-            await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            await using var reader = await command.ExecuteReaderAsync(CommandBehavior.SingleRow, cancellationToken).ConfigureAwait(false);
+            if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                return default;
+            }
+
+            var ordinals = SqlShape.ResolveOrdinals(reader, columns, query);
+            return read(reader, ordinals);
+        }
+    }
+
+    /// <summary>ValueTask variant of <see cref="QueryFirstOrDefaultAsync{T}(DbCommand, IReadOnlyList{string}, string, Func{DbDataReader, int[], T}, CancellationToken)"/>.</summary>
+    public static async ValueTask<T?> QueryFirstOrDefaultValueTaskAsync<T>(DbCommand command, IReadOnlyList<string> columns, string query, Func<DbDataReader, int[], T> read, CancellationToken cancellationToken)
+    {
+        await using (command.ConfigureAwait(false))
+        {
+            await using var reader = await command.ExecuteReaderAsync(CommandBehavior.SingleRow, cancellationToken).ConfigureAwait(false);
             if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
             {
                 return default;
@@ -154,8 +218,39 @@ public static class SqlExecution
         }
     }
 
+    /// <summary>ValueTask variant of <see cref="QueryListAsync{T}(DbCommand, IReadOnlyList{string}, string, Func{DbDataReader, int[], T}, CancellationToken)"/>.</summary>
+    public static async ValueTask<IReadOnlyList<T>> QueryListValueTaskAsync<T>(DbCommand command, IReadOnlyList<string> columns, string query, Func<DbDataReader, int[], T> read, CancellationToken cancellationToken)
+    {
+        await using (command.ConfigureAwait(false))
+        {
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                return Array.Empty<T>();
+            }
+
+            var ordinals = SqlShape.ResolveOrdinals(reader, columns, query);
+            var rows = new List<T> { read(reader, ordinals) };
+            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                rows.Add(read(reader, ordinals));
+            }
+
+            return rows;
+        }
+    }
+
     /// <summary>Runs the command for its effect only.</summary>
     public static async Task ExecuteAsync(DbCommand command, CancellationToken cancellationToken)
+    {
+        await using (command.ConfigureAwait(false))
+        {
+            await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>ValueTask variant of <see cref="ExecuteAsync"/>.</summary>
+    public static async ValueTask ExecuteValueTaskAsync(DbCommand command, CancellationToken cancellationToken)
     {
         await using (command.ConfigureAwait(false))
         {
@@ -172,6 +267,15 @@ public static class SqlExecution
         }
     }
 
+    /// <summary>ValueTask variant of <see cref="ExecuteNonQueryAsync"/>.</summary>
+    public static async ValueTask<int> ExecuteNonQueryValueTaskAsync(DbCommand command, CancellationToken cancellationToken)
+    {
+        await using (command.ConfigureAwait(false))
+        {
+            return await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }
+    }
+
     /// <summary>The first column of the first row; default for no row or DBNull.</summary>
     public static async Task<T?> ScalarAsync<T>(DbCommand command, CancellationToken cancellationToken)
     {
@@ -179,6 +283,31 @@ public static class SqlExecution
         {
             var value = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
             return value is null or DBNull ? default : (T)value;
+        }
+    }
+
+    /// <summary>ValueTask variant of <see cref="ScalarAsync{T}"/>.</summary>
+    public static async ValueTask<T?> ScalarValueTaskAsync<T>(DbCommand command, CancellationToken cancellationToken)
+    {
+        await using (command.ConfigureAwait(false))
+        {
+            var value = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
+            return value is null or DBNull ? default : (T)value;
+        }
+    }
+
+    private static void VerifyExpected(DbDataReader reader, IReadOnlyList<string> expectedColumns, string query)
+    {
+        if (expectedColumns is string[] array)
+        {
+            if (array.Length > 0)
+            {
+                SqlShape.VerifyArray(reader, array, query);
+            }
+        }
+        else if (expectedColumns.Count > 0)
+        {
+            SqlShape.Verify(reader, expectedColumns, query);
         }
     }
 }

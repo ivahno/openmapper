@@ -127,7 +127,7 @@ internal static class SqlEmitter
             Report(SqlDiagnostics.NullableResultRequired, new[] { method.QueryName, (method.ElementType ?? "T").TrimEnd('?') });
         }
 
-        return Render(method, diagnostics.Any(d => d.Severity == DiagnosticSeverity.Error), bind.RewrittenSql ?? method.Sql, parameterCode, registryParameters, columns, registryColumns, reader, mode);
+        return Render(method, diagnostics.Any(d => d.Severity == DiagnosticSeverity.Error), bind.RewrittenSql ?? method.Sql, parameterCode, registryParameters, columns, registryColumns, reader, mode, byName: bind.Shape != ResultShape.Known);
     }
 
     /// <summary>
@@ -553,13 +553,13 @@ internal static class SqlEmitter
                     continue;
                 }
 
-                // A column meets the member of its name ignoring case, else the one member whose name matches it ignoring
-                // underscores too (created_at reads into CreatedAt), as the PostgreSQL generator, the runtime and
-                // oam sql verify match them (SqlColumnNames).
-                var member = bindableMembers.FirstOrDefault(m => string.Equals(m.Name, column.Name, StringComparison.OrdinalIgnoreCase));
+                // A column meets an explicitly mapped [SqlColumnName]/[Column] member first, else the member of its name
+                // ignoring case, else the one member whose name matches it ignoring underscores too (created_at -> CreatedAt).
+                var member = bindableMembers.FirstOrDefault(m => m.ColumnName is { } cn && string.Equals(cn, column.Name, StringComparison.OrdinalIgnoreCase))
+                    ?? bindableMembers.FirstOrDefault(m => m.ColumnName is null && string.Equals(m.Name, column.Name, StringComparison.OrdinalIgnoreCase));
                 if (member is null)
                 {
-                    var candidates = bindableMembers.Where(m => SqlColumnNames.Match(column.Name, m.Name)).ToList();
+                    var candidates = bindableMembers.Where(m => m.ColumnName is null && SqlColumnNames.Match(column.Name, m.Name)).ToList();
                     if (candidates.Count > 1)
                     {
                         ambiguous.UnionWith(candidates.Select(m => m.Name));
@@ -574,7 +574,7 @@ internal static class SqlEmitter
                 {
                     // A column selected into a member left out as a navigation: its type doesn't fit (OMSQL012, as without
                     // the opt-in), not "no member".
-                    if (members.FirstOrDefault(m => m.IgnoredAsNavigation && SqlColumnNames.Match(m.Name, column.Name)) is { } navigation)
+                    if (members.FirstOrDefault(m => m.IgnoredAsNavigation && MatchesColumn(m, column.Name)) is { } navigation)
                     {
                         CheckColumn(method, column, navigation.Kind, navigation.TypeName, navigation.IsNullable, navigation.NullableKnown, null, navigation.Name, report);
                         continue;
@@ -667,9 +667,10 @@ internal static class SqlEmitter
                     continue;
                 }
 
+                var expectedName = member.ColumnName ?? member.Name;
                 bindings.Add((member, columns.Count, null));
-                columns.Add(member.Name);
-                registry.Add(new RegistryColumn(member.Name, "", Target(member.Kind, member.IsNullable), ""));
+                columns.Add(expectedName);
+                registry.Add(new RegistryColumn(expectedName, "", Target(member.Kind, member.IsNullable), ""));
             }
         }
 
@@ -772,13 +773,13 @@ internal static class SqlEmitter
             .ToList();
         var order = new List<string>();
         var select = Cut(method.Sql, baseQuery.SelectStart, baseQuery.SelectEnd, references, order);
-        return EmitText.RenderSource(method, new ProviderEmit(GeneratedCode, "global::Microsoft.Data.SqlClient.SqlCommand", "ScalarAsync<int>"), method.Sql, registryParameters, registryColumns,
+        return EmitText.RenderSource(method, new ProviderEmit(GeneratedCode, "global::Microsoft.Data.SqlClient.SqlCommand", "ScalarAsync<int>", rowCountValueTaskCall: "ScalarValueTaskAsync<int>"), method.Sql, registryParameters, registryColumns,
             "global::OpenAutoMapper.Sql.SqlServer.SqlServerDialect.Instance", select, columns, order.Select(n => (n, creators[n])).ToList());
     }
 
-    private const string GeneratedCode = "[global::System.CodeDom.Compiler.GeneratedCode(\"OpenAutoMapper.Sql.SqlServer.Generator\", \"1.1.0\")]";
+    private const string GeneratedCode = "[global::System.CodeDom.Compiler.GeneratedCode(\"OpenAutoMapper.Sql.SqlServer.Generator\", \"1.4.1\")]";
 
-    private static string Render(MethodModel method, bool stub, string sql, List<string> parameters, List<RegistryParameter> registryParameters, List<string> columns, List<RegistryColumn> registryColumns, string? reader, ReturnKind mode)
+    private static string Render(MethodModel method, bool stub, string sql, List<string> parameters, List<RegistryParameter> registryParameters, List<string> columns, List<RegistryColumn> registryColumns, string? reader, ReturnKind mode, bool byName = false)
     {
         if (stub)
         {
@@ -786,6 +787,6 @@ internal static class SqlEmitter
         }
 
         var commandSql = mode == ReturnKind.RowCount ? sql + "\nSELECT @@ROWCOUNT;" : sql;
-        return RenderMethod(method, new ProviderEmit(GeneratedCode, "global::Microsoft.Data.SqlClient.SqlCommand", "ScalarAsync<int>"), sql, commandSql, parameters, registryParameters, columns, registryColumns, reader, mode);
+        return RenderMethod(method, new ProviderEmit(GeneratedCode, "global::Microsoft.Data.SqlClient.SqlCommand", "ScalarAsync<int>", rowCountValueTaskCall: "ScalarValueTaskAsync<int>"), sql, commandSql, parameters, registryParameters, columns, registryColumns, reader, mode, byName);
     }
 }

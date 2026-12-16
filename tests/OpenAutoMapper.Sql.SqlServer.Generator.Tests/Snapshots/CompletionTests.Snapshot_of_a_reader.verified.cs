@@ -7,7 +7,7 @@ namespace Probe
     {
         private static readonly string[] __oam_columns_Probe_Q_ReadAll_3298cd66_g_cs = new string[] { @"Id", @"Code" };
 
-        [global::System.CodeDom.Compiler.GeneratedCode("OpenAutoMapper.Sql.SqlServer.Generator", "1.1.0")]
+        [global::System.CodeDom.Compiler.GeneratedCode("OpenAutoMapper.Sql.SqlServer.Generator", "1.4.1")]
         public static partial global::System.Threading.Tasks.Task<global::System.Collections.Generic.IReadOnlyList<global::Probe.IdCode>> ReadAll(global::System.Data.Common.DbCommand command, global::System.Threading.CancellationToken ct)
         {
             var __command = command;

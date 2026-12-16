@@ -415,4 +415,81 @@ public sealed class GeneratorTests
         run.Ids().Should().NotContain("OMSQL021");
         run.CompilationErrors.Should().BeEmpty();
     }
+
+    [Fact]
+    public void ValueTask_methods_generate_typed_PostgresExecution_calls()
+    {
+        const string findSql = "select item_id, sku from shop.item where sku = @sku";
+        const string listSql = "select item_id, sku from shop.item order by item_id";
+        const string countSql = "select count(*) from shop.item";
+        const string updateSql = "update shop.item set sku = @sku where item_id = @id";
+        const string execSql = "delete from shop.item where item_id = @id";
+        var body = $$"""
+                public sealed record Mini(long ItemId, string Sku);
+                [Sql("{{findSql}}")]
+                public static partial ValueTask<Mini?> FindAsync(this ISqlSession session, string sku, CancellationToken cancellationToken);
+                [Sql("{{listSql}}")]
+                public static partial ValueTask<IReadOnlyList<Mini>> ListAsync(this ISqlSession session, CancellationToken cancellationToken);
+                [Sql("{{countSql}}")]
+                public static partial ValueTask<long> CountAsync(this ISqlSession session, CancellationToken cancellationToken);
+                [Sql("{{updateSql}}")]
+                public static partial ValueTask<int> RenameAsync(this ISqlSession session, string sku, long id, CancellationToken cancellationToken);
+                [Sql("{{execSql}}")]
+                public static partial ValueTask DeleteAsync(this ISqlSession session, long id, CancellationToken cancellationToken);
+            """;
+        var descriptions = Usings + "\n"
+            + Describe("Shop.Q.FindAsync", findSql, [("sku", "text")], ("item_id", "bigint", "not null"), ("sku", "text", "not null")) + "\n"
+            + Describe("Shop.Q.ListAsync", listSql, [], ("item_id", "bigint", "not null"), ("sku", "text", "not null")) + "\n"
+            + Describe("Shop.Q.CountAsync", countSql, [], ("count", "bigint", "")) + "\n"
+            + Describe("Shop.Q.RenameAsync", updateSql, [("sku", "text"), ("id", "bigint")]) + "\n"
+            + Describe("Shop.Q.DeleteAsync", execSql, [("id", "bigint")]);
+
+        var run = Run(Queries(body), descriptions);
+
+        run.CompilationErrors.Should().BeEmpty();
+        run.GeneratorDiagnostics.Should().BeEmpty();
+        run.GeneratedSources.Should().Contain(s => s.Contains("PostgresExecution.QueryFirstOrDefaultValueTaskAsync<global::Shop.Q.Mini>(__command, session.VerifyShape ?"));
+        run.GeneratedSources.Should().Contain(s => s.Contains("PostgresExecution.QueryListValueTaskAsync<global::Shop.Q.Mini>(__command, session.VerifyShape ?"));
+        run.GeneratedSources.Should().Contain(s => s.Contains("PostgresExecution.QueryFirstOrDefaultValueTaskAsync<long>(__command,"));
+        run.GeneratedSources.Should().Contain(s => s.Contains("PostgresExecution.ExecuteNonQueryValueTaskAsync(__command,"));
+        run.GeneratedSources.Should().Contain(s => s.Contains("PostgresExecution.ExecuteValueTaskAsync(__command,"));
+    }
+
+    [Fact]
+    public void SqlColumnName_and_Column_attributes_map_columns_to_differently_named_members()
+    {
+        const string sql = "select subscription_id, expires_at from shop.sub where subscription_id = @id";
+        var body = $$"""
+                public sealed record SubRow(
+                    [SqlColumnName("subscription_id")] long Id,
+                    [property: System.ComponentModel.DataAnnotations.Schema.Column("expires_at")] DateTimeOffset ExpirationDateTime);
+                [Sql("{{sql}}")]
+                public static partial ValueTask<SubRow?> FindSubAsync(this ISqlSession session, long id, CancellationToken cancellationToken);
+            """;
+        var description = Usings + "\n" + Describe(
+            "Shop.Q.FindSubAsync",
+            sql,
+            [("id", "bigint")],
+            ("subscription_id", "bigint", "not null"),
+            ("expires_at", "timestamp with time zone", "not null"));
+
+        var run = Run(Queries(body), description);
+
+        run.CompilationErrors.Should().BeEmpty();
+        run.GeneratorDiagnostics.Should().BeEmpty();
+        run.GeneratedSources.Single().Should().Contain("new global::Shop.Q.SubRow(__reader.GetInt64(0), __reader.GetFieldValue<global::System.DateTimeOffset>(1))");
+    }
+
+    [Fact]
+    public void PostgresSession_From_validates_DbConnection_and_preserves_VerifyShape()
+    {
+        using var conn = new Npgsql.NpgsqlConnection();
+        System.Data.Common.DbConnection dbConn = conn;
+        var session = dbConn.AsPostgresSession();
+        session.Connection.Should().BeSameAs(conn);
+        session.VerifyShape.Should().BeTrue();
+        var fast = new OpenAutoMapper.Sql.Postgres.PostgresSession(conn) { VerifyShape = false };
+        fast.VerifyShape.Should().BeFalse();
+        ((OpenAutoMapper.Sql.ISqlSession)fast).VerifyShape.Should().BeFalse();
+    }
 }

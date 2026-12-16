@@ -8,7 +8,7 @@ namespace Probe
 {
     partial class Q
     {
-        [global::System.CodeDom.Compiler.GeneratedCode("OpenAutoMapper.Sql.SqlServer.Generator", "1.1.0")]
+        [global::System.CodeDom.Compiler.GeneratedCode("OpenAutoMapper.Sql.SqlServer.Generator", "1.4.1")]
         public static partial global::System.Threading.Tasks.Task<byte[]?> CompareAndSet(global::OpenAutoMapper.Sql.ISqlSession s, int quantity, string no, byte[] rv, global::System.Threading.CancellationToken ct)
         {
             var __command = (global::Microsoft.Data.SqlClient.SqlCommand)s.CreateCommand(@"DECLARE @__oam_output TABLE ([RV] binary(8) NOT NULL);

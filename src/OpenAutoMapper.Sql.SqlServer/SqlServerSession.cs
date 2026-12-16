@@ -23,6 +23,26 @@ public sealed class SqlServerSession : ISqlSession
 
     public int? CommandTimeout { get; }
 
+    /// <inheritdoc />
+    public bool VerifyShape { get; init; } = true;
+
+    /// <summary>Creates a <see cref="SqlServerSession"/> from a <see cref="DbConnection"/> (validating that it is a <see cref="SqlConnection"/>).</summary>
+    public static SqlServerSession From(DbConnection connection, DbTransaction? transaction = null, int? commandTimeout = null)
+    {
+        ArgumentNullException.ThrowIfNull(connection);
+        if (connection is not SqlConnection sqlConnection)
+        {
+            throw new ArgumentException($"Expected a SqlConnection, got {connection.GetType().Name}.", nameof(connection));
+        }
+
+        if (transaction is not null and not SqlTransaction)
+        {
+            throw new ArgumentException($"Expected a SqlTransaction, got {transaction.GetType().Name}.", nameof(transaction));
+        }
+
+        return new SqlServerSession(sqlConnection, (SqlTransaction?)transaction, commandTimeout);
+    }
+
     DbConnection ISqlSession.Connection => Connection;
 
     DbTransaction? ISqlSession.Transaction => Transaction;
@@ -42,6 +62,14 @@ public sealed class SqlServerSession : ISqlSession
     }
 
     DbCommand ISqlSession.CreateCommand(string sql) => CreateCommand(sql);
+}
+
+/// <summary>Convenience helpers for creating <see cref="SqlServerSession"/> instances.</summary>
+public static class SqlServerSessionExtensions
+{
+    /// <summary>Wraps a <see cref="DbConnection"/> in a <see cref="SqlServerSession"/> (validating that it is a <see cref="SqlConnection"/>).</summary>
+    public static SqlServerSession AsSqlServerSession(this DbConnection connection, DbTransaction? transaction = null, int? commandTimeout = null) =>
+        SqlServerSession.From(connection, transaction, commandTimeout);
 }
 
 /// <summary>
